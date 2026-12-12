@@ -17,7 +17,6 @@ using MiniBus.Samples.Contracts.Inventory;
 using MiniBus.Samples.Billing.FunctionApp;
 using MiniBus.Samples.Inventory.FunctionApp;
 using MiniBus.Samples.Inventory.FunctionApp.Handlers;
-using Xunit.Sdk;
 using MiniBusHeaderNames = MiniBus.Core.Headers.MiniBusHeaderNames;
 
 namespace MiniBus.AcceptanceTests;
@@ -527,7 +526,7 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
             return;
         }
 
-        throw SkipException.ForSkip(
+        throw new SkipException(
             "The Azure Service Bus emulator is not reachable on localhost:5672. " +
             $"Start the Billing sample emulator compose file or set {ConnectionStringEnvironmentVariable}.");
     }
@@ -539,7 +538,7 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
             return;
         }
 
-        throw SkipException.ForSkip(
+        throw new SkipException(
             "The Billing sample SQL Server endpoint is not reachable on localhost:14333. " +
             "Start the current Billing sample emulator compose file before running this scenario.");
     }
@@ -564,7 +563,7 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
         }
         catch (ServiceBusException exception) when (exception.Reason == ServiceBusFailureReason.MessagingEntityNotFound)
         {
-            throw SkipException.ForSkip(
+            throw new SkipException(
                 $"The Azure Service Bus emulator topology does not include `{BillingTopology.InventoryQueue}`. " +
                 "Restart the sample emulator compose stack so it loads the current Config.json before running this scenario.");
         }
@@ -572,19 +571,12 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
 
     private static async Task SkipWhenSampleFunctionHostsAreRunningAsync()
     {
-        var runningHosts = await GetRunningSampleFunctionHostsAsync().ConfigureAwait(false);
-        if (runningHosts.Length == 0)
-        {
-            return;
-        }
-
-        throw SkipException.ForSkip(
+        Skip.If(await SampleFunctionHostsAreRunningAsync().ConfigureAwait(false),
             "A local Billing or Inventory Function App is running and can consume messages from the emulator queues. " +
-            "Stop the local Function Apps before running ServiceBusEmulatorBillingWorkflowTests. " +
-            $"Detected: {string.Join("; ", runningHosts)}");
+            "Stop the local Function Apps before running ServiceBusEmulatorBillingWorkflowTests.");
     }
 
-    private static async Task<string[]> GetRunningSampleFunctionHostsAsync()
+    private static async Task<bool> SampleFunctionHostsAreRunningAsync()
     {
         try
         {
@@ -596,14 +588,11 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
             return output
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Where(line => !line.StartsWith(currentProcessId, StringComparison.Ordinal))
-                .Where(IsSampleFunctionHostProcess)
-                .Select(TrimProcessCommand)
-                .Distinct(StringComparer.Ordinal)
-                .ToArray();
+                .Any(IsSampleFunctionHostProcess);
         }
         catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException)
         {
-            return [];
+            return false;
         }
     }
 
@@ -672,15 +661,6 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
             processLine.Contains(marker, StringComparison.Ordinal));
     }
 
-    private static string TrimProcessCommand(string processLine)
-    {
-        const int maxLength = 160;
-        var command = processLine.Trim();
-        return command.Length <= maxLength
-            ? command
-            : string.Concat(command.AsSpan(0, maxLength), "...");
-    }
-
     private static async Task<bool> TcpPortIsReachableAsync(string host, int port)
     {
         var deadline = DateTimeOffset.UtcNow.AddSeconds(3);
@@ -729,7 +709,7 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
         return Convert.ToInt32(await command.ExecuteScalarAsync());
     }
 
-    private sealed class ServiceBusEmulatorFactAttribute : FactAttribute
+    private sealed class ServiceBusEmulatorFactAttribute : SkippableFactAttribute
     {
         public ServiceBusEmulatorFactAttribute()
         {
@@ -737,7 +717,7 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
         }
     }
 
-    private sealed class SqlBackedServiceBusEmulatorFactAttribute : FactAttribute
+    private sealed class SqlBackedServiceBusEmulatorFactAttribute : SkippableFactAttribute
     {
         public SqlBackedServiceBusEmulatorFactAttribute()
         {

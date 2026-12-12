@@ -20,10 +20,14 @@ Use the [local integration command](../../README.md#run-local-integration-tests)
 
 ## Running without the emulator
 
-The current xUnit setup can report `$XunitDynamicSkip$` as a failure when the emulator is unavailable. For a local run without that stack, use this filter from the repository root.
+Run `dotnet test MiniBus.sln` without excluding the emulator fixture. When `localhost:5672` is unreachable and no connection override is set, xUnit skips all four emulator workflows. An explicit connection string bypasses the local broker probe. Connection errors on that path fail the test.
+
+To see individual skip reasons, run the fixture with normal console verbosity from the repository root after building the solution.
 
 ```bash
-dotnet test MiniBus.sln --filter 'FullyQualifiedName!~ServiceBusEmulatorBillingWorkflowTests'
+dotnet test tests/MiniBus.AcceptanceTests --no-build --filter FullyQualifiedName~ServiceBusEmulatorBillingWorkflowTests --logger 'console;verbosity=normal'
 ```
 
-This excludes all emulator scenarios. SQL Server and Azurite still use their own prerequisites. Report the exclusion separately from skips and run the unfiltered suite with the emulator for transport coverage.
+With the broker running, an unavailable compose SQL port skips only the SQL outbox workflow. A missing Inventory queue skips the two Billing workflows. Running sample Function hosts skip the workflows that check for competing consumers. SQL Server and Azurite fixtures outside this class have their own prerequisites.
+
+With the default broker offline, `python3 eng/test_emulator_skips.py` checks that the installed adapter records all four skips and the required integration verifier rejects the report. Use the [required local run](#required-local-integration-run) for broker coverage.

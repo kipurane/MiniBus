@@ -242,6 +242,8 @@ dotnet test MiniBus.sln --no-build -m:1 --filter "$filter" -- RunConfiguration.T
 
 The filter excludes the local service fixtures in [the integration runner](eng/run-integration.py) and the `LiveAzureServiceBus` category. Unit and direct delivery tests in the same projects still run. Register new local service fixtures in `SUITES` to keep the infrastructure-free and integration runs in sync.
 
+On its clean worker, CI also runs `python3 eng/test_emulator_skips.py` after the build. This [offline check](tests/MiniBus.AcceptanceTests/README.md#running-without-the-emulator) requires port 5672 to be unavailable.
+
 Run the client job with Node.js 24 in `src/MiniBus.Tooling.Web/ClientApp`. The build type-checks TypeScript and writes the Vite bundle to `../wwwroot`.
 
 ```bash
@@ -293,7 +295,7 @@ Prerequisites for the Testcontainers path:
 
 On macOS, the [local integration runner](#run-local-integration-tests) discovers the Podman socket and configures Testcontainers for the command. Its full solution mode runs one project at a time to limit simultaneous SQL Server containers. If the test process is interrupted, check `podman ps -a` for leftover test containers because the Ryuk cleanup service is disabled.
 
-The Service Bus emulator acceptance tests also need the [Billing sample emulator stack](samples/MiniBus.Samples.Billing.FunctionApp/README.md) running before the suite starts. Wait for the emulator to report that it is ready. With the emulator offline, the current runner can count intended skips as failures. See the [offline test command](tests/MiniBus.AcceptanceTests/README.md#running-without-the-emulator). Live Azure Service Bus tests require their own [explicit opt-in](tests/MiniBus.AzureServiceBus.IntegrationTests/README.md).
+The Service Bus emulator acceptance tests use the [Billing sample emulator stack](samples/MiniBus.Samples.Billing.FunctionApp/README.md). Ordinary test runs [skip the emulator workflows](tests/MiniBus.AcceptanceTests/README.md#running-without-the-emulator) when the default broker is offline. The [local integration command](#run-local-integration-tests) requires them to pass. Live Azure Service Bus tests require their own [explicit opt-in](tests/MiniBus.AzureServiceBus.IntegrationTests/README.md).
 
 ## Azure Storage payload persistence and audit blobs
 
