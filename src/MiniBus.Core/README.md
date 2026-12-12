@@ -14,6 +14,8 @@ It includes:
 - Saga contracts, explicit correlation mapping, in-memory saga persistence for tests and samples, and timeout message contracts.
 - Claim-check, audit, inbox, outbox, and persistence abstractions used by transport and persistence packages.
 
+A shared `SagaInvoker` supports concurrent deliveries. Within one `InMemorySagaPersistence` instance, only one create per saga data type and correlation ID can succeed. Each save or completion must match the current version. A competing writer receives `SagaPersistenceException` and should reload the saga before retrying. Both handlers can run before the conflict is detected, so keep external effects idempotent.
+
 Most applications reference this package through companion packages such as `MiniBus.AzureFunctions`, `MiniBus.AzureServiceBus`, `MiniBus.Persistence.Sql`, and `MiniBus.Testing`.
 
 ```csharp

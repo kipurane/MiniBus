@@ -1,14 +1,14 @@
 namespace MiniBus.Core.Sagas;
 
+using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text.Json;
 
 public sealed class InMemorySagaPersistence : ISagaPersistence
 {
     private static readonly JsonSerializerOptions CloneSerializerOptions = new(JsonSerializerDefaults.Web);
-    private static readonly Dictionary<Type, PropertyInfo[]> ClonePropertiesByType = new();
 
-    private readonly Dictionary<(Type DataType, string CorrelationId), StoredSaga> _sagas = new();
+    private readonly ConcurrentDictionary<(Type DataType, string CorrelationId), StoredSaga> _sagas = new();
 
     public Task<SagaPersistenceRecord<TData>?> LoadAsync<TData>(
         string correlationId,
@@ -39,12 +39,12 @@ public sealed class InMemorySagaPersistence : ISagaPersistence
         ArgumentException.ThrowIfNullOrWhiteSpace(data.CorrelationId, nameof(ISagaData.CorrelationId));
 
         var key = (typeof(TData), data.CorrelationId);
-        if (_sagas.ContainsKey(key))
+        // Reject known duplicates before cloning. TryAdd handles races during the clone.
+        if (_sagas.ContainsKey(key) || !_sagas.TryAdd(key, new StoredSaga(Clone(data), 1)))
         {
             throw new SagaPersistenceException($"Saga data '{typeof(TData).FullName}' with correlation id '{data.CorrelationId}' already exists.");
         }
 
-        _sagas.Add(key, new StoredSaga(Clone(data), Version: 1));
         return Task.CompletedTask;
     }
 
@@ -86,14 +86,19 @@ public sealed class InMemorySagaPersistence : ISagaPersistence
         }
 
         var isCompleted = complete || data.IsCompleted;
-        if (storedSaga.Data is ISagaData storedData && storedData.IsCompleted && !isCompleted)
+        if (storedSaga.Data.IsCompleted && !isCompleted)
         {
             throw new SagaPersistenceException(
                 $"Saga data '{typeof(TData).FullName}' with correlation id '{data.CorrelationId}' is already completed and cannot be marked incomplete.");
         }
 
         data.IsCompleted = isCompleted;
-        _sagas[key] = new StoredSaga(Clone(data), storedSaga.Version + 1);
+        var updated = new StoredSaga(Clone(data), storedSaga.Version + 1);
+        if (!_sagas.TryUpdate(key, updated, storedSaga))
+        {
+            throw new SagaPersistenceException($"Saga data '{typeof(TData).FullName}' with correlation id '{data.CorrelationId}' has a stale version.");
+        }
+
         return Task.CompletedTask;
     }
 
@@ -101,7 +106,7 @@ public sealed class InMemorySagaPersistence : ISagaPersistence
         where TData : class, ISagaData, new()
     {
         var clone = new TData();
-        foreach (var property in GetCloneProperties(typeof(TData)))
+        foreach (var property in CloneMetadata<TData>.Properties)
         {
             var value = property.GetValue(source);
             if (value is null)
@@ -118,20 +123,18 @@ public sealed class InMemorySagaPersistence : ISagaPersistence
         return clone;
     }
 
-    private static PropertyInfo[] GetCloneProperties(Type dataType)
+    private static class CloneMetadata<TData>
     {
-        if (ClonePropertiesByType.TryGetValue(dataType, out var properties))
-        {
-            return properties;
-        }
-
-        properties = dataType
+        public static readonly PropertyInfo[] Properties = typeof(TData)
             .GetProperties()
             .Where(property => property.CanRead && property.CanWrite)
             .ToArray();
-        ClonePropertiesByType.Add(dataType, properties);
-        return properties;
     }
 
-    private sealed record StoredSaga(object Data, long Version);
+    // TryUpdate compares snapshot references without calling application-defined equality.
+    private sealed class StoredSaga(ISagaData data, long version)
+    {
+        public ISagaData Data { get; } = data;
+        public long Version { get; } = version;
+    }
 }

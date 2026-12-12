@@ -209,6 +209,118 @@ public sealed class SagaTests
     }
 
     [Fact]
+    public async Task SagaInvoker_ConcurrentFirstStartsPersistDistinctSagas()
+    {
+        var registry = new SagaRegistry();
+        registry.Register<CompletingStartingSaga, OrderSagaData>();
+        var store = new InMemorySagaPersistence();
+        var invoker = new SagaInvoker(registry, store);
+        var ids = Enumerable.Range(1, 8).Select(i => $"order-{i}").ToArray();
+        using var start = new Barrier(ids.Length);
+
+        await Task.WhenAll(ids.Select(id => Task.Factory.StartNew(async () =>
+        {
+            Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(10)));
+            await invoker.InvokeAsync(new StartAndCompleteOrder(id), new RecordingMiniBusContext(), EmptyServiceProvider.Instance);
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap()));
+
+        foreach (var id in ids)
+        {
+            var stored = await store.LoadAsync<OrderSagaData>(id);
+            Assert.NotNull(stored);
+            Assert.Equal(id, stored.Data.CorrelationId);
+            Assert.True(stored.Data.IsCompleted);
+            Assert.Equal("1", stored.Version);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    public async Task InMemorySagaPersistence_OverlappingWritesPreserveWinner(
+        bool create, bool slowCompletes, bool winnerCompletes)
+    {
+        var store = new InMemorySagaPersistence();
+        if (!create)
+        {
+            await store.CreateAsync(new RacingSagaData());
+        }
+
+        var slow = await store.LoadAsync<RacingSagaData>("order");
+        var winner = await store.LoadAsync<RacingSagaData>("order");
+        var slowData = slow?.Data ?? new RacingSagaData();
+        var winnerData = winner?.Data ?? new RacingSagaData();
+        winnerData.Id = Guid.NewGuid();
+        var winnerId = winnerData.Id;
+
+        // Pause after the first writer checks the key, before it publishes its copy.
+        var cloning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        slowData.OnClone = () =>
+        {
+            cloning.TrySetResult();
+            Assert.True(resume.Wait(TimeSpan.FromSeconds(10)));
+        };
+
+        Task Write(RacingSagaData data, string? version, bool complete) =>
+            version is null ? store.CreateAsync(data) :
+            complete ? store.CompleteAsync(data, version) : store.SaveAsync(data, version);
+
+        var pending = Task.Run(() => Write(slowData, slow?.Version, slowCompletes));
+        try
+        {
+            await cloning.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await Write(winnerData, winner?.Version, winnerCompletes);
+        }
+        finally
+        {
+            resume.Set();
+        }
+
+        var error = await Assert.ThrowsAsync<SagaPersistenceException>(() => pending);
+        Assert.Contains(create ? "already exists" : "stale version", error.Message);
+        winnerData.Id = Guid.Empty;
+        var stored = await store.LoadAsync<RacingSagaData>("order");
+        Assert.NotNull(stored);
+        Assert.Equal(winnerId, stored.Data.Id);
+        Assert.Equal(winnerCompletes, stored.Data.IsCompleted);
+        Assert.Equal(create ? "1" : "2", stored.Version);
+    }
+
+    [Fact]
+    public async Task InMemorySagaPersistence_RejectsKnownConflictsBeforeCloning()
+    {
+        var store = new InMemorySagaPersistence();
+        var data = new RacingSagaData();
+        await store.CreateAsync(data);
+        await store.SaveAsync(data, "1");
+
+        data.OnClone = () => throw new InvalidOperationException("Unexpected clone");
+        await Assert.ThrowsAsync<SagaPersistenceException>(() => store.CreateAsync(data));
+        await Assert.ThrowsAsync<SagaPersistenceException>(() => store.SaveAsync(data, "1"));
+        await Assert.ThrowsAsync<SagaPersistenceException>(() => store.CompleteAsync(data, "1"));
+    }
+
+    private sealed class RacingSagaData : ISagaData
+    {
+        public Action? OnClone;
+        public Guid Id
+        {
+            get
+            {
+                OnClone?.Invoke();
+                return field;
+            }
+            set;
+        }
+
+        public string CorrelationId { get; set; } = "order";
+        public bool IsCompleted { get; set; }
+    }
+
+    [Fact]
     public async Task SagaInvoker_StartsNewSagaAndPersistsState()
     {
         ResetSagaCounters();

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using MiniBus.Core.Context;
 using MiniBus.Core.Contracts;
 
@@ -21,7 +22,7 @@ public sealed class SagaInvoker
             .GetMethod(nameof(InvokeDefinitionCoreAsync), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
         ?? throw new InvalidOperationException("Saga invoker core method could not be found.");
 
-    private readonly Dictionary<(Type SagaType, Type DataType, Type MessageType), SagaInvocationDelegate> _invokeDelegates = new();
+    private readonly ConcurrentDictionary<(Type SagaType, Type DataType, Type MessageType), SagaInvocationDelegate> _invokeDelegates = new();
     private readonly SagaRegistry _registry;
     private readonly ISagaPersistence _persistence;
 
@@ -93,17 +94,10 @@ public sealed class SagaInvoker
         Type dataType,
         Type messageType)
     {
-        var key = (sagaType, dataType, messageType);
-        if (_invokeDelegates.TryGetValue(key, out var invoke))
-        {
-            return invoke;
-        }
-
-        var genericMethod = InvokeDefinitionCoreMethod.MakeGenericMethod(sagaType, dataType, messageType);
-        invoke = genericMethod.CreateDelegate<SagaInvocationDelegate>();
-        _invokeDelegates.Add(key, invoke);
-
-        return invoke;
+        return _invokeDelegates.GetOrAdd((sagaType, dataType, messageType), static key =>
+            InvokeDefinitionCoreMethod
+                .MakeGenericMethod(key.SagaType, key.DataType, key.MessageType)
+                .CreateDelegate<SagaInvocationDelegate>());
     }
 
     private async Task InvokeDefinitionCoreAsync<TSaga, TData, TMessage>(
