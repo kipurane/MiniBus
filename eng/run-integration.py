@@ -9,6 +9,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+RUNTIME = "docker" if os.environ.get("MINIBUS_CONTAINER_RUNTIME") == "docker" else "podman"
 COMPOSE = "samples/MiniBus.Samples.Billing.FunctionApp/servicebus-emulator/compose.yaml"
 EMULATOR = "minibus-billing-servicebus-emulator"
 CONTAINERS = [EMULATOR, EMULATOR + "-sql", "minibus-billing-functions-storage"]
@@ -23,23 +24,25 @@ SUITES = {
 }
 
 
-def podman(*args):
-    result = subprocess.run(["podman", *args], capture_output=True, text=True, timeout=15)
+def container_output(*args):
+    result = subprocess.run([RUNTIME, *args], capture_output=True, text=True, timeout=15)
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def running():
-    states = podman("inspect", "--format", "{{.State.Running}}", *CONTAINERS)
+    states = container_output("inspect", "--format", "{{.State.Running}}", *CONTAINERS)
     return states.split() == ["true"] * len(CONTAINERS)
 
 
 def ready():
     if not running():
         return False
-    started = podman("inspect", "--format", "{{.State.StartedAt.Unix}}", EMULATOR)
-    if not started.isdigit():
+    # Docker exposes StartedAt as an RFC3339 string, Podman as a time object.
+    timestamp = "{{.State.StartedAt}}" if RUNTIME == "docker" else "{{.State.StartedAt.Unix}}"
+    started = container_output("inspect", "--format", timestamp, EMULATOR)
+    if not started or started == "<no value>":
         return False
-    logs = podman("logs", "--since", started, EMULATOR)
+    logs = container_output("logs", "--since", started, EMULATOR)
     if "User defined entities created for SB Emulator" not in logs or "Emulator Service is Successfully Up!" not in logs:
         return False
     try:
@@ -59,7 +62,7 @@ def ensure_stack():
         if os.environ.get("ACCEPT_EULA") != "Y":
             raise SystemExit("Startup requires ACCEPT_EULA=Y for the Service Bus emulator and SQL Server terms.")
         print("Starting the Billing Compose stack...", flush=True)
-        subprocess.run(["podman", "compose", "-f", COMPOSE, "up", "-d", "--pull", "missing"],
+        subprocess.run([RUNTIME, "compose", "-f", COMPOSE, "up", "-d", "--pull", "missing"],
                        check=True, timeout=300)
     print("Waiting for Billing topology, SQL Server and Azurite...", flush=True)
     deadline = time.monotonic() + int(timeout)
@@ -68,7 +71,7 @@ def ensure_stack():
             print("Billing stack ready.", flush=True)
             return
         time.sleep(2)
-    raise SystemExit(f"Billing readiness timed out. Check podman compose -f {COMPOSE} ps and emulator logs.")
+    raise SystemExit(f"Billing readiness timed out. Check {RUNTIME} compose -f {COMPOSE} ps and emulator logs.")
 
 
 def verify(project, suites, report):

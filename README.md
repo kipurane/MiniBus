@@ -248,6 +248,14 @@ podman compose -f samples/MiniBus.Samples.Billing.FunctionApp/servicebus-emulato
 
 Run `python3 eng/test_integration_runner.py` for offline checks of the runner itself.
 
+### Integration CI
+
+The [integration workflow](.github/workflows/integration.yml) runs on pull requests, merge groups, pushes to `main` and manual dispatch. It uses the same command and required test list as local verification. On Ubuntu it selects Docker Compose with `MINIBUS_CONTAINER_RUNTIME=docker` and removes the Billing stack after the run. Podman remains the local default.
+
+The job requires no Azure credentials. If you accept the Service Bus emulator and SQL Server container terms for CI, set the GitHub Actions repository variable `MINIBUS_CI_ACCEPT_EULA` to `Y`. The job fails if acceptance is missing, a dependency is unavailable, or a required test fails, skips or goes missing.
+
+To enforce the check, first verify a successful hosted run on a pull request. Then require **SQL Server, Azurite and Service Bus emulator** from GitHub Actions in the ruleset for `main`. Publishing the workflow alone does not block merges. The [live Azure workflow](.github/workflows/live-azure-servicebus-tests.yml) runs only on manual dispatch.
+
 ### SQL Integration Tests
 
 `MiniBus.Persistence.Sql.Tests` includes SQL Server-backed integration tests. They use Testcontainers by default when Podman is available, so developers do not need to provision a database manually.

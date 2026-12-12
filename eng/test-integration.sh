@@ -2,22 +2,33 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-for tool in podman python3 dotnet; do
+export MINIBUS_CONTAINER_RUNTIME="${MINIBUS_CONTAINER_RUNTIME:-podman}"
+case "$MINIBUS_CONTAINER_RUNTIME" in
+    podman|docker) ;;
+    *) echo "MINIBUS_CONTAINER_RUNTIME must be podman or docker." >&2; exit 1 ;;
+esac
+
+for tool in "$MINIBUS_CONTAINER_RUNTIME" python3 dotnet; do
     command -v "$tool" >/dev/null || { echo "Missing required command: $tool" >&2; exit 1; }
 done
 
-if [[ $(uname -s) == Darwin ]]; then
-    socket=$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')
-    export DOCKER_HOST="unix://$socket"
-    export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
-    export TESTCONTAINERS_RYUK_DISABLED=true
+if [[ "$MINIBUS_CONTAINER_RUNTIME" == docker ]]; then
+    docker info >/dev/null
+    docker compose version
 else
-    export DOCKER_HOST="${DOCKER_HOST:-unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock}"
-fi
+    if [[ $(uname -s) == Darwin ]]; then
+        socket=$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')
+        export DOCKER_HOST="unix://$socket"
+        export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
+        export TESTCONTAINERS_RYUK_DISABLED=true
+    else
+        export DOCKER_HOST="${DOCKER_HOST:-unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock}"
+    fi
 
-if ! podman --url "$DOCKER_HOST" info >/dev/null 2>&1; then
-    echo "Podman API unavailable. Start the Podman machine or socket and retry." >&2
-    exit 1
+    if ! podman --url "$DOCKER_HOST" info >/dev/null 2>&1; then
+        echo "Podman API unavailable. Start the Podman machine or socket and retry." >&2
+        exit 1
+    fi
 fi
 
 # Always target disposable local services, even in a shell configured for external tests.

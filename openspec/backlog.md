@@ -11,7 +11,8 @@ Prioritize [production reliability](#production-reliability) before extending th
 ### Development and verification improvements
 
 - [x] [Package SQL schema scripts as non-compiling content](changes/fix-sql-package-schema-content/proposal.md). The [consumer check](../eng/verify-sql-package.py) verifies the archive, restored build actions and fresh consumer builds on SDKs 10 and 11.
-- [ ] Run solution restore, build, infrastructure-free tests and the TypeScript/Vite build on pull requests without secrets. Split SQL Server, Azurite and emulator runs from the [live Azure workflow](../.github/workflows/live-azure-servicebus-tests.yml), which currently also triggers on push and pull request. Gate live use explicitly.
+- [ ] Run solution restore, build, infrastructure-free tests and the TypeScript/Vite build on pull requests without secrets.
+- [ ] Verify the [integration workflow](../.github/workflows/integration.yml) on GitHub and require its check on `main`. The [shared runner](changes/require-integration-ci/tasks.md) covers SQL Server, Azurite and the emulator separately from manual live Azure tests.
 - [x] Verify mixed outbox batches in SQL Server. [The integration test](../tests/MiniBus.Persistence.Sql.Tests/SqlServerIntegrationTests.cs#L196) verifies failure metadata and claim release for an unknown identity alongside a successful dispatch.
 - [ ] Fix the emulator test gate so the installed xUnit runner reports an unavailable emulator as a skip. Verify both offline and running-emulator paths, including failure when a required CI dependency is down.
 - [ ] Verify a clean Release pack, installed CLI, generated Function App and packaged web assets in CI. Use locked frontend installs and invalidate cached dependencies when the lockfile changes. Record clean and incremental build times.

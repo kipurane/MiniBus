@@ -1,0 +1,43 @@
+name: Integration tests
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    name: SQL Server, Azurite and Service Bus emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Check integration runner
+        run: python3 eng/test_integration_runner.py
+
+      - name: Require all local integration tests
+        env:
+          ACCEPT_EULA: ${{ vars.MINIBUS_CI_ACCEPT_EULA }}
+          MINIBUS_CONTAINER_RUNTIME: docker
+        run: |
+          if [[ "$ACCEPT_EULA" != Y ]]; then
+            echo "::error::Missing CI license acceptance. See Integration CI in README.md."
+            exit 1
+          fi
+          ./eng/test-integration.sh
+
+      - name: Remove Billing containers
+        if: always()
+        run: docker compose -f samples/MiniBus.Samples.Billing.FunctionApp/servicebus-emulator/compose.yaml down --volumes
