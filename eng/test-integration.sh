@@ -2,6 +2,11 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+if (( $# > 1 )) || [[ $# == 1 && $1 != --solution ]]; then
+    echo "Usage: $0 [--solution]" >&2
+    exit 2
+fi
+
 export MINIBUS_CONTAINER_RUNTIME="${MINIBUS_CONTAINER_RUNTIME:-podman}"
 case "$MINIBUS_CONTAINER_RUNTIME" in
     podman|docker) ;;
@@ -33,7 +38,7 @@ fi
 
 # Always target disposable local services, even in a shell configured for external tests.
 unset MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING MINIBUS_SQLSERVER_TEST_CONNECTION_STRING
-unset MINIBUS_AZURE_STORAGE_TEST_CONNECTION_STRING
+unset MINIBUS_AZURE_STORAGE_TEST_CONNECTION_STRING MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING
 export MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS=false MINIBUS_BILLING_SQL_PORT=14333
 export PODMAN_COMPOSE_WARNING_LOGS=false
-exec python3 eng/run-integration.py
+exec python3 eng/run-integration.py "$@"

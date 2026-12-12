@@ -3,6 +3,7 @@
 import os
 import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,45 @@ runner = runpy.run_path(str(Path(__file__).with_name("run-integration.py")))
 
 
 class IntegrationRunnerTests(unittest.TestCase):
+    def test_offline_filter_excludes_only_infrastructure_and_live_cases(self):
+        # CI needs just the filter, even when no container client is installed.
+        script = Path(__file__).with_name("run-integration.py")
+        output = subprocess.check_output([sys.executable, str(script), "--offline-filter"],
+                                         env=dict(os.environ, PATH=""), text=True)
+        exclusions = output.strip().split("&")
+        expected = ["Category!=LiveAzureServiceBus"]
+        for project, suites in runner["SUITES"].items():
+            expected.extend(f"FullyQualifiedName!~{project}.{suite}." for suite in suites)
+        self.assertCountEqual(exclusions, expected)
+
+    def test_full_solution_is_serial_and_unfiltered_and_requires_local_cases(self):
+        main = runner["main"]
+        with tempfile.TemporaryDirectory() as directory, patch("subprocess.run") as run, \
+             patch.dict(main.__globals__, ensure_stack=lambda: None,
+                        SUITES={directory: {"Cases": "Cases.cs"}}):
+            project = Path(directory)
+            (project / "Cases.cs").write_text("[SqlServerFact] public Task Local() {}")
+            with self.assertRaisesRegex(SystemExit, "Missing required tests"):
+                main(solution=True)
+            run.assert_called_once()
+            command = run.call_args.args[0]
+            self.assertEqual(command[:4], ["dotnet", "test", "MiniBus.sln", "-m:1"])
+            self.assertNotIn("--filter", command)
+            self.assertTrue(run.call_args.kwargs["check"])
+
+            def write_reports(args, **kwargs):
+                results = Path(args[args.index("--results-directory") + 1])
+                (results / "live.trx").write_text('<TestRun><UnitTestResult testName="Live" outcome="NotExecuted"/></TestRun>')
+                (results / "local.trx").write_text(
+                    f'<TestRun><UnitTestResult testName="{project.name}.Cases.Local" outcome="{outcome}"/></TestRun>')
+
+            run.side_effect = write_reports
+            outcome = "NotExecuted"
+            with self.assertRaisesRegex(SystemExit, "Cases.Local"):
+                main(solution=True)
+            outcome = "Passed"
+            main(solution=True)
+
     def test_docker_starts_compose_and_checks_current_start_before_testing(self):
         ensure = runner["ensure_stack"]
         started = "2026-01-02T03:04:05.123456789Z"

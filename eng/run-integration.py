@@ -1,5 +1,6 @@
 """Start the Billing dependencies and require all local infrastructure tests to pass."""
 
+import argparse
 import os
 import re
 import socket
@@ -74,6 +75,13 @@ def ensure_stack():
     raise SystemExit(f"Billing readiness timed out. Check {RUNTIME} compose -f {COMPOSE} ps and emulator logs.")
 
 
+def offline_filter():
+    exclusions = ["Category!=LiveAzureServiceBus"]
+    for project, suites in SUITES.items():
+        exclusions.extend(f"FullyQualifiedName!~{project}.{suite}." for suite in suites)
+    return "&".join(exclusions)
+
+
 def verify(project, suites, report):
     if not report.is_file():
         raise SystemExit(f"Missing test report for {project.name}")
@@ -84,6 +92,10 @@ def verify(project, suites, report):
         if result.get("outcome") != "Passed":
             raise SystemExit(f"Required test did not pass: {name}")
         passed.add(name)
+    require_cases(project, suites, passed)
+
+
+def require_cases(project, suites, passed):
     for suite, source in suites.items():
         # These fixtures use parameterless infrastructure facts. Check names so a
         # new passing case cannot conceal a missing or undiscovered case.
@@ -95,9 +107,20 @@ def verify(project, suites, report):
         print(f"Verified {len(expected)} tests in {suite}.", flush=True)
 
 
-def main():
+def main(solution=False):
     ensure_stack()
     with tempfile.TemporaryDirectory(prefix="minibus-integration-") as directory:
+        if solution:
+            subprocess.run(["dotnet", "test", "MiniBus.sln", "-m:1",
+                            "--results-directory", directory, "--logger", "trx"], check=True)
+            # The full run includes opt-in Azure skips. Require every local fixture to pass.
+            passed = {result.get("testName") for report in Path(directory).glob("*.trx")
+                      for result in ET.parse(report).findall(".//{*}UnitTestResult")
+                      if result.get("outcome") == "Passed"}
+            for name, suites in SUITES.items():
+                require_cases(Path("tests") / name, suites, passed)
+            return
+
         for name, suites in SUITES.items():
             project = Path("tests") / name
             selection = "|".join(f"FullyQualifiedName~{suite}" for suite in suites)
@@ -109,7 +132,15 @@ def main():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--offline-filter", action="store_true", help="Print the VSTest filter without starting services")
+    mode.add_argument("--solution", action="store_true", help="Run the full solution after checking local services")
+    args = parser.parse_args()
     try:
-        main()
+        if args.offline_filter:
+            print(offline_filter())
+        else:
+            main(solution=args.solution)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         raise SystemExit(str(error)) from None

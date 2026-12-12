@@ -1,0 +1,62 @@
+name: Pull request checks
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  solution:
+    name: Build and test without infrastructure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore solution
+        run: dotnet restore MiniBus.sln
+
+      - name: Build solution
+        run: dotnet build MiniBus.sln --no-restore
+
+      - name: Check test selection and integration runner
+        run: python3 eng/test_integration_runner.py
+
+      - name: Run infrastructure-free tests
+        run: |
+          filter=$(python3 eng/run-integration.py --offline-filter)
+          dotnet test MiniBus.sln --no-build -m:1 --filter "$filter" -- RunConfiguration.TreatNoTestsAsError=true
+
+  client:
+    name: TypeScript and Vite build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: src/MiniBus.Tooling.Web/ClientApp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: src/MiniBus.Tooling.Web/ClientApp/package-lock.json
+
+      - run: npm ci
+      - run: npm run build

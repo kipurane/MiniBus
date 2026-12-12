@@ -226,6 +226,29 @@ Primary names and aliases are case-sensitive. Choose names that remain unchanged
 
 Deploy consumers with the mappings before producers emit stable names. Keep old names as aliases until queued, scheduled, and outbox messages have drained, including during rollback. A stable name resolves the contract type; it does not transform incompatible message bodies or provide schema versioning.
 
+### Pull request checks
+
+The [verification workflow](.github/workflows/verify.yml) runs two independent jobs on pull requests, merge groups, pushes to `main` and manual dispatch. Neither job needs service credentials, a container runtime or license acceptance.
+
+Run the .NET checks from the repository root with Python 3 and the repository SDK.
+
+```bash
+dotnet restore MiniBus.sln
+dotnet build MiniBus.sln --no-restore
+python3 eng/test_integration_runner.py
+filter=$(python3 eng/run-integration.py --offline-filter) &&
+dotnet test MiniBus.sln --no-build -m:1 --filter "$filter" -- RunConfiguration.TreatNoTestsAsError=true
+```
+
+The filter excludes the local service fixtures in [the integration runner](eng/run-integration.py) and the `LiveAzureServiceBus` category. Unit and direct delivery tests in the same projects still run. Register new local service fixtures in `SUITES` to keep the infrastructure-free and integration runs in sync.
+
+Run the client job with Node.js 24 in `src/MiniBus.Tooling.Web/ClientApp`. The build type-checks TypeScript and writes the Vite bundle to `../wwwroot`.
+
+```bash
+npm ci
+npm run build
+```
+
 ### Run local integration tests
 
 Start Podman and stop the Billing and Inventory Function hosts so they cannot consume test messages. On macOS use `podman machine start` if the machine is stopped. Install a Podman Compose provider, Python 3.8+ and the repository's .NET SDK.
@@ -239,6 +262,8 @@ ACCEPT_EULA=Y ./eng/test-integration.sh
 The command checks the Podman API and starts the Billing Compose stack if needed. It waits for the current emulator startup to load the topology and for local ports 5672, 14333 and 10000 to respond. Set `MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS` to change the 180-second readiness timeout.
 
 It runs the emulator and SQL-backed acceptance tests, SQL persistence, SQL tooling and Azure Storage integration fixtures in sequence. It uses local Testcontainers for the standalone SQL and Azurite fixtures and ignores external test connection strings. Missing reports, missing cases, skips and failures all fail the command. Live Azure tests stay off.
+
+For the full solution, use `./eng/test-integration.sh --solution`. It runs `dotnet test MiniBus.sln -m:1` with the same local setup and checks the test reports for every required local case. The live Azure tests remain disabled. Run only one command at a time so broker consumers do not compete.
 
 The stack stays running. Run `./eng/test-integration.sh` to reuse it. To stop the sample services, run
 
@@ -266,18 +291,7 @@ Prerequisites for the Testcontainers path:
 - On Apple Silicon, the engine must be able to run `linux/amd64` containers.
 - The tests use the pinned SQL Server image `mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04` and set the container platform to `linux/amd64`.
 
-On macOS, run the full solution suite against the running Podman VM from the repository root:
-
-```bash
-DOCKER_HOST="unix://$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')" \
-TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock \
-TESTCONTAINERS_RYUK_DISABLED=true \
-dotnet test MiniBus.sln -m:1
-```
-
-Running one project at a time limits simultaneous SQL Server containers. This helps on smaller Podman machines when the Billing stack is also running.
-
-These settings apply only to this command. Testcontainers uses the Podman API to start SQL Server and Azurite. If the test process is interrupted, check `podman ps -a` for leftover test containers because the Ryuk cleanup service is disabled.
+On macOS, the [local integration runner](#run-local-integration-tests) discovers the Podman socket and configures Testcontainers for the command. Its full solution mode runs one project at a time to limit simultaneous SQL Server containers. If the test process is interrupted, check `podman ps -a` for leftover test containers because the Ryuk cleanup service is disabled.
 
 The Service Bus emulator acceptance tests also need the [Billing sample emulator stack](samples/MiniBus.Samples.Billing.FunctionApp/README.md) running before the suite starts. Wait for the emulator to report that it is ready. With the emulator offline, the current runner can count intended skips as failures. See the [offline test command](tests/MiniBus.AcceptanceTests/README.md#running-without-the-emulator). Live Azure Service Bus tests require their own [explicit opt-in](tests/MiniBus.AzureServiceBus.IntegrationTests/README.md).
 

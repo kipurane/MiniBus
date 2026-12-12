@@ -8,13 +8,13 @@
 
 - `dotnet restore MiniBus.sln` restores solution dependencies.
 - `dotnet build MiniBus.sln` builds the solution using the SDK selected by `global.json`.
-- `dotnet test MiniBus.sln` runs the solution tests; infrastructure-dependent tests require additional setup.
+- For infrastructure-free tests, use the [pull request checks](README.md#pull-request-checks). For the full suite with local services, use `./eng/test-integration.sh --solution`.
 - `dotnet pack MiniBus.sln -c Release` verifies package creation for package-related changes.
 - Run `npm ci` and `npm run build` in `src/MiniBus.Tooling.Web/ClientApp/` to install locked dependencies and validate frontend changes. The .NET project builds the client during pack and publish.
 - `./eng/verify-templates.sh` verifies the project templates.
 - `ACCEPT_EULA=Y ASPIRE_CONTAINER_RUNTIME=podman dotnet run --project samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj` starts the local reference environment. See the sample README for prerequisites.
 
-On macOS, configure Podman for the SQL Server and Azurite Testcontainers tests as described in the root README. Start the Service Bus emulator separately before running its acceptance tests.
+For SQL Server, Azurite or emulator verification, follow [local integration setup](README.md#run-local-integration-tests). The runner discovers the Podman socket and checks the Billing stack before testing.
 
 ## Coding Style and Architecture
 
@@ -34,4 +34,4 @@ Recent commits use short imperative subjects, sometimes with prefixes such as `f
 
 ## Configuration and OpenSpec
 
-Keep credentials out of source control and test output. Use environment variables or local settings for connection strings. Check `openspec list` and `openspec status` when working on a change, and keep its task checklist aligned with completed work.
+Keep credentials out of source control and test output. Use environment variables or local settings for connection strings. Check `openspec list` and `openspec status --change <name>` when working on a change, and keep its task checklist aligned with completed work.
