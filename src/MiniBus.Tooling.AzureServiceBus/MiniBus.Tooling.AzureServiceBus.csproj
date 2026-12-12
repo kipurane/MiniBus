@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <LangVersion>latest</LangVersion>
+        <IsPackable>true</IsPackable>
+        <Title>MiniBus Azure Service Bus Tooling</Title>
+        <Description>Read-only Azure Service Bus inspection for MiniBus tooling.</Description>
+        <PackageTags>minibus;tooling;azure;servicebus;diagnostics</PackageTags>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.20.1" />
+        <ProjectReference Include="../MiniBus.Core/MiniBus.Core.csproj" />
+        <ProjectReference Include="../MiniBus.Tooling.Core/MiniBus.Tooling.Core.csproj" />
+    </ItemGroup>
+
+</Project>

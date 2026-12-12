@@ -296,7 +296,7 @@ public sealed class MiniBusToolingCliApplication
         return 0;
     }
 
-    private static void WriteObject(object value, TextWriter output, bool json)
+    internal static void WriteObject(object value, TextWriter output, bool json)
     {
         if (json)
         {
@@ -307,7 +307,7 @@ public sealed class MiniBusToolingCliApplication
         output.WriteLine(value);
     }
 
-    private static void WriteTable(
+    internal static void WriteTable(
         TextWriter output,
         IReadOnlyList<string> headers,
         IEnumerable<IReadOnlyList<string>> rows)
@@ -328,6 +328,8 @@ public sealed class MiniBusToolingCliApplication
             .Replace('\r', ' ')
             .Replace('\n', ' ')
             .Replace("|", "\\|", StringComparison.Ordinal);
+        normalized = string.Concat(normalized.Select(character =>
+            char.IsControl(character) ? $"\\u{(int)character:x4}" : character.ToString()));
 
         if (normalized.Length <= TableCellMaxLength)
         {

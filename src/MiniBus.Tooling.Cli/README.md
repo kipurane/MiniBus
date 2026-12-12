@@ -5,3 +5,26 @@ Command-line tooling for local MiniBus troubleshooting.
 Read-only commands list SQL inbox, outbox, and saga records or show a best-effort SQL timeline for a message id or correlation id. The CLI supports compact table output by default and JSON output for scripts.
 
 Bounded outbox drain is modeled as an explicit action and requires a host-provided `SqlMiniBusOutboxDispatcher` with transport dispatch dependencies. The standalone CLI command reports that drain is unsupported unless those dependencies are supplied.
+
+## Azure Service Bus inspection
+
+Set the environment variable for the command you run. Broker commands work independently of SQL configuration.
+
+| Commands | Environment variable | Azure SAS access |
+| --- | --- | --- |
+| Queue, topic, and subscription listing | `MINIBUS_TOOLING_SERVICEBUS_MANAGEMENT_CONNECTION_STRING` | Namespace Manage |
+| Dead-letter queue (DLQ) peek | `MINIBUS_TOOLING_SERVICEBUS_CONNECTION_STRING` | Listen on the target queue or topic |
+
+For the local Billing sample emulator, use its management connection string with port `5300` for inventory and its AMQP connection string with port `5672` (or the default AMQP port) for peek. [Microsoft emulator configuration](https://learn.microsoft.com/en-us/azure/service-bus-messaging/test-locally-with-service-bus-emulator)
+
+```bash
+minibus broker queues
+minibus broker topics
+minibus broker subscriptions --topic domain-events
+minibus broker dlq peek --queue billing-queue --limit 10
+minibus broker dlq peek --topic domain-events --subscription billing --format json
+```
+
+The local Billing emulator was verified to enumerate all three entity types, return queue and subscription counts, and peek queue and subscription DLQs. Broker counts are snapshots. When runtime counts are unsupported, the CLI displays `Unavailable` in tables and `null` in JSON. Successful empty queries display `No results.` or `[]`.
+
+Peek returns up to 20 messages by default and accepts limits from 1 to 100. It shows message ID, correlation ID, enqueue time, sequence number, and MiniBus message identity when available. Peek leaves messages in the DLQ and omits payloads, application properties outside the selected metadata, claim-check references, and free-form dead-letter diagnostics.

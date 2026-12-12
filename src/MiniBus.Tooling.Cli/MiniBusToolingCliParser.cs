@@ -3,7 +3,10 @@ namespace MiniBus.Tooling.Cli;
 public sealed record MiniBusToolingCliParsedCommand(
     IReadOnlyList<string> Arguments,
     IReadOnlyDictionary<string, string?> Options,
-    bool HelpRequested);
+    bool HelpRequested)
+{
+    public IReadOnlySet<string> DuplicateOptions { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+}
 
 public static class MiniBusToolingCliParser
 {
@@ -11,6 +14,7 @@ public static class MiniBusToolingCliParser
     {
         var arguments = new List<string>();
         var options = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var duplicates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var help = false;
 
         for (var index = 0; index < args.Count; index++)
@@ -36,9 +40,13 @@ public static class MiniBusToolingCliParser
                 value = args[++index];
             }
 
+            if (options.ContainsKey(name))
+            {
+                duplicates.Add(name);
+            }
             options[name] = value;
         }
 
-        return new MiniBusToolingCliParsedCommand(arguments, options, help);
+        return new MiniBusToolingCliParsedCommand(arguments, options, help) { DuplicateOptions = duplicates };
     }
 }

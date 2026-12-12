@@ -7,6 +7,7 @@ internal static class MiniBusToolingCliHelp
 
         Usage:
           minibus --connection-string <value> [--schema MiniBus] [--format table|json] <command>
+          minibus broker <command> [--format table|json]
 
         Commands:
           inbox list                    List SQL inbox records
@@ -17,7 +18,20 @@ internal static class MiniBusToolingCliHelp
                                         Show best-effort SQL timeline for a correlation
           outbox drain --max-batches N  Run an explicit bounded outbox drain when a host supplies dispatch dependencies
 
-        Common filters:
+        Service Bus commands:
+          broker queues                 List queues and available counts
+          broker topics                 List topics
+          broker subscriptions --topic NAME
+                                        List subscriptions and available counts
+          broker dlq peek --queue NAME [--limit N]
+          broker dlq peek --topic NAME --subscription NAME [--limit N]
+                                        Peek at metadata in one dead-letter queue (default 20, maximum 100)
+
+        Service Bus connection settings:
+          Inventory: MINIBUS_TOOLING_SERVICEBUS_MANAGEMENT_CONNECTION_STRING
+          DLQ peek:  MINIBUS_TOOLING_SERVICEBUS_CONNECTION_STRING
+
+        Common SQL filters:
           --endpoint NAME
           --message-id ID
           --correlation-id ID

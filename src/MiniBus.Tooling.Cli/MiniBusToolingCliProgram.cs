@@ -19,6 +19,11 @@ public static class MiniBusToolingCliProgram
             return Task.FromResult(0);
         }
 
+        if (string.Equals(parsed.Arguments.FirstOrDefault(), "broker", StringComparison.OrdinalIgnoreCase))
+        {
+            return MiniBusBrokerCli.RunAsync(parsed, output, error, cancellationToken);
+        }
+
         if (!parsed.Options.TryGetValue("connection-string", out var connectionString)
             || string.IsNullOrWhiteSpace(connectionString))
         {

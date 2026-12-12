@@ -1,0 +1,203 @@
+using Azure;
+using MiniBus.Tooling.Cli;
+using MiniBus.Tooling.Core;
+using Xunit;
+
+namespace MiniBus.Tooling.Cli.Tests;
+
+public sealed class MiniBusBrokerCliTests
+{
+    [Theory]
+    [InlineData("broker queues", MiniBusBrokerCli.ManagementSetting, "queues")]
+    [InlineData("broker topics", MiniBusBrokerCli.ManagementSetting, "topics")]
+    [InlineData("broker subscriptions --topic Orders", MiniBusBrokerCli.ManagementSetting, "Orders")]
+    [InlineData("broker dlq peek --queue billing", MiniBusBrokerCli.PeekSetting, "billing")]
+    public async Task Run_UsesOnlySettingsAndReaderForRequestedOperation(string args, string setting, string destination)
+    {
+        var reader = new Reader();
+        var settings = new List<string>();
+
+        var result = await Run(args, reader, key =>
+        {
+            settings.Add(key);
+            return key == setting ? "configured" : null;
+        });
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(setting, Assert.Single(settings));
+        Assert.Equal(destination, reader.Destination);
+        Assert.Equal("", result.Error);
+    }
+
+    [Theory]
+    [InlineData("broker queues", MiniBusBrokerCli.ManagementSetting)]
+    [InlineData("broker dlq peek --queue billing", MiniBusBrokerCli.PeekSetting)]
+    public async Task Run_MissingSettingReportsItsName(string args, string setting)
+    {
+        var reader = new Reader();
+
+        var result = await Run(args, reader, _ => null);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains(setting, result.Error, StringComparison.Ordinal);
+        Assert.Null(reader.Destination);
+    }
+
+    [Theory]
+    [InlineData("broker dlq peek --queue billing", null, 20)]
+    [InlineData("broker dlq peek --topic Orders --subscription billing --limit 1", "Orders", 1)]
+    [InlineData("broker dlq peek --queue billing --limit 100", null, 100)]
+    public async Task Run_PeekPassesLimitAndTarget(string args, string? topic, int limit)
+    {
+        var reader = new Reader();
+
+        var result = await Run(args, reader);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(("billing", topic, limit), (reader.Destination, reader.Topic, reader.Limit));
+    }
+
+    [Theory]
+    [InlineData("broker dlq peek --queue billing --topic orders --subscription billing")]
+    [InlineData("broker dlq peek --topic orders")]
+    [InlineData("broker dlq peek --subscription billing")]
+    [InlineData("broker dlq peek --queue billing --limit 0")]
+    [InlineData("broker dlq peek --queue billing --limit 101")]
+    [InlineData("broker dlq peek --queue billing --limit")]
+    [InlineData("broker dlq peek --queue billing --queue inventory")]
+    [InlineData("broker subscriptions")]
+    public async Task Run_InvalidArgumentsDoNotReadConfigurationOrCallProvider(string args)
+    {
+        var reader = new Reader();
+
+        var result = await Run(args, reader, _ => throw new InvalidOperationException("Unexpected settings read."));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.NotEmpty(result.Error);
+        Assert.Null(reader.Destination);
+    }
+
+    [Fact]
+    public async Task Run_ReportsZeroAndUnavailableCountsInBothFormats()
+    {
+        var reader = new Reader { Entities = [new("billing", ActiveMessageCount: 0)] };
+
+        var table = await Run("broker queues", reader);
+        var json = await Run("broker queues --format json", reader);
+
+        Assert.Contains("billing | 0 | Unavailable", table.Output, StringComparison.Ordinal);
+        Assert.Contains("\"activeMessageCount\": 0", json.Output, StringComparison.Ordinal);
+        Assert.Contains("\"deadLetterMessageCount\": null", json.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Run_EmptyPeekIsSuccessfulInBothFormats()
+    {
+        var table = await Run("broker dlq peek --queue billing", new Reader());
+        var json = await Run("broker dlq peek --queue billing --format json", new Reader());
+
+        Assert.Equal(0, table.ExitCode);
+        Assert.Contains("No results.", table.Output, StringComparison.Ordinal);
+        Assert.Equal(0, json.ExitCode);
+        Assert.Equal("[]", json.Output.Trim());
+    }
+
+    [Fact]
+    public async Task Run_PeekRendersMetadataInBothFormats()
+    {
+        var reader = new Reader { Messages = [new("m1", "c1", DateTimeOffset.UnixEpoch, 42, "order.received")] };
+
+        var table = await Run("broker dlq peek --queue billing", reader);
+        var json = await Run("broker dlq peek --queue billing --format json", reader);
+
+        Assert.Contains("m1 | c1 | 1970-01-01", table.Output, StringComparison.Ordinal);
+        using var document = System.Text.Json.JsonDocument.Parse(json.Output);
+        var properties = document.RootElement[0].EnumerateObject().Select(property => property.Name).ToArray();
+        Assert.Equal(new[] { "messageId", "correlationId", "enqueuedUtc", "sequenceNumber", "messageIdentity" }, properties);
+    }
+
+    [Fact]
+    public async Task Run_PeekEscapesTerminalControlCharacters()
+    {
+        var reader = new Reader { Messages = [new("m\u001b[2J", "c\u0007", DateTimeOffset.UnixEpoch, 42, null)] };
+        var result = await Run("broker dlq peek --queue billing", reader);
+        Assert.Contains("m\\u001b[2J", result.Output, StringComparison.Ordinal);
+        Assert.Contains("c\\u0007", result.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b", result.Output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(403, "denied")]
+    [InlineData(404, "not found")]
+    [InlineData(501, "unavailable")]
+    [InlineData(503, "Could not reach")]
+    public async Task Run_BrokerFailuresReturnSanitizedDiagnostics(int status, string expected)
+    {
+        var reader = new Reader { Failure = new RequestFailedException(status, "SharedAccessKey=private-key") };
+
+        var result = await Run("broker queues --format json", reader);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Output);
+        Assert.Contains(expected, result.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-key", result.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Run_PublicEntryPointRoutesBrokerBeforeSql()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+
+        var exitCode = await MiniBusToolingCliProgram.RunAsync(
+            ["broker", "dlq", "peek", "--queue", "billing", "--limit", "0"], output, error);
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("--limit", error.ToString(), StringComparison.Ordinal);
+    }
+
+    private static async Task<(int ExitCode, string Output, string Error)> Run(
+        string args, Reader reader, Func<string, string?>? settings = null)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var exitCode = await MiniBusBrokerCli.RunAsync(
+            MiniBusToolingCliParser.Parse(args.Split(' ')), output, error, default,
+            settings ?? (_ => "configured"), _ => reader, _ => reader);
+        return (exitCode, output.ToString(), error.ToString());
+    }
+
+    private sealed class Reader : IMiniBusBrokerInventoryReader, IMiniBusDeadLetterReader
+    {
+        public string? Destination { get; private set; }
+        public string? Topic { get; private set; }
+        public int Limit { get; private set; }
+        public Exception? Failure { get; init; }
+        public IReadOnlyList<MiniBusBrokerEntity> Entities { get; init; } = [];
+        public IReadOnlyList<MiniBusDeadLetterMessage> Messages { get; init; } = [];
+
+        public Task<IReadOnlyList<MiniBusBrokerEntity>> ListQueuesAsync(CancellationToken cancellationToken = default) =>
+            List("queues");
+
+        public Task<IReadOnlyList<MiniBusBrokerEntity>> ListTopicsAsync(CancellationToken cancellationToken = default) =>
+            List("topics");
+
+        public Task<IReadOnlyList<MiniBusBrokerEntity>> ListSubscriptionsAsync(
+            string topic, CancellationToken cancellationToken = default) => List(topic);
+
+        public Task<IReadOnlyList<MiniBusDeadLetterMessage>> PeekAsync(
+            string entityName, string? topic, int limit, CancellationToken cancellationToken = default)
+        {
+            Destination = entityName;
+            Topic = topic;
+            Limit = limit;
+            return Task.FromResult(Messages);
+        }
+
+        private Task<IReadOnlyList<MiniBusBrokerEntity>> List(string destination)
+        {
+            Destination = destination;
+            return Failure is null ? Task.FromResult(Entities) : Task.FromException<IReadOnlyList<MiniBusBrokerEntity>>(Failure);
+        }
+    }
+}

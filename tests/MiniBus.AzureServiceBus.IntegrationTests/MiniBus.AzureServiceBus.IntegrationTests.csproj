@@ -26,6 +26,7 @@
     <ProjectReference Include="../../src/MiniBus.AzureFunctions/MiniBus.AzureFunctions.csproj" />
     <ProjectReference Include="../../src/MiniBus.AzureServiceBus/MiniBus.AzureServiceBus.csproj" />
     <ProjectReference Include="../../src/MiniBus.Core/MiniBus.Core.csproj" />
+    <ProjectReference Include="../../src/MiniBus.Tooling.AzureServiceBus/MiniBus.Tooling.AzureServiceBus.csproj" />
   </ItemGroup>
 
 </Project>

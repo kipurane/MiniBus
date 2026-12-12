@@ -1,0 +1,78 @@
+using Azure.Messaging.ServiceBus;
+using MiniBus.Core.Headers;
+using MiniBus.Tooling.Core;
+
+namespace MiniBus.Tooling.AzureServiceBus.Tests;
+
+public sealed class DeadLetterReaderTests
+{
+    [Theory]
+    [InlineData(null)]
+    [InlineData("orders")]
+    public async Task Peek_SelectsDeadLetterSubqueueAndProjectsOnlyOperationalMetadata(string? topic)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var client = new Client();
+        await using var reader = new AzureServiceBusDeadLetterReader(client);
+
+        var result = Assert.Single(await reader.PeekAsync("billing", topic, 17, cancellation.Token));
+
+        Assert.Equal(("billing", topic, SubQueue.DeadLetter), client.Target);
+        Assert.Equal((17, cancellation.Token), client.Receiver.PeekRequest);
+        Assert.Equal(new MiniBusDeadLetterMessage("m1", "c1", Receiver.EnqueuedUtc, 42, "order.received"), result);
+        Assert.True(client.Receiver.Disposed);
+    }
+
+    private sealed class Client : ServiceBusClient
+    {
+        public Receiver Receiver { get; } = new();
+        public (string Name, string? Topic, SubQueue SubQueue) Target { get; private set; }
+
+        public override ServiceBusReceiver CreateReceiver(string queueName, ServiceBusReceiverOptions options)
+        {
+            Target = (queueName, null, options.SubQueue);
+            return Receiver;
+        }
+
+        public override ServiceBusReceiver CreateReceiver(
+            string topicName, string subscriptionName, ServiceBusReceiverOptions options)
+        {
+            Target = (subscriptionName, topicName, options.SubQueue);
+            return Receiver;
+        }
+    }
+
+    private sealed class Receiver : ServiceBusReceiver
+    {
+        public static readonly DateTimeOffset EnqueuedUtc = DateTimeOffset.UnixEpoch.AddMinutes(10);
+
+        public (int Limit, CancellationToken Token) PeekRequest { get; private set; }
+
+        public bool Disposed { get; private set; }
+
+        public override Task<IReadOnlyList<ServiceBusReceivedMessage>> PeekMessagesAsync(
+            int maxMessages, long? fromSequenceNumber = null, CancellationToken cancellationToken = default)
+        {
+            PeekRequest = (maxMessages, cancellationToken);
+            var message = ServiceBusModelFactory.ServiceBusReceivedMessage(
+                body: BinaryData.FromString("private payload"),
+                messageId: "m1",
+                correlationId: "c1",
+                sequenceNumber: 42,
+                enqueuedTime: EnqueuedUtc,
+                properties: new Dictionary<string, object>
+                {
+                    [MiniBusHeaderNames.MessageType] = "order.received",
+                    ["private-property"] = "private value",
+                    ["DeadLetterErrorDescription"] = "private diagnostic"
+                });
+            return Task.FromResult<IReadOnlyList<ServiceBusReceivedMessage>>([message]);
+        }
+
+        public override ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return ValueTask.CompletedTask;
+        }
+    }
+}
