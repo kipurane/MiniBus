@@ -7,13 +7,16 @@ internal sealed class PersistenceBehavior : IMiniBusProcessingBehavior
 {
     private readonly IServiceProvider _serviceProvider;
     private readonly MiniBusProcessingDiagnostics _diagnostics;
+    private readonly PersistenceMode _mode;
 
     public PersistenceBehavior(
         IServiceProvider serviceProvider,
-        MiniBusProcessingDiagnostics diagnostics)
+        MiniBusProcessingDiagnostics diagnostics,
+        PersistenceMode mode)
     {
         _serviceProvider = serviceProvider;
         _diagnostics = diagnostics;
+        _mode = mode;
     }
 
     public async Task InvokeAsync(
@@ -21,9 +24,7 @@ internal sealed class PersistenceBehavior : IMiniBusProcessingBehavior
         MiniBusProcessingDelegate next,
         CancellationToken cancellationToken)
     {
-        var persistenceSessionFactory = GetPersistenceSessionFactory();
-
-        if (persistenceSessionFactory is null)
+        if (_mode == PersistenceMode.Disabled || GetPersistenceSessionFactory() is not { } persistenceSessionFactory)
         {
             await next(context, cancellationToken).ConfigureAwait(false);
             return;
@@ -34,14 +35,13 @@ internal sealed class PersistenceBehavior : IMiniBusProcessingBehavior
         context.PersistenceSession = session;
         context.InboxMessage = CreateInboxMessage(context);
 
-        if (context.Options.Persistence.EnableInbox
-            && !await session.TryBeginAsync(context.InboxMessage, cancellationToken).ConfigureAwait(false))
+        if (!await session.TryBeginAsync(context.InboxMessage, cancellationToken).ConfigureAwait(false))
         {
             context.ShortCircuit();
             return;
         }
 
-        context.OutboxCollector = context.Options.Persistence.EnableOutbox
+        context.OutboxCollector = _mode == PersistenceMode.InboxAndOutbox
             ? new MiniBusOutboxOperationCollector()
             : null;
 

@@ -265,6 +265,17 @@ services.AddMiniBusSqlPersistence(options =>
 
 Run every script in `src/MiniBus.Persistence.Sql/Schema/` in filename order before enabling the package. The scripts create and evolve the default `MiniBus` SQL objects for inbox, outbox, deterministic outgoing message ids, and SQL saga state. If the application configures custom SQL schema or table names, adapt the packaged scripts through the application's normal database deployment process.
 
+Configure `options.Persistence.EnableInbox` and `options.Persistence.EnableOutbox` in `AddMiniBusAzureFunctions`. Both default to `true`. Registration and direct processor construction validate the pair. Each processor keeps its mode for its lifetime.
+
+| EnableInbox | EnableOutbox | Behavior with a registered session factory |
+| --- | --- | --- |
+| true | true | Skip committed duplicates and capture outgoing operations in the outbox. |
+| true | false | Skip committed duplicates and dispatch outgoing operations directly. |
+| false | false | Bypass the processing session and dispatch directly on every delivery. |
+| false | true | Configuration fails. The outbox requires inbox reservation. |
+
+Without a session factory, all valid settings use direct dispatch without duplicate detection. Direct sends can repeat after failure or rollback. With both switches off, separately registered saga persistence runs without a shared processing transaction.
+
 With the default SQL settings, `MiniBusProcessor` reserves the inbox ID before invoking handlers or sagas. Duplicate messages skip both. Successful processing commits the inbox record, captured outbox operations and saga changes together before completing the received message. A commit exception propagates to the host without completion. A lost commit acknowledgement can leave the outcome unknown until redelivery checks the inbox.
 
 Outgoing operations are at-least-once. The SQL outbox dispatcher claims a bounded batch of pending operations, dispatches them through the configured transport, then marks successful rows dispatched. If a process exits after Service Bus accepts a message but before the row is marked dispatched, the operation can be sent again; receivers should keep idempotent handlers and inbox persistence enabled.

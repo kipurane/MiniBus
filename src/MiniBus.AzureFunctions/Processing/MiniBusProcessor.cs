@@ -40,6 +40,7 @@ public sealed class MiniBusProcessor
         ArgumentNullException.ThrowIfNull(serviceProvider);
 
         _options = options ?? new MiniBusProcessorOptions();
+        var persistenceMode = _options.GetPersistenceMode();
         _serviceProvider = serviceProvider;
         _recoverabilityDecisionMaker = recoverabilityDecisionMaker ?? new RecoverabilityDecisionMaker();
         _diagnostics = new MiniBusProcessingDiagnostics(serviceProvider.GetService<ILoggerFactory>());
@@ -48,6 +49,7 @@ public sealed class MiniBusProcessor
             handlerInvoker,
             services,
             _diagnostics,
+            persistenceMode,
             _options.MessageIdentities,
             sagaInvoker);
     }
@@ -237,12 +239,13 @@ public sealed class MiniBusProcessor
         MessageHandlerInvoker handlerInvoker,
         IServiceProvider serviceProvider,
         MiniBusProcessingDiagnostics diagnostics,
+        PersistenceMode persistenceMode,
         MiniBusMessageIdentityRegistry messageIdentities,
         SagaInvoker? sagaInvoker)
     {
         return new MiniBusProcessingPipeline(new IMiniBusProcessingBehavior[]
         {
-            new PersistenceBehavior(serviceProvider, diagnostics),
+            new PersistenceBehavior(serviceProvider, diagnostics, persistenceMode),
             new MessageTypeResolutionBehavior(messageIdentities),
             new ClaimCheckPayloadResolutionBehavior(serviceProvider),
             new MessageDeserializationBehavior(serializer),

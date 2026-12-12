@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Azure.Messaging.ServiceBus;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
@@ -10,6 +11,7 @@ using MiniBus.AzureServiceBus.Recoverability;
 using MiniBus.Core.Context;
 using MiniBus.Core.Handlers;
 using MiniBus.Core.Headers;
+using MiniBus.Core.Persistence;
 using MiniBus.Core.Recoverability;
 using MiniBus.Core.Serialization;
 using MiniBus.Persistence.Sql;
@@ -499,17 +501,139 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
         Assert.Empty(sender.Schedules);
     }
 
+    [SqlServerFact]
+    public async Task Tier2_PersistenceModes_MiniBusOwnedTransaction()
+    {
+        await VerifyPersistenceModeAsync(inbox: false, outbox: false, callerOwned: false);
+        await VerifyPersistenceModeAsync(inbox: false, outbox: true, callerOwned: false);
+        await VerifyPersistenceModeAsync(inbox: true, outbox: false, callerOwned: false);
+        await VerifyPersistenceModeAsync(inbox: true, outbox: true, callerOwned: false);
+    }
+
+    [SqlServerFact]
+    public async Task Tier2_PersistenceModes_CallerOwnedTransaction()
+    {
+        await VerifyPersistenceModeAsync(inbox: false, outbox: false, callerOwned: true);
+        await VerifyPersistenceModeAsync(inbox: false, outbox: true, callerOwned: true);
+        await VerifyPersistenceModeAsync(inbox: true, outbox: false, callerOwned: true);
+        await VerifyPersistenceModeAsync(inbox: true, outbox: true, callerOwned: true);
+    }
+
+    private async Task VerifyPersistenceModeAsync(bool inbox, bool outbox, bool callerOwned)
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        var sender = new ReferenceSolutionAcceptanceTests.RecordingServiceBusSender();
+        var counter = new CountingHandler();
+        var invoice = new CreateInvoice("invoice", "customer", 42m);
+
+        var sessions = new TransactionSessionFactory(database);
+        using var provider = BuildSqlBackedProvider(database, sender, services =>
+        {
+            services.AddSingleton<IHandleMessages<CreateInvoice>>(counter);
+            if (callerOwned)
+            {
+                services.AddSingleton<IMiniBusPersistenceSessionFactory>(sessions);
+            }
+        });
+        var options = provider.GetRequiredService<MiniBusProcessorOptions>();
+        options.EnableSagas = false;
+        options.Persistence.EnableInbox = inbox;
+        options.Persistence.EnableOutbox = outbox;
+
+        async Task AssertEffectsAsync(int calls, int inboxRows, int outboxRows)
+        {
+            Assert.Equal(calls, counter.Calls);
+            // CreateInvoice publishes one event and sends two commands.
+            Assert.Equal(outbox ? 0 : calls * 3, sender.Sends.Count);
+            Assert.Equal(inboxRows, await database.CountRowsAsync(database.InboxTableName));
+            Assert.Equal(outboxRows, await database.CountRowsAsync(database.OutboxTableName));
+        }
+
+        if (!inbox && outbox)
+        {
+            Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<MiniBusProcessor>());
+            await AssertEffectsAsync(0, 0, 0);
+            return;
+        }
+
+        var processor = provider.GetRequiredService<MiniBusProcessor>();
+        async Task DeliverAsync(bool rollback = false)
+        {
+            if (!callerOwned)
+            {
+                await ProcessAsync(processor, invoice, "id", "correlation");
+                return;
+            }
+
+            await using var connection = database.CreateConnection();
+            await connection.OpenAsync();
+            await using var transaction = await connection.BeginTransactionAsync();
+            sessions.Transaction = transaction;
+            await processor.ProcessAsync(
+                ReferenceSolutionAcceptanceTests.CreateReceivedMessage(invoice, "id", "correlation"));
+            if (rollback)
+            {
+                await transaction.RollbackAsync();
+            }
+            else
+            {
+                await transaction.CommitAsync();
+            }
+        }
+
+        if (callerOwned)
+        {
+            await DeliverAsync(rollback: true);
+            await AssertEffectsAsync(1, 0, 0);
+        }
+
+        var calls = callerOwned ? 2 : 1;
+        await DeliverAsync();
+        await AssertEffectsAsync(calls, inbox ? 1 : 0, outbox ? 3 : 0);
+        await DeliverAsync();
+        await AssertEffectsAsync(inbox ? calls : calls + 1, inbox ? 1 : 0, outbox ? 3 : 0);
+        Assert.Equal(callerOwned && inbox ? 3 : 0, sessions.Created);
+    }
+
+    private sealed class CountingHandler : IHandleMessages<CreateInvoice>
+    {
+        public int Calls { get; private set; }
+
+        public Task Handle(CreateInvoice message, MiniBusContext context, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class TransactionSessionFactory(SqlServerTestDatabase database) : IMiniBusPersistenceSessionFactory
+    {
+        private readonly SqlMiniBusPersistenceSessionFactory _factory = new(
+            new MiniBusSqlPersistenceOptions { SchemaName = database.SchemaName },
+            new SystemTextJsonMessageSerializer());
+
+        public DbTransaction? Transaction { get; set; }
+        public int Created { get; private set; }
+
+        public ValueTask<IMiniBusPersistenceSession> CreateAsync(CancellationToken cancellationToken = default)
+        {
+            var transaction = Transaction ?? throw new InvalidOperationException("Missing caller transaction.");
+            Created++;
+            return ValueTask.FromResult(_factory.CreateForTransaction(transaction.Connection!, transaction));
+        }
+    }
+
     private static ServiceProvider BuildSqlBackedProvider(
         SqlServerTestDatabase database,
         ReferenceSolutionAcceptanceTests.RecordingServiceBusSender sender,
         Action<IServiceCollection>? configure = null)
     {
         var services = new ServiceCollection();
-        configure?.Invoke(services);
         services.AddLogging();
         services.AddBillingMiniBus(ReferenceSolutionAcceptanceTests.CreateBillingConfiguration(
             billingSqlConnectionString: database.ConnectionString,
             billingSqlSchemaName: database.SchemaName));
+        configure?.Invoke(services);
         services.RemoveAll<IAzureServiceBusSender>();
         services.AddSingleton<IAzureServiceBusSender>(sender);
 

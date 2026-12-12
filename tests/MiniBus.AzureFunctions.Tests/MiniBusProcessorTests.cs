@@ -1457,6 +1457,54 @@ public sealed partial class MiniBusProcessorTests
     }
 
     [Fact]
+    public void AddMiniBusAzureFunctions_RejectsOutboxWithoutInbox()
+    {
+        var services = new ServiceCollection();
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            services.AddMiniBusAzureFunctions(options => options.Persistence.EnableInbox = false));
+
+        Assert.Contains("EnableInbox", error.Message);
+        Assert.Contains("EnableOutbox", error.Message);
+    }
+
+    [Fact]
+    public void Constructor_RejectsOutboxWithoutInbox()
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => CreateProcessor(
+            new SystemTextJsonMessageSerializer(),
+            configureOptions: options => options.Persistence.EnableInbox = false));
+
+        Assert.Contains("EnableInbox", error.Message);
+        Assert.Contains("EnableOutbox", error.Message);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_DisabledPersistenceNeverResolvesFactoryAfterOptionsChange()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IMessageSerializer>(new RecordingSerializer(new TestCommand(Guid.NewGuid())));
+        services.AddSingleton<IMiniBusPersistenceSessionFactory>(_ =>
+            throw new InvalidOperationException("Unexpected session factory resolution."));
+        services.AddSingleton<HandlerRecorder>();
+        services.AddSingleton<IHandleMessages<TestCommand>, RecordingCommandHandler>();
+        services.AddMiniBusAzureFunctions(options =>
+        {
+            options.Persistence.EnableInbox = false;
+            options.Persistence.EnableOutbox = false;
+        });
+        using var provider = services.BuildServiceProvider();
+        var processor = provider.GetRequiredService<MiniBusProcessor>();
+        provider.GetRequiredService<MiniBusProcessorOptions>().Persistence.EnableInbox = true;
+
+        await processor.ProcessAsync(CreateMessage(new Dictionary<string, object>
+        {
+            [MiniBusHeaderNames.MessageType] = typeof(TestCommand).AssemblyQualifiedName!
+        }));
+
+        Assert.Single(provider.GetRequiredService<HandlerRecorder>().Invocations);
+    }
+
+    [Fact]
     public void AddMiniBusAzureFunctions_RegistersProcessor()
     {
         var services = new ServiceCollection()
@@ -1510,11 +1558,16 @@ public sealed partial class MiniBusProcessorTests
         Assert.Null(actions.DeadLetteredMessage);
     }
 
-    [Fact]
-    public async Task ProcessAsync_SagaTimeoutRequestDirectlySchedulesThroughTransportWhenOutboxIsDisabled()
+    [Theory]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, false)]
+    public async Task ProcessAsync_SagaTimeoutSchedulesDirectlyWithoutActiveOutbox(
+        bool registerFactory, bool inbox, bool outbox)
     {
         TimeoutRequestSaga.Reset();
         var sender = new RecordingSender();
+        var session = new RecordingPersistenceSession();
         var persistence = new InMemorySagaPersistence();
         var registry = new SagaRegistry();
         registry.Register<TimeoutRequestSaga, BillingSagaData>();
@@ -1524,9 +1577,18 @@ public sealed partial class MiniBusProcessorTests
             services.AddSingleton(registry);
             services.AddSingleton<ISagaPersistence>(persistence);
             services.AddSingleton<SagaInvoker>();
+            if (registerFactory)
+            {
+                services.AddSingleton<IMiniBusPersistenceSessionFactory>(new RecordingPersistenceSessionFactory(session));
+            }
             RegisterTransport(services, sender, routes =>
                 routes.MapScheduledMessage<BillingTimeout>("billing-timeouts"));
-        }, options => options.EnableSagas = true);
+        }, options =>
+        {
+            options.EnableSagas = true;
+            options.Persistence.EnableInbox = inbox;
+            options.Persistence.EnableOutbox = outbox;
+        });
         var message = CreateMessage(new Dictionary<string, object>
         {
             [MiniBusHeaderNames.MessageType] = typeof(StartTimeoutSaga).AssemblyQualifiedName!,
@@ -1537,6 +1599,11 @@ public sealed partial class MiniBusProcessorTests
 
         await processor.ProcessAsync(message, actions);
 
+        var usesSession = registerFactory && inbox;
+        Assert.Equal(usesSession, session.CommittedMessage is not null);
+        Assert.Equal(usesSession ? 1 : 0, session.CreateCount);
+        Assert.Empty(session.CommittedOperations);
+        Assert.Equal(!usesSession, await persistence.LoadAsync<BillingSagaData>("billing-1") is not null);
         var schedule = Assert.Single(sender.Schedules);
         Assert.Equal("billing-timeouts", schedule.Destination);
         Assert.Equal(dueTime, schedule.DueTime);

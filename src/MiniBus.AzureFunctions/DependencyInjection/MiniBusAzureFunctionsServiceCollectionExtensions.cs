@@ -18,6 +18,7 @@ public static class MiniBusAzureFunctionsServiceCollectionExtensions
 
         var options = new MiniBusProcessorOptions();
         configureOptions?.Invoke(options);
+        options.GetPersistenceMode();
 
         services.AddSingleton(options);
         services.RemoveAll<MiniBus.Core.Identity.MiniBusMessageIdentityRegistry>();

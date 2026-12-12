@@ -17,4 +17,21 @@ public sealed class MiniBusProcessorOptions
     public MiniBusAuditOptions Audit { get; } = new();
 
     public MiniBusMessageIdentityRegistry MessageIdentities { get; } = new();
+
+    internal PersistenceMode GetPersistenceMode() =>
+        (Persistence.EnableInbox, Persistence.EnableOutbox) switch
+        {
+            (true, true) => PersistenceMode.InboxAndOutbox,
+            (true, false) => PersistenceMode.InboxOnly,
+            (false, false) => PersistenceMode.Disabled,
+            (false, true) => throw new InvalidOperationException(
+                "MiniBus EnableOutbox requires EnableInbox. Enable the inbox or disable both switches.")
+        };
+}
+
+internal enum PersistenceMode
+{
+    Disabled,
+    InboxOnly,
+    InboxAndOutbox
 }

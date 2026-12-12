@@ -61,7 +61,11 @@ services.AddMiniBusSqlPersistence(options =>
 
 With the default SQL settings, MiniBus reserves the endpoint and logical ID before resolving the body or invoking handlers. A duplicate skips handlers and sagas. Successful processing commits the inbox record, captured outgoing operations and saga changes together before the Azure Functions adapter completes the received message. A rollback undoes these SQL writes. If the commit outcome is unknown, the processor propagates the failure and the inbox can resolve a redelivery.
 
+Set the switches on `options.Persistence` in `AddMiniBusAzureFunctions`. Setting only `EnableOutbox = false` keeps inbox reservation and transactional saga changes. Sends, publishes and schedules go directly to the transport and can repeat after rollback. Setting both switches to `false` skips the processing session entirely. Each delivery runs again, neither inbox nor outbox is written and any SQL saga persistence runs independently. Outbox-only configuration is rejected because repeated incoming messages can produce identical outgoing IDs.
+
 Independently opened business transactions and external side effects are outside this transaction. `SqlMiniBusPersistenceSessionFactory.CreateForTransaction` lets a caller explicitly manage a session on its own open connection and transaction. The caller owns commit, rollback and disposal. A handler's own connection does not automatically join the Functions processor session.
+
+The switches control the processor. A direct call to a SQL session's `CommitAsync` still writes an inbox record and the supplied operations. Call `TryBeginAsync` before business work. If it returns `false`, skip both the work and the session's `CommitAsync`. When supplying a caller-owned session to the processor, use processing without settlement and complete the broker message only after the outer transaction commits.
 
 `SqlOutboxOperationSerializer.SerializeAsync` and the transport's asynchronous message factory share outgoing message preparation. With claim-check enabled, use `SerializeAsync` for fresh outbox operations. The selected identity is stored consistently in the message-type column and prepared headers, and replay preserves historical identity headers.
 
@@ -181,7 +185,6 @@ Inspect `LastError` in a restricted session. Resolve the cause and check for pri
 - Each claim covers the configured outbox table across endpoints. All dispatchers sharing a table need compatible routes, contracts and aliases. Use separate tables or schemas when their routing domains differ.
 - The default batch is 100 operations with a five-minute lease. Sends and status updates run sequentially without automatic renewal. At three seconds per operation a full batch consumes the entire lease. Measure `minibus.sql_outbox.dispatch.batch_duration` under load, including transport retries. Reduce `DispatcherBatchSize` or increase `OutboxClaimLeaseDuration` if slow batches approach the lease. A longer lease delays crash recovery.
 - Alert on quarantine, oldest pending age, repeated attempts and lease expiry. A zero dispatch count alone does not establish an empty outbox.
-- Keep the default inbox setting. With `EnableInbox = false`, the processor skips reservation, but SQL commit still inserts an inbox row. A duplicate can execute business code before failing on the key constraint.
 - Schedule `ISqlMiniBusOutboxStore.CleanupAsync` explicitly. Keep inbox entries through the replay window. `FailedOutboxRetention` can delete undispatched rows based on creation time. Leave it unset when failed work must remain recoverable.
 
 ## SQL saga persistence
