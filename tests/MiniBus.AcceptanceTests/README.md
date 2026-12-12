@@ -12,6 +12,8 @@ See the [Podman test setup](../../README.md#sql-integration-tests) for the macOS
 
 The Service Bus emulator tests require the [Billing sample stack](../../samples/MiniBus.Samples.Billing.FunctionApp/README.md). Stop the sample Function hosts before running the tests so they do not consume the same messages. The SQL-backed emulator scenario also uses the compose SQL endpoint on `localhost:14333`, applies the packaged schema scripts and drains Billing outbox work. The default emulator endpoint is `localhost:5672`. Set `MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING` for another endpoint or `MINIBUS_SERVICEBUS_EMULATOR_RECEIVE_TIMEOUT_SECONDS` to increase the default 10-second receive wait.
 
+Restart the emulator after updating the Billing topology. Run `dotnet test tests/MiniBus.AcceptanceTests --filter FullyQualifiedName~DelayedRetry` to check repeated scheduling on a duplicate-detecting queue, isolation between two subscriptions and the SQL inbox after two failures. The broker tests use the dedicated `retry-test-queue` and `retry-test-events` entities.
+
 ## Running without the emulator
 
 The current xUnit setup can report `$XunitDynamicSkip$` as a failure when the emulator is unavailable. For a local run without that stack, use this filter from the repository root.
@@ -20,4 +22,4 @@ The current xUnit setup can report `$XunitDynamicSkip$` as a failure when the em
 dotnet test MiniBus.sln --filter 'FullyQualifiedName!~ServiceBusEmulatorBillingWorkflowTests'
 ```
 
-This excludes all three emulator scenarios. SQL Server and Azurite still use their own prerequisites. Report the exclusion separately from skips and run the unfiltered suite with the emulator for transport coverage.
+This excludes all emulator scenarios. SQL Server and Azurite still use their own prerequisites. Report the exclusion separately from skips and run the unfiltered suite with the emulator for transport coverage.

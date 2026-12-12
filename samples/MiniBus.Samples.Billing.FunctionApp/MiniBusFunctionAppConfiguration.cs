@@ -80,6 +80,7 @@ public static class MiniBusFunctionAppConfiguration
         routes.MapCommand<SendInvoiceReceipt>(BillingTopology.ReceiptsQueue);
         routes.MapCommand<ReserveInventory>(BillingTopology.InventoryQueue);
         routes.MapEvent<InvoiceCreated>(BillingTopology.EventsTopic);
+        routes.MapDelayedRetry<InvoiceCreated>(BillingTopology.InputQueue);
         routes.MapScheduledMessage<InvoicePaymentTimeout>(BillingTopology.TimeoutsQueue);
 
         return routes;

@@ -115,10 +115,9 @@ public sealed class RecoverabilityDecisionMaker
             [MiniBusRecoverabilityHeaderNames.ExceptionMessage] = exception.Message
         };
 
-        if (!updatedHeaders.ContainsKey(MiniBusRecoverabilityHeaderNames.OriginalMessageId)
-            && !string.IsNullOrWhiteSpace(receivedMessageId))
+        if (MiniBusOriginalMessageId.Resolve(headers, receivedMessageId) is { } originalId)
         {
-            updatedHeaders[MiniBusRecoverabilityHeaderNames.OriginalMessageId] = receivedMessageId;
+            updatedHeaders[MiniBusRecoverabilityHeaderNames.OriginalMessageId] = originalId;
         }
 
         return new ReadOnlyDictionary<string, string>(updatedHeaders);

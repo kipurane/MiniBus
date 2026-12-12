@@ -23,6 +23,7 @@ var routes = new AzureServiceBusTransportRoutes();
 routes.MapCommand<CreateInvoice>("billing-queue");
 routes.MapCommand<SendInvoiceReceipt>("billing-receipts");
 routes.MapEvent<InvoiceCreated>("domain-events");
+routes.MapDelayedRetry<InvoiceCreated>("billing-queue");
 routes.MapScheduledMessage<InvoicePaymentTimeout>("billing-timeouts");
 
 services.AddSingleton(routes);
@@ -36,7 +37,13 @@ The Functions adapter registers `IAzureServiceBusDelayedRetryScheduler`. In a st
 
 Routes are explicit. A missing route fails dispatch instead of guessing a destination. Applications remain responsible for creating Azure Service Bus queues, topics, subscriptions, and any duplicate-detection settings they need.
 
-**Delayed retry limitations.** Command and event mappings take priority over a scheduled route for the same type. A retry sent back to an event topic can reach all matching subscribers. Retry copies reuse the message ID, so [Service Bus duplicate detection](https://learn.microsoft.com/en-us/azure/service-bus-messaging/duplicate-detection) can discard a scheduled copy inside the deduplication window. Test retry delivery against the intended topology and settings.
+### Delayed retry queues
+
+Configure routes separately for each receiving endpoint. For every event it retries, use `MapDelayedRetry<TEvent>` with a queue only that endpoint consumes. The example uses Billing's existing input queue. Ensure the queue trigger passes events to the same processor. The scheduler rejects a missing event retry mapping or a destination registered as a publish topic. The application owns the broker topology.
+
+An explicit retry queue takes priority for retries only. Commands otherwise use their command queue and plain scheduled messages use their scheduled destination. Publishing and ordinary event scheduling still use the topic.
+
+Each delayed copy has a new Service Bus `MessageId` and matching `MiniBus.MessageId`. The ID is stable for the queue name, original logical ID and delayed attempt number, even if the due time changes. Standalone callers should pass the recoverability decision headers. A missing delayed attempt defaults to one. [Broker duplicate detection](https://learn.microsoft.com/en-us/azure/service-bus-messaging/duplicate-detection) can suppress a repeated schedule within its window. Use an inbox and idempotent handlers to tolerate later redelivery.
 
 The Billing Function App sample under `samples/MiniBus.Samples.Billing.FunctionApp` includes an emulator topology and registers `BillingSampleServiceBusSender`. Its sibling Inventory Function App under `samples/MiniBus.Samples.Inventory.FunctionApp` consumes the Billing workflow's `ReserveInventory` command from `inventory-queue`.
 

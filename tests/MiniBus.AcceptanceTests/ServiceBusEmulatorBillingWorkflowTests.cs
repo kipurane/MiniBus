@@ -5,11 +5,12 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using MiniBus.AzureFunctions.Processing;
 using MiniBus.AzureServiceBus.Dispatching;
+using MiniBus.AzureServiceBus.IntegrationTests;
 using MiniBus.AzureServiceBus.Recoverability;
 using MiniBus.AzureServiceBus.Routing;
 using MiniBus.AzureServiceBus.TransportMessageMapping;
-using MiniBus.Core.Headers;
 using MiniBus.Core.Identity;
+using MiniBus.Core.Recoverability;
 using MiniBus.Core.Serialization;
 using MiniBus.Samples.Contracts.Billing;
 using MiniBus.Samples.Contracts.Inventory;
@@ -30,6 +31,7 @@ public sealed class ServiceBusEmulatorCollection
 [Collection(ServiceBusEmulatorCollection.Name)]
 public sealed class ServiceBusEmulatorBillingWorkflowTests
 {
+    private const string RetryQueue = "retry-test-queue";
     private const string ConnectionStringEnvironmentVariable = "MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING";
     private const string ReceiveTimeoutSecondsEnvironmentVariable = "MINIBUS_SERVICEBUS_EMULATOR_RECEIVE_TIMEOUT_SECONDS";
     private static readonly string[] SampleFunctionHostProcessMarkers =
@@ -53,10 +55,10 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
         var identities = new MiniBusMessageIdentityRegistry()
             .Map<CreateInvoice>("billing.create-invoice", "legacy.invoice");
         var routes = new AzureServiceBusTransportRoutes();
-        routes.MapCommand<CreateInvoice>(BillingTopology.InputQueue);
+        routes.MapCommand<CreateInvoice>(RetryQueue);
         await using var client = new ServiceBusClient(connectionString);
         await using var sender = new AzureServiceBusSender(client);
-        await using var receiver = client.CreateReceiver(BillingTopology.InputQueue);
+        await using var receiver = client.CreateReceiver(RetryQueue);
         var dispatcher = new AzureServiceBusTransportDispatcher(
             routes,
             new AzureServiceBusMessageFactory(new SystemTextJsonMessageSerializer(), messageIdentities: identities),
@@ -69,7 +71,7 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
             [MiniBusHeaderNames.CorrelationId] = correlationId
         });
 
-        var original = await ReceiveBillingCommandRequiredAsync(client, receiver, "stable command", correlationId);
+        var original = await ReceiveRequiredAsync(receiver, "stable command", correlationId);
         try
         {
             Assert.Equal("billing.create-invoice", original.Subject);
@@ -77,7 +79,9 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
             Assert.Equal("billing.create-invoice", original.ApplicationProperties[MiniBusHeaderNames.EnclosedMessageTypes]);
             Assert.Equal(command, Deserialize<CreateInvoice>(original));
             var headers = AzureServiceBusHeaderMapper.ReadHeaders(original);
-            await scheduler.ScheduleRetryAsync(original, typeof(CreateInvoice), DateTimeOffset.UtcNow.AddSeconds(1), headers);
+            var due = DateTimeOffset.UtcNow.AddSeconds(1);
+            await scheduler.ScheduleRetryAsync(original, typeof(CreateInvoice), due, headers);
+            await scheduler.ScheduleRetryAsync(original, typeof(CreateInvoice), due, headers);
         }
         finally
         {
@@ -87,6 +91,8 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
         var retry = await ReceiveRequiredAsync(receiver, "stable delayed retry", correlationId);
         try
         {
+            Assert.NotEqual(original.MessageId, retry.MessageId);
+            Assert.Equal(original.MessageId, retry.ApplicationProperties[MiniBusRecoverabilityHeaderNames.OriginalMessageId]);
             Assert.Equal("billing.create-invoice", retry.Subject);
             Assert.Equal("billing.create-invoice", retry.ApplicationProperties[MiniBusHeaderNames.MessageType]);
             Assert.Equal("billing.create-invoice", retry.ApplicationProperties[MiniBusHeaderNames.EnclosedMessageTypes]);
@@ -96,6 +102,17 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
         {
             await receiver.CompleteMessageAsync(retry);
         }
+
+        Assert.Null(await ReceiveOptionalAsync(receiver, correlationId, TimeSpan.FromSeconds(3)));
+    }
+
+    [ServiceBusEmulatorFact]
+    public async Task DelayedRetry_OnlyReturnsToFailingSubscriber()
+    {
+        await SkipWhenEmulatorIsUnavailableAsync();
+        await using var client = new ServiceBusClient(GetConnectionString());
+        await DelayedRetryScenario.VerifySubscriberIsolationAsync(
+            client, "retry-test-events", "healthy", "failing", RetryQueue, GetReceiveTimeout());
     }
 
     [ServiceBusEmulatorFact]

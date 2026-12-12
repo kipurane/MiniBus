@@ -510,7 +510,8 @@ public sealed class AzureServiceBusTransportTests
         Assert.Equal("billing-queue", schedule.Destination);
         Assert.Equal(dueTime, schedule.ScheduledEnqueueTime);
         Assert.Equal("{\"id\":\"42\"}", schedule.Message.Body.ToString());
-        Assert.Equal("original-transport-message", schedule.Message.MessageId);
+        Assert.NotEqual("original-transport-message", schedule.Message.MessageId);
+        Assert.Equal(schedule.Message.MessageId, schedule.Message.ApplicationProperties[MiniBusHeaderNames.MessageId]);
         Assert.Equal("correlation-1", schedule.Message.CorrelationId);
         Assert.Equal("application/json", schedule.Message.ContentType);
         Assert.Equal(typeof(TestCommand).AssemblyQualifiedName, schedule.Message.Subject);
@@ -519,6 +520,104 @@ public sealed class AzureServiceBusTransportTests
         Assert.Equal("1", schedule.Message.ApplicationProperties[MiniBusRecoverabilityHeaderNames.DelayedAttempt]);
         Assert.Equal("handler failed", schedule.Message.ApplicationProperties[MiniBusRecoverabilityHeaderNames.ExceptionMessage]);
         Assert.Equal("custom-value", schedule.Message.ApplicationProperties["Custom"]);
+    }
+
+    [Fact]
+    public async Task DelayedRetryScheduler_ScopesStableAttemptIdsToOriginalAndQueue()
+    {
+        var originalId = new string('x', 128);
+        var received = ServiceBusModelFactory.ServiceBusReceivedMessage(messageId: originalId);
+        var sender = new RecordingSender();
+        var headers = new Dictionary<string, string>();
+        var due = DateTimeOffset.UtcNow;
+
+        async Task<ServiceBusMessage> ScheduleAsync(string queue)
+        {
+            var routes = new AzureServiceBusTransportRoutes();
+            routes.MapEvent<TestEvent>("events");
+            routes.MapDelayedRetry<TestEvent>(queue);
+            Assert.Equal("events", routes.GetEventTopic(typeof(TestEvent)));
+            Assert.Equal("events", routes.GetScheduledDestination(typeof(TestEvent)));
+            var scheduler = new AzureServiceBusDelayedRetryScheduler(routes, sender);
+            await scheduler.ScheduleRetryAsync(received, typeof(TestEvent), due, headers);
+            Assert.Equal(queue, sender.Schedules.Last().Destination);
+            return sender.Schedules.Last().Message;
+        }
+
+        var first = await ScheduleAsync("billing");
+        Assert.Empty(headers);
+        Assert.InRange(first.MessageId.Length, 1, 128);
+        Assert.Equal(originalId, first.ApplicationProperties[MiniBusRecoverabilityHeaderNames.OriginalMessageId]);
+        Assert.Equal("1", first.ApplicationProperties[MiniBusRecoverabilityHeaderNames.DelayedAttempt]);
+
+        due = due.AddMinutes(1);
+        headers[MiniBusRecoverabilityHeaderNames.DelayedAttempt] = "1";
+        Assert.Equal(first.MessageId, (await ScheduleAsync("billing")).MessageId);
+        Assert.NotEqual(first.MessageId, (await ScheduleAsync("inventory")).MessageId);
+        headers[MiniBusRecoverabilityHeaderNames.OriginalMessageId] = "another";
+        Assert.NotEqual(first.MessageId, (await ScheduleAsync("billing")).MessageId);
+        headers[MiniBusRecoverabilityHeaderNames.OriginalMessageId] = originalId;
+        headers[MiniBusRecoverabilityHeaderNames.DelayedAttempt] = "2";
+        Assert.NotEqual(first.MessageId, (await ScheduleAsync("billing")).MessageId);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("invalid")]
+    public async Task DelayedRetryScheduler_RejectsInvalidTargetAttemptBeforeSending(string attempt)
+    {
+        var sender = new RecordingSender();
+        var routes = new AzureServiceBusTransportRoutes();
+        routes.MapCommand<TestCommand>("billing");
+        var scheduler = new AzureServiceBusDelayedRetryScheduler(routes, sender);
+        var received = ServiceBusModelFactory.ServiceBusReceivedMessage(messageId: "command-1");
+        var headers = new Dictionary<string, string>
+        {
+            [MiniBusRecoverabilityHeaderNames.DelayedAttempt] = attempt
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scheduler.ScheduleRetryAsync(received, typeof(TestCommand), DateTimeOffset.UtcNow, headers));
+
+        Assert.Empty(sender.Schedules);
+    }
+
+    [Fact]
+    public void Routes_RetryOverridesCommandAndPreservesPlainScheduledQueue()
+    {
+        var routes = new AzureServiceBusTransportRoutes();
+        routes.MapCommand<TestCommand>("orders");
+        routes.MapDelayedRetry<TestCommand>("local");
+        routes.MapScheduledMessage<TestMessage>("timeouts");
+
+        Assert.Equal("local", routes.GetDelayedRetryQueue(typeof(TestCommand)));
+        Assert.Equal("orders", routes.GetScheduledDestination(typeof(TestCommand)));
+        Assert.Equal("timeouts", routes.GetDelayedRetryQueue(typeof(TestMessage)));
+        Assert.Throws<AzureServiceBusRouteConflictException>(() => routes.MapDelayedRetry<TestCommand>("other"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("DOMAIN-EVENTS")]
+    public async Task DelayedRetryScheduler_RejectsEventWithoutRetryQueue(string? retryQueue)
+    {
+        var sender = new RecordingSender();
+        var routes = new AzureServiceBusTransportRoutes();
+        routes.MapEvent<TestEvent>("domain-events");
+        routes.MapScheduledMessage<TestEvent>("scheduled-events");
+        if (retryQueue is not null)
+        {
+            routes.MapDelayedRetry<TestEvent>(retryQueue);
+        }
+
+        var scheduler = new AzureServiceBusDelayedRetryScheduler(routes, sender);
+        var received = ServiceBusModelFactory.ServiceBusReceivedMessage(messageId: "event-1");
+
+        await Assert.ThrowsAsync<AzureServiceBusDelayedRetryDestinationException>(() =>
+            scheduler.ScheduleRetryAsync(received, typeof(TestEvent), DateTimeOffset.UtcNow, new Dictionary<string, string>()));
+
+        Assert.Empty(sender.Schedules);
     }
 
     [Fact]
@@ -543,7 +642,7 @@ public sealed class AzureServiceBusTransportTests
 
         Assert.Equal(typeof(TestMessage), exception.MessageType);
         Assert.Contains(typeof(TestMessage).FullName!, exception.Message, StringComparison.Ordinal);
-        Assert.Contains("Configure a command route, event route, or scheduled message route", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("MapDelayedRetry", exception.Message, StringComparison.Ordinal);
         Assert.IsType<AzureServiceBusRouteNotFoundException>(exception.InnerException);
         Assert.Empty(sender.Schedules);
     }

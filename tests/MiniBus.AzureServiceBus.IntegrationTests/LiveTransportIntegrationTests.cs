@@ -5,6 +5,7 @@ using MiniBus.AzureServiceBus.Recoverability;
 using MiniBus.AzureServiceBus.TransportMessageMapping;
 using MiniBus.Core.Contracts;
 using MiniBus.Core.Identity;
+using MiniBus.Core.Recoverability;
 using MiniBus.Core.Serialization;
 using HeaderNames = MiniBus.Core.Headers.MiniBusHeaderNames;
 
@@ -18,7 +19,7 @@ public sealed class LiveTransportIntegrationTests : LiveServiceBusTestBase
     public async Task StableIdentity_SurvivesBrokerDeliveryAndDelayedRetry()
     {
         var scope = CreateScope("stable-retry");
-        var queue = await scope.CreateQueueAsync();
+        var queue = await scope.CreateQueueAsync(requiresDuplicateDetection: true);
         await using var receiver = scope.CreateQueueReceiver(queue);
         await using var sender = new AzureServiceBusSender(scope.Client);
         var serializer = new SystemTextJsonMessageSerializer();
@@ -37,8 +38,10 @@ public sealed class LiveTransportIntegrationTests : LiveServiceBusTestBase
             Assert.Equal("live.command", original.Subject);
             Assert.Equal("live.command", original.ApplicationProperties[HeaderNames.MessageType]);
             Assert.Equal("live.command", original.ApplicationProperties[HeaderNames.EnclosedMessageTypes]);
-            await scheduler.ScheduleRetryAsync(original, typeof(LiveCommand), DateTimeOffset.UtcNow.AddSeconds(3),
-                AzureServiceBusHeaderMapper.ReadHeaders(original));
+            var headers = AzureServiceBusHeaderMapper.ReadHeaders(original);
+            var due = DateTimeOffset.UtcNow.AddSeconds(3);
+            await scheduler.ScheduleRetryAsync(original, typeof(LiveCommand), due, headers);
+            await scheduler.ScheduleRetryAsync(original, typeof(LiveCommand), due, headers);
         }
         finally
         {
@@ -48,6 +51,8 @@ public sealed class LiveTransportIntegrationTests : LiveServiceBusTestBase
         var retry = await LiveServiceBusWait.ReceiveAsync(receiver, queue, ReceiveTimeout);
         try
         {
+            Assert.NotEqual(original.MessageId, retry.MessageId);
+            Assert.Equal(original.MessageId, retry.ApplicationProperties[MiniBusRecoverabilityHeaderNames.OriginalMessageId]);
             Assert.Equal("live.command", retry.Subject);
             Assert.Equal("live.command", retry.ApplicationProperties[HeaderNames.MessageType]);
             Assert.Equal("live.command", retry.ApplicationProperties[HeaderNames.EnclosedMessageTypes]);
@@ -57,6 +62,19 @@ public sealed class LiveTransportIntegrationTests : LiveServiceBusTestBase
         {
             await receiver.CompleteMessageAsync(retry);
         }
+
+        Assert.Null(await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(3)));
+    }
+
+    [LiveServiceBusFact]
+    public async Task DelayedRetry_OnlyReturnsToFailingSubscriber()
+    {
+        var scope = CreateScope("subscriber-retry");
+        var failing = await scope.CreateTopicSubscriptionAsync();
+        var healthy = await scope.CreateSubscriptionAsync(failing.Topic);
+        var queue = await scope.CreateQueueAsync(requiresDuplicateDetection: true);
+        await DelayedRetryScenario.VerifySubscriberIsolationAsync(
+            scope.Client, failing.Topic, healthy.Subscription, failing.Subscription, queue, ReceiveTimeout);
     }
 
     [LiveServiceBusFact]

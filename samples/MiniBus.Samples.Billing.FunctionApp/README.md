@@ -138,6 +138,10 @@ The emulator config and `BillingTopology` agree on these entities:
 - scheduled timeout queue: `billing-timeouts`
 - Functions connection setting: `ServiceBus`
 
+Billing routes delayed retries of `InvoiceCreated` to `billing-queue`. The existing `BillingInput` trigger passes them to the same processor as the `billing` subscription. Other subscribers only receive the initial publication.
+
+The acceptance suite also uses `retry-test-queue` with duplicate detection and `retry-test-events` with `healthy` and `failing` subscriptions.
+
 Restart the emulator containers after changing `servicebus-emulator/Config.json`; emulator entity configuration is read when the emulator starts.
 
 ## SQL-Backed Billing Workflow

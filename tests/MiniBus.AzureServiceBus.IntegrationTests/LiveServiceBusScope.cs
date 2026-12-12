@@ -54,11 +54,17 @@ internal sealed class LiveServiceBusScope : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         var topic = Names.Topic(Scenario);
-        var subscription = Names.Subscription(Scenario);
 
         await _administrationClient.CreateTopicAsync(topic, cancellationToken).ConfigureAwait(false);
         _createdEntities.Add(new CreatedEntity(EntityKind.Topic, topic, null));
+        return await CreateSubscriptionAsync(topic, cancellationToken).ConfigureAwait(false);
+    }
 
+    public async Task<TopicSubscription> CreateSubscriptionAsync(
+        string topic,
+        CancellationToken cancellationToken = default)
+    {
+        var subscription = Names.Subscription(Scenario);
         await _administrationClient
             .CreateSubscriptionAsync(
                 new CreateSubscriptionOptions(topic, subscription)

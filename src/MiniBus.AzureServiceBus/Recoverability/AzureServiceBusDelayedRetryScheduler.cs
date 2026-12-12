@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Azure.Messaging.ServiceBus;
 using MiniBus.AzureServiceBus.Dispatching;
 using MiniBus.AzureServiceBus.Routing;
@@ -31,7 +34,7 @@ public sealed class AzureServiceBusDelayedRetryScheduler : IAzureServiceBusDelay
         ArgumentNullException.ThrowIfNull(headers);
 
         var destination = GetRetryDestination(messageType);
-        var retryMessage = CreateRetryMessage(receivedMessage, headers);
+        var retryMessage = CreateRetryMessage(receivedMessage, headers, destination);
 
         return _sender.ScheduleAsync(destination, retryMessage, scheduledEnqueueTime, cancellationToken);
     }
@@ -40,14 +43,7 @@ public sealed class AzureServiceBusDelayedRetryScheduler : IAzureServiceBusDelay
     {
         try
         {
-            var destination = _routes.GetScheduledDestination(messageType);
-
-            if (string.IsNullOrWhiteSpace(destination))
-            {
-                throw new InvalidOperationException("The resolved delayed retry destination was empty.");
-            }
-
-            return destination;
+            return _routes.GetDelayedRetryQueue(messageType);
         }
         catch (Exception exception)
         {
@@ -57,15 +53,26 @@ public sealed class AzureServiceBusDelayedRetryScheduler : IAzureServiceBusDelay
 
     private static ServiceBusMessage CreateRetryMessage(
         ServiceBusReceivedMessage receivedMessage,
-        IReadOnlyDictionary<string, string> headers)
+        IReadOnlyDictionary<string, string> headers,
+        string destination)
     {
-        var retryHeaders = new Dictionary<string, string>(headers, StringComparer.Ordinal);
-
-        if (!retryHeaders.ContainsKey(MiniBusHeaderNames.MessageId)
-            && !string.IsNullOrWhiteSpace(receivedMessage.MessageId))
+        var originalId = MiniBusOriginalMessageId.Resolve(headers, receivedMessage.MessageId)
+            ?? throw new InvalidOperationException("A delayed retry requires a message ID.");
+        var attempt = headers.GetValueOrDefault(MiniBusRecoverabilityHeaderNames.DelayedAttempt, "1");
+        if (!int.TryParse(attempt, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number < 1)
         {
-            retryHeaders[MiniBusHeaderNames.MessageId] = receivedMessage.MessageId;
+            throw new InvalidOperationException("A delayed retry requires a positive attempt number.");
         }
+
+        // Exclude the due time so rescheduling after an ambiguous acknowledgement uses the same ID.
+        var key = FormattableString.Invariant($"{destination.Length}:{destination}:{number}:{originalId}");
+        var retryId = "retry-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        var retryHeaders = new Dictionary<string, string>(headers, StringComparer.Ordinal)
+        {
+            [MiniBusHeaderNames.MessageId] = retryId,
+            [MiniBusRecoverabilityHeaderNames.OriginalMessageId] = originalId,
+            [MiniBusRecoverabilityHeaderNames.DelayedAttempt] = number.ToString(CultureInfo.InvariantCulture)
+        };
 
         if (!retryHeaders.ContainsKey(MiniBusHeaderNames.CorrelationId)
             && !string.IsNullOrWhiteSpace(receivedMessage.CorrelationId))
@@ -79,15 +86,9 @@ public sealed class AzureServiceBusDelayedRetryScheduler : IAzureServiceBusDelay
             retryHeaders[MiniBusHeaderNames.ContentType] = receivedMessage.ContentType;
         }
 
-        if (!retryHeaders.ContainsKey(MiniBusRecoverabilityHeaderNames.OriginalMessageId)
-            && !string.IsNullOrWhiteSpace(receivedMessage.MessageId))
-        {
-            retryHeaders[MiniBusRecoverabilityHeaderNames.OriginalMessageId] = receivedMessage.MessageId;
-        }
-
         var retryMessage = new ServiceBusMessage(receivedMessage.Body)
         {
-            MessageId = retryHeaders.GetValueOrDefault(MiniBusHeaderNames.MessageId, receivedMessage.MessageId),
+            MessageId = retryId,
             CorrelationId = retryHeaders.GetValueOrDefault(MiniBusHeaderNames.CorrelationId, receivedMessage.CorrelationId),
             ContentType = retryHeaders.GetValueOrDefault(MiniBusHeaderNames.ContentType, receivedMessage.ContentType),
             Subject = retryHeaders.GetValueOrDefault(MiniBusHeaderNames.MessageType, receivedMessage.Subject)

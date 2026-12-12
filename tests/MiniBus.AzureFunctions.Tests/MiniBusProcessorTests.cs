@@ -1320,12 +1320,35 @@ public sealed class MiniBusProcessorTests
             schedule.DueTime,
             expectedDueTime.Subtract(DelayedRetryAssertionTolerance),
             expectedDueTime.Add(DelayedRetryAssertionTolerance));
-        Assert.Equal("message-1", schedule.Message.ApplicationProperties[MiniBusHeaderNames.MessageId]);
+        Assert.NotEqual("message-1", schedule.Message.MessageId);
+        Assert.NotEqual(message.MessageId, schedule.Message.MessageId);
+        Assert.Equal(schedule.Message.MessageId, schedule.Message.ApplicationProperties[MiniBusHeaderNames.MessageId]);
         Assert.Equal("correlation-1", schedule.Message.ApplicationProperties[MiniBusHeaderNames.CorrelationId]);
-        Assert.Equal("sdk-message-id", schedule.Message.ApplicationProperties[MiniBusRecoverabilityHeaderNames.OriginalMessageId]);
+        Assert.Equal("message-1", schedule.Message.ApplicationProperties[MiniBusRecoverabilityHeaderNames.OriginalMessageId]);
         Assert.Equal("0", schedule.Message.ApplicationProperties[MiniBusRecoverabilityHeaderNames.ImmediateAttempt]);
         Assert.Equal("1", schedule.Message.ApplicationProperties[MiniBusRecoverabilityHeaderNames.DelayedAttempt]);
         Assert.Equal("handler failed", schedule.Message.ApplicationProperties[MiniBusRecoverabilityHeaderNames.ExceptionMessage]);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_MissingEventRetryQueueLeavesOriginalUnsettled()
+    {
+        var sender = new RecordingSender();
+        var processor = CreateProcessor(new ThrowingSerializer(),
+            services => RegisterTransport(services, sender, routes => routes.MapEvent<OutgoingEvent>("events")),
+            options => options.Recoverability.DelayedRetries.Add(TimeSpan.FromSeconds(10)));
+        var message = CreateMessage(new Dictionary<string, object>
+        {
+            [MiniBusHeaderNames.MessageType] = typeof(OutgoingEvent).AssemblyQualifiedName!
+        });
+        var actions = new RecordingMessageActions();
+
+        await Assert.ThrowsAsync<AzureServiceBusDelayedRetryDestinationException>(() =>
+            processor.ProcessAsync(message, actions));
+
+        Assert.Empty(sender.Schedules);
+        Assert.Null(actions.CompletedMessage);
+        Assert.Null(actions.DeadLetteredMessage);
     }
 
     [Fact]
@@ -1399,7 +1422,7 @@ public sealed class MiniBusProcessorTests
         Assert.Contains("ExceptionMessage=handler failed", actions.DeadLetterDescription, StringComparison.Ordinal);
         Assert.Contains("ImmediateAttempt=1", actions.DeadLetterDescription, StringComparison.Ordinal);
         Assert.Contains("DelayedAttempt=0", actions.DeadLetterDescription, StringComparison.Ordinal);
-        Assert.Contains("OriginalMessageId=sdk-message-id", actions.DeadLetterDescription, StringComparison.Ordinal);
+        Assert.Contains("OriginalMessageId=message-1", actions.DeadLetterDescription, StringComparison.Ordinal);
     }
 
     [Fact]

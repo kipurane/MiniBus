@@ -2,7 +2,7 @@
 
 This project verifies representative MiniBus transport, scheduling, settlement, recoverability, and outbox replay behavior against the production Azure Service Bus service. It is separate from the fast unit tests and the repo-owned emulator workflow.
 
-Live transport coverage includes stable message identity metadata through direct delivery and a scheduled delayed retry.
+Live transport coverage checks stable contract metadata and schedules the same delayed attempt twice on a duplicate-detecting queue. A second scenario publishes to two matching subscriptions, fails one handler once and verifies recovery on its queue without redelivery to the healthy subscriber.
 
 ## Prerequisites
 

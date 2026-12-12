@@ -7,6 +7,19 @@ public sealed class AzureServiceBusTransportRoutes
     private readonly Dictionary<Type, string> _commandQueues = new();
     private readonly Dictionary<Type, string> _eventTopics = new();
     private readonly Dictionary<Type, string> _scheduledDestinations = new();
+    private readonly Dictionary<Type, string> _delayedRetryQueues = new();
+
+    public void MapDelayedRetry<TMessage>(string queue)
+        where TMessage : IMessage
+    {
+        MapDelayedRetry(typeof(TMessage), queue);
+    }
+
+    public void MapDelayedRetry(Type messageType, string queue)
+    {
+        ValidateMessageType<IMessage>(messageType, nameof(messageType));
+        AddRoute(_delayedRetryQueues, messageType, queue);
+    }
 
     public void MapCommand<TCommand>(string queue)
         where TCommand : ICommand
@@ -54,6 +67,28 @@ public sealed class AzureServiceBusTransportRoutes
     {
         ValidateMessageType<IEvent>(eventType, nameof(eventType));
         return GetRoute(_eventTopics, eventType, "publish");
+    }
+
+    public string GetDelayedRetryQueue(Type messageType)
+    {
+        ValidateMessageType<IMessage>(messageType, nameof(messageType));
+
+        if (!_delayedRetryQueues.TryGetValue(messageType, out var queue))
+        {
+            if (typeof(IEvent).IsAssignableFrom(messageType))
+            {
+                throw new AzureServiceBusRouteNotFoundException(messageType, "delayed retry");
+            }
+
+            queue = GetScheduledDestination(messageType);
+        }
+
+        if (_eventTopics.Values.Contains(queue, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"Delayed retry destination '{queue}' is a publish topic.");
+        }
+
+        return queue;
     }
 
     public string GetScheduledDestination(Type messageType)

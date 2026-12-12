@@ -592,7 +592,7 @@ Schedule message for later
 Complete original after the retry copy is accepted
 ```
 
-Retry scheduling is separate from the SQL outbox. If scheduling or completion of the original in the delayed retry path fails, the exception propagates. A retry copy might already exist. See the [Service Bus retry caveats](../src/MiniBus.AzureFunctions/README.md#registration).
+Retry scheduling is separate from the SQL outbox. If scheduling or completion of the original in the delayed retry path fails, the exception propagates. A retry copy might already exist. Each attempt gets a deterministic transport ID while the inbox keeps the original logical ID. Event consumers must [map a retry queue](../src/MiniBus.AzureServiceBus/README.md#delayed-retry-queues) owned by that endpoint.
 
 ### 13.3 Dead-lettering
 

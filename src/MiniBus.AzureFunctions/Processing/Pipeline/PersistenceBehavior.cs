@@ -1,4 +1,3 @@
-using MiniBus.AzureServiceBus.TransportMessageMapping;
 using MiniBus.Core.Persistence;
 using MiniBus.Core.Recoverability;
 
@@ -82,22 +81,8 @@ internal sealed class PersistenceBehavior : IMiniBusProcessingBehavior
     {
         return new MiniBusInboxMessage(
             context.Options.EndpointName,
-            GetLogicalMessageId(context),
+            MiniBusOriginalMessageId.Resolve(context.Headers, context.Message.MessageId) ?? Guid.NewGuid().ToString("N"),
             context.Headers,
             DateTimeOffset.UtcNow);
-    }
-
-    private static string GetLogicalMessageId(MiniBusProcessingContext context)
-    {
-        if (context.Headers.TryGetValue(MiniBusRecoverabilityHeaderNames.OriginalMessageId, out var originalMessageId)
-            && !string.IsNullOrWhiteSpace(originalMessageId))
-        {
-            return originalMessageId;
-        }
-
-        return HandlerContextBehavior.GetHeaderOrValue(
-            context.Headers,
-            MiniBusHeaderNames.MessageId,
-            context.Message.MessageId);
     }
 }

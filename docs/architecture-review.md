@@ -4,7 +4,7 @@ Reviewed 12 December 2026 against `bdfd23d` and the working tree, including the 
 
 **Recommendation.** Keep the Azure Functions and Service Bus focus. Fix the SQL package installation blocker before distributing the preview. Before relying on MiniBus for business-critical work, fix outgoing message isolation, settlement and retry behavior, per-attempt dependency lifetimes, saga concurrency and SQL outbox recovery. Verify end-to-end that each distinct operation reaches its destination and repeated deliveries have no extra business effect.
 
-**Follow-up.** The [SQL package check](../eng/verify-sql-package.py) and [outgoing message tests](../tests/MiniBus.AcceptanceTests/OutgoingMessageMetadataTests.cs) cover the fixes for the release blocker and finding 1 below. The [settlement change](../openspec/changes/separate-processing-from-settlement/tasks.md) covers finding 2. The findings describe the original review.
+**Follow-up.** The [SQL package check](../eng/verify-sql-package.py) and [outgoing message tests](../tests/MiniBus.AcceptanceTests/OutgoingMessageMetadataTests.cs) cover the fixes for the release blocker and finding 1 below. The [settlement change](../openspec/changes/separate-processing-from-settlement/tasks.md) covers finding 2. The [delayed retry change](../openspec/changes/isolate-delayed-retries/tasks.md) covers finding 3 with local broker tests and opt-in Azure scenarios. The findings describe the original review.
 
 ## Findings
 

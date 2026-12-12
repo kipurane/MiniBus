@@ -7,7 +7,10 @@ using MiniBus.AzureFunctions.Processing;
 using MiniBus.AzureFunctions.Settlement;
 using MiniBus.AzureServiceBus.Dispatching;
 using MiniBus.AzureServiceBus.Recoverability;
+using MiniBus.Core.Context;
+using MiniBus.Core.Handlers;
 using MiniBus.Core.Headers;
+using MiniBus.Core.Recoverability;
 using MiniBus.Core.Serialization;
 using MiniBus.Persistence.Sql;
 using MiniBus.Samples.Contracts.Billing;
@@ -285,6 +288,63 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
     }
 
     [SqlServerFact]
+    public async Task Tier2_DelayedRetry_CommitsOnceUnderTheOriginalInboxKey()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        var sender = new ReferenceSolutionAcceptanceTests.RecordingServiceBusSender();
+        var handler = new FailTwiceHandler();
+        using var provider = BuildSqlBackedProvider(database, sender,
+            services => services.AddSingleton<IHandleMessages<InvoiceCreated>>(handler));
+        provider.GetRequiredService<MiniBusProcessorOptions>().Recoverability.ImmediateRetries = 0;
+        var processor = provider.GetRequiredService<MiniBusProcessor>();
+        var envelope = ReferenceSolutionAcceptanceTests.CreateReceivedMessage(
+            new InvoiceCreated("invoice-retry", "customer", 42m), "invoice-event", "correlation");
+        var original = ServiceBusModelFactory.ServiceBusReceivedMessage(
+            body: envelope.Body,
+            messageId: "broker-id",
+            properties: new Dictionary<string, object>(envelope.ApplicationProperties));
+        var delivery = original;
+        var actions = new ReferenceSolutionAcceptanceTests.RecordingMessageActions();
+
+        for (var attempt = 1; attempt <= 2; attempt++)
+        {
+            await processor.ProcessAsync(delivery, actions);
+            Assert.Same(delivery, actions.CompletedMessage);
+            Assert.Equal(0, await database.CountRowsAsync(database.InboxTableName));
+            Assert.Equal(attempt, sender.Schedules.Count);
+            var (destination, retry, _) = sender.Schedules.Last();
+            Assert.Equal(BillingTopology.InputQueue, destination);
+            Assert.NotEqual(delivery.MessageId, retry.MessageId);
+            Assert.Equal("invoice-event", retry.ApplicationProperties[MiniBusRecoverabilityHeaderNames.OriginalMessageId]);
+            Assert.Equal(attempt.ToString(), retry.ApplicationProperties[MiniBusRecoverabilityHeaderNames.DelayedAttempt]);
+            delivery = ReferenceSolutionAcceptanceTests.ToReceivedMessage(retry);
+        }
+
+        await processor.ProcessAsync(delivery, actions);
+        Assert.Same(delivery, actions.CompletedMessage);
+        await processor.ProcessAsync(original, actions);
+        Assert.Same(original, actions.CompletedMessage);
+        Assert.Equal(3, handler.Attempts);
+        Assert.Equal("invoice-event", Assert.Single(await database.QueryStringsAsync(
+            $"SELECT MessageId FROM {database.InboxTableName} WHERE EndpointName = 'Billing'")));
+    }
+
+    private sealed class FailTwiceHandler : IHandleMessages<InvoiceCreated>
+    {
+        public int Attempts { get; private set; }
+
+        public Task Handle(InvoiceCreated message, MiniBusContext context, CancellationToken cancellationToken)
+        {
+            if (++Attempts <= 2)
+            {
+                throw new InvalidOperationException("Temporary failure");
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    [SqlServerFact]
     public async Task Tier2_SqlBackedBillingWorkflow_RecordsDurableProcessingEffects()
     {
         await using var database = await _fixture.CreateDatabaseAsync();
@@ -441,9 +501,11 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
 
     private static ServiceProvider BuildSqlBackedProvider(
         SqlServerTestDatabase database,
-        ReferenceSolutionAcceptanceTests.RecordingServiceBusSender sender)
+        ReferenceSolutionAcceptanceTests.RecordingServiceBusSender sender,
+        Action<IServiceCollection>? configure = null)
     {
         var services = new ServiceCollection();
+        configure?.Invoke(services);
         services.AddLogging();
         services.AddBillingMiniBus(ReferenceSolutionAcceptanceTests.CreateBillingConfiguration(
             billingSqlConnectionString: database.ConnectionString,

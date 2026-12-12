@@ -83,7 +83,9 @@ Each `Send`, `Publish` or `Schedule` through the handler context creates a new m
 
 The adapter excludes the incoming message and original IDs, type and content metadata, and the reserved `MiniBus.Retry.*`, `MiniBus.Exception.*` and `MiniBus.ClaimCheck.*` headers from new operations. The transport prepares the outgoing type and body independently. This applies to newly created operations. Existing queued messages and stored outbox rows retain their recorded headers.
 
-**Retry caveats.** A scheduled copy currently reuses the message ID. [Broker duplicate detection](https://learn.microsoft.com/en-us/azure/service-bus-messaging/duplicate-detection) can suppress that copy inside the deduplication window. A mapped event can be retried through its publish topic and reach other matching subscriptions. Verify these paths before enabling delayed retries.
+**Upgrading event consumers.** Configure `routes.MapDelayedRetry<InvoiceCreated>("billing-queue")` on Billing and use a separate queue for each other consuming endpoint. Deploy the queue trigger before enabling delayed event retries. A missing event retry route causes scheduling to fail and leaves the original unsettled. A publish route or ordinary scheduled route alone is insufficient.
+
+The retry's broker ID and `MiniBus.MessageId` change with each delayed attempt. Repeating the same schedule on the same queue reuses that attempt's ID. The inbox and recovery diagnostics use the first nonblank value among `MiniBus.OriginalMessageId`, `MiniBus.MessageId` and the broker ID. The scheduler stores that key in `MiniBus.OriginalMessageId` for later attempts.
 
 ### Settlement failures
 
@@ -101,6 +103,7 @@ var routes = new AzureServiceBusTransportRoutes();
 routes.MapCommand<CreateInvoice>("billing-queue");
 routes.MapCommand<SendInvoiceReceipt>("billing-receipts");
 routes.MapEvent<InvoiceCreated>("domain-events");
+routes.MapDelayedRetry<InvoiceCreated>("billing-queue");
 routes.MapScheduledMessage<InvoicePaymentTimeout>("billing-timeouts");
 
 services.AddSingleton(routes);

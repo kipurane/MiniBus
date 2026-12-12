@@ -3,7 +3,7 @@ namespace MiniBus.AzureServiceBus.Recoverability;
 public sealed class AzureServiceBusDelayedRetryDestinationException : InvalidOperationException
 {
     public AzureServiceBusDelayedRetryDestinationException(Type messageType, Exception innerException)
-        : base($"Unable to resolve an Azure Service Bus delayed retry destination for message type '{messageType.FullName}'. Configure a command route, event route, or scheduled message route for this message type before delayed retries can be scheduled.", innerException)
+        : base($"Unable to resolve an Azure Service Bus delayed retry destination for message type '{messageType.FullName}'. Use MapDelayedRetry to configure a queue consumed by this endpoint. Events require an explicit retry queue.", innerException)
     {
         MessageType = messageType;
     }

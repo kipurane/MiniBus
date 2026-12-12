@@ -781,6 +781,7 @@ var routes = new AzureServiceBusTransportRoutes();
 routes.MapCommand&lt;CreateInvoice&gt;("billing-queue");
 routes.MapCommand&lt;ReserveInventory&gt;("inventory-queue");
 routes.MapEvent&lt;InvoiceCreated&gt;("domain-events");
+routes.MapDelayedRetry&lt;InvoiceCreated&gt;("billing-queue");
 routes.MapScheduledMessage&lt;InvoicePaymentTimeout&gt;("billing-timeouts");
 
 services.AddSingleton(routes);
@@ -808,7 +809,7 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         </div>
         <div class="mini-card">
           <h3>Delayed retries</h3>
-          <p>Scheduled retries reuse message IDs and can be dropped by broker duplicate detection. A retry sent to a topic can reach other matching subscriptions.</p>
+          <p>Map an endpoint-owned queue for each event you retry. Each delayed attempt gets a stable broker ID while the inbox keeps the original logical ID.</p>
         </div>
         <div class="mini-card">
           <h3>SQL schema</h3>

@@ -31,6 +31,8 @@
 
     <ItemGroup>
         <Using Include="Xunit" />
+        <Compile Include="../MiniBus.AzureServiceBus.IntegrationTests/DelayedRetryScenario.cs" Link="DelayedRetryScenario.cs" />
+        <Compile Include="../MiniBus.AzureServiceBus.IntegrationTests/ReceiverMessageActions.cs" Link="ReceiverMessageActions.cs" />
     </ItemGroup>
 
 </Project>
