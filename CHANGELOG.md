@@ -6,6 +6,8 @@ All notable MiniBus package changes should be recorded here before release.
 
 ### Breaking Changes
 
+- `MiniBusProcessor` now requires a provider that supports `IServiceScopeFactory` when constructed directly. The standard Functions registration already supplies one. Scoped services are shared only within a processing attempt and disposed asynchronously before the next retry or return.
+
 - Event consumers using delayed retries must configure `MapDelayedRetry<TEvent>` with an endpoint-owned queue. The scheduler no longer falls back to the publish topic. Each delayed attempt has its own broker ID and matching `MiniBus.MessageId`. Use `MiniBus.OriginalMessageId` to identify the original inbox entry across attempts.
 
 - `ISagaPersistence.SaveAsync` and `ISagaPersistence.CompleteAsync` now require a non-null, non-whitespace `string version` concurrency token. The token is returned by `LoadAsync` and must be passed back unchanged when saving or completing existing saga data. Implementations should reject missing or malformed tokens with `ArgumentException` and report stale or missing saga state with `SagaPersistenceException`.

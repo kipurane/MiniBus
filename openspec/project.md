@@ -530,7 +530,7 @@ Manual wrappers and [source-generated wrappers](../src/MiniBus.AzureFunctions.So
 
 ## 12. Processing pipeline
 
-[MiniBusProcessor](../src/MiniBus.AzureFunctions/Processing/MiniBusProcessor.cs) loads headers before the first attempt. Its internal pipeline runs in this order.
+[MiniBusProcessor](../src/MiniBus.AzureFunctions/Processing/MiniBusProcessor.cs) loads headers before the first attempt. Each attempt owns a fresh DI scope shared by handlers and registered sagas. The processor awaits disposal before retrying or returning, including on cancellation. Its internal pipeline runs in this order.
 
 1. `PersistenceBehavior` opens the optional session. With inbox enabled, it reserves the logical message ID and skips the inner pipeline for duplicates.
 2. `MessageTypeResolutionBehavior`, `ClaimCheckPayloadResolutionBehavior` and `MessageDeserializationBehavior` resolve the contract and body.
@@ -1214,7 +1214,7 @@ Source generation improves developer experience, but manual trigger wrappers are
 
 ## 26. Example end-to-end flow
 
-This sketch shows handler intent. A separate `SaveChangesAsync` does not enlist the business context in MiniBus SQL persistence. For current registration and lifetime limitations see the [architecture review](../docs/architecture-review.md#architecture-and-guarantees).
+This sketch shows handler intent. A separate `SaveChangesAsync` does not enlist the business context in MiniBus SQL persistence. See the [Functions adapter guide](../src/MiniBus.AzureFunctions/README.md) for registration and service lifetimes.
 
 Example command:
 

@@ -4,7 +4,7 @@ MiniBus is a small Azure-native message-processing framework for .NET applicatio
 
 The goal is to hide repetitive messaging infrastructure concerns while keeping business handlers simple, testable, and independent from Azure SDK and Azure Functions trigger types.
 
-**Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). The [production reliability TODOs](openspec/backlog.md#production-reliability) cover known issues with handler lifetimes, saga concurrency and SQL outbox recovery.
+**Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). The [production reliability TODOs](openspec/backlog.md#production-reliability) cover known issues with saga concurrency and SQL outbox recovery.
 
 ## What It Provides
 

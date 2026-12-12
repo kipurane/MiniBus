@@ -113,7 +113,11 @@ services.AddSingleton(_ => new ServiceBusClient(serviceBusConnectionString));
 services.AddSingleton<IAzureServiceBusSender, AzureServiceBusSender>();
 ```
 
-`AddMiniBusAzureFunctions` registers the delayed retry scheduler. Register every ordinary handler explicitly. The current singleton processor resolves handlers from the root provider. Scoped dependencies can be shared across invocations or rejected by scope validation. Avoid injecting per-message mutable state into handlers until per-attempt scoping is available.
+`AddMiniBusAzureFunctions` registers the delayed retry scheduler. Register every ordinary handler explicitly. Use transient or scoped handlers and sagas when they depend on scoped services.
+
+The singleton processor creates a fresh DI scope for each processing attempt, including each immediate retry. Handlers and registered sagas in the same attempt share scoped dependencies. The processor awaits async disposal before retrying or returning, including on failure or cancellation. The scope is separate from the Functions invocation scope. Singletons such as the default invokers still need to be safe for concurrent use. If you construct `MiniBusProcessor` directly, supply a provider that supports `IServiceScopeFactory`.
+
+The processor reports the attempt outcome after scope disposal. A disposal failure stops an immediate retry and propagates to the host. A completed settlement stays completed even if cleanup fails. If another error or caller cancellation is already propagating, the processor preserves it and logs the cleanup error separately as `ScopeDisposalFailed`.
 
 Use `MiniBus.Persistence.Sql` when the endpoint needs SQL inbox/outbox/saga persistence, and `MiniBus.Persistence.AzureStorage` when it needs Blob-backed claim-check or audit behavior. When a host dispatches SQL outbox rows, also register the transport as `IMiniBusOutboxDispatcher` from `MiniBus.Core.Persistence`.
 

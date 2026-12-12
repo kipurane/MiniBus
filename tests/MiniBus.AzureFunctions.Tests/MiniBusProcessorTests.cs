@@ -23,7 +23,7 @@ using MiniBus.Core.Serialization;
 
 namespace MiniBus.AzureFunctions.Tests;
 
-public sealed class MiniBusProcessorTests
+public sealed partial class MiniBusProcessorTests
 {
     [Fact]
     public async Task ProcessAsync_UnknownIdentityDeadLettersWithoutInvokingHandler()

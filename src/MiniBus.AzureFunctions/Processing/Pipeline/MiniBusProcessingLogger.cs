@@ -117,6 +117,12 @@ internal sealed class MiniBusProcessingLogger
             });
     }
 
+    public void ScopeDisposalFailed(Exception exception)
+    {
+        _logger.LogWarning(MiniBusProcessingLogEvents.ScopeDisposalFailed, exception,
+            "MiniBus attempt scope disposal failed while propagating an earlier exception");
+    }
+
     public void ProcessingFailed(MiniBusProcessingContext context, Exception exception)
     {
         Log(

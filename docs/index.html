@@ -589,7 +589,7 @@ public sealed class CreateInvoiceHandler
           <h3>Handler rules</h3>
           <div class="matrix">
             <div class="matrix-row"><strong>Use contracts</strong><span>Define messages as <code>ICommand</code>, <code>IEvent</code>, or <code>IMessage</code>.</span></div>
-            <div class="matrix-row"><strong>Use DI</strong><span>Register each handler explicitly. The current processor resolves handlers from the root provider, so scoped dependencies require special care.</span></div>
+            <div class="matrix-row"><strong>Use DI</strong><span>Register each handler explicitly. Handlers and registered sagas share scoped services within one attempt. Each immediate retry gets a fresh scope.</span></div>
             <div class="matrix-row"><strong>Use MiniBusContext</strong><span>Call <code>Send</code>, <code>Publish</code>, and <code>Schedule</code> from context instead of constructing broker messages.</span></div>
             <div class="matrix-row"><strong>Keep idempotency</strong><span>Outbox dispatch is at-least-once. Downstream handlers should tolerate duplicates; SQL inbox helps with receive-side deduplication.</span></div>
             <div class="matrix-row"><strong>Test directly</strong><span>Unit test handler logic without Azure Functions host, Service Bus emulator, or Azure SDK objects unless infrastructure behavior is under test.</span></div>

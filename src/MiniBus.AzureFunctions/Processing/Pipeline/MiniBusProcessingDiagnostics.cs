@@ -83,6 +83,18 @@ internal sealed class MiniBusProcessingDiagnostics
         _metrics.ProcessingRetried(context);
     }
 
+    public void ScopeDisposalFailed(Exception exception)
+    {
+        try
+        {
+            _logger.ScopeDisposalFailed(exception);
+        }
+        catch (Exception)
+        {
+            // A logging provider failure must not replace the original processing exception.
+        }
+    }
+
     public void ProcessingFailed(MiniBusProcessingContext context, Exception exception)
     {
         _logger.ProcessingFailed(context, exception);
