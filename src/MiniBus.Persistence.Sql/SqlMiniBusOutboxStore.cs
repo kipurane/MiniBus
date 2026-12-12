@@ -216,7 +216,9 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
                     SYSUTCDATETIME())
             END
             """,
-            exception.ToString(),
+            _options.RedactOutboxErrors
+                ? exception.GetType().FullName ?? exception.GetType().Name
+                : exception.ToString(),
             cancellationToken);
     }
 

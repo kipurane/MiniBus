@@ -30,7 +30,8 @@ internal sealed class MessageTypeResolutionBehavior : IMiniBusProcessingBehavior
         {
             return (messageIdentities ?? new MiniBusMessageIdentityRegistry()).Resolve(messageTypeName);
         }
-        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException
+                                          or FileLoadException or TypeLoadException or BadImageFormatException)
         {
             throw new MiniBusMessageTypeResolutionException(
                 $"MiniBus message type '{messageTypeName}' could not be resolved.", exception);

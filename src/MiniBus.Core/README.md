@@ -10,7 +10,7 @@ It includes:
 - Handler contracts and invocation helpers through `IHandleMessages<TMessage>`.
 - Handler-facing `MiniBusContext` metadata and outgoing `Send`, `Publish`, and `Schedule` operations.
 - Serialization through `IMessageSerializer` and `SystemTextJsonMessageSerializer`.
-- Recoverability options and decisions.
+- Recoverability options and decisions. Implement `IMiniBusPermanentFailure` on deterministic application exceptions to skip retries. Share an `ImmediateRetryBudget` through `MiniBusRecoverabilityOptions` to cap immediate retries across deliveries during an outage.
 - Saga contracts, explicit correlation mapping, in-memory saga persistence for tests and samples, and timeout message contracts.
 - Claim-check, audit, inbox, outbox, and persistence abstractions used by transport and persistence packages.
 

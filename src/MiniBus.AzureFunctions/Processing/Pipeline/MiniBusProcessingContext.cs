@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Azure.Messaging.ServiceBus;
 using MiniBus.AzureFunctions.Settlement;
+using MiniBus.Core.ClaimCheck;
 using MiniBus.Core.Persistence;
 using MiniBus.Core.Recoverability;
 
@@ -17,14 +18,15 @@ internal sealed class MiniBusProcessingContext
         IMiniBusMessageActions? actions = null)
     {
         Message = message;
-        Body = message.Body;
         Options = options;
         Actions = actions;
     }
 
     public ServiceBusReceivedMessage Message { get; }
 
-    public BinaryData Body { get; set; }
+    public BinaryData Body => ResolvedPayload ?? Message.Body;
+
+    public BinaryData? ResolvedPayload { get; set; }
 
     public MiniBusProcessorOptions Options { get; }
 
@@ -32,6 +34,8 @@ internal sealed class MiniBusProcessingContext
 
     public IReadOnlyDictionary<string, string> Headers { get; set; } =
         EmptyHeaders;
+
+    public MiniBusClaimCheckPayloadReference? ClaimCheck { get; set; }
 
     public Type? MessageType { get; set; }
 

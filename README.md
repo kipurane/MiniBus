@@ -4,7 +4,7 @@ MiniBus is a small Azure-native message-processing framework for .NET applicatio
 
 The goal is to hide repetitive messaging infrastructure concerns while keeping business handlers simple, testable, and independent from Azure SDK and Azure Functions trigger types.
 
-**Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). The [production reliability TODOs](openspec/backlog.md#production-reliability) cover known issues with saga concurrency and SQL outbox recovery.
+**Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). The [production reliability backlog](openspec/backlog.md#production-reliability) links to the fixes and their verification. Review [permanent failures and retry limits](src/MiniBus.AzureFunctions/README.md#permanent-failures-and-retry-limits) and [sensitive data settings](src/MiniBus.AzureFunctions/README.md#sensitive-data) before upgrading.
 
 ## What It Provides
 
@@ -29,7 +29,7 @@ Azure Functions are treated as a thin transport adapter. Business handlers shoul
 The [processor](src/MiniBus.AzureFunctions/Processing/MiniBusProcessor.cs) follows this path when a trigger supplies message actions.
 
 1. Map headers and begin a processing attempt. With SQL and the inbox enabled, reserve the endpoint and logical message ID. Duplicates skip payload resolution, handlers and sagas.
-2. Resolve the contract, fetch any claim-checked payload and deserialize it. Invoke registered handlers in sequence, then matching sagas.
+2. Validate retry counters and claim-check metadata, resolve the contract, fetch any claim-checked payload and deserialize the message. Invoke registered handlers in sequence, then matching sagas.
 3. Direct sends run when the handler calls the context. With the SQL outbox enabled, MiniBus collects outgoing operations and commits them with the inbox and SQL saga changes.
 4. On success, write any configured audit record and complete the incoming message. Processing failures can trigger an immediate retry, scheduled retry, dead-lettering or propagation to the host.
 

@@ -23,7 +23,7 @@ internal sealed class HandlerContextBehavior : IMiniBusProcessingBehavior
             : null;
 
         context.HandlerContext = new MiniBusReceivedMessageContext(
-            context.Options.EndpointName,
+            context.Options,
             messageId,
             correlationId,
             causationId,

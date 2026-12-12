@@ -129,7 +129,7 @@ These are the highest priority fixes from the [review findings](../docs/architec
 - [x] [Prevent failed rows from monopolizing SQL claims](changes/bound-sql-outbox-retries/proposal.md). [SQL Server tests](changes/bound-sql-outbox-retries/tasks.md#verification) verify per-row backoff, attempt limits, quarantine and progress after a full batch fails at sizes one and three.
 - [x] [Protect SQL dispatch status updates with a claim token](changes/protect-sql-outbox-claims/proposal.md). [SQL Server tests and timings](changes/protect-sql-outbox-claims/tasks.md#verification) cover overlapping workers, late success, transport and decode failures, and lease sizing without automatic renewal.
 - [x] [Define supported inbox and outbox switches](changes/define-persistence-modes/proposal.md). [SQL Server tests](changes/define-persistence-modes/tasks.md#verification) cover all four combinations, duplicate processing, direct sends, caller-owned commit and rollback, and rejection of outbox-only configuration before handling.
-- [ ] Classify permanent failures and bound retries during dependency outages. Cover unknown identities, invalid retry counters and malformed claim-check metadata with auditing enabled. Keep exception text and sensitive headers out of unrelated messages and expose redaction options for stored diagnostics.
+- [x] [Classify permanent failures and bound retries during dependency outages](changes/harden-processing-recovery/proposal.md). [Verification](changes/harden-processing-recovery/tasks.md#verification) covers audited rejection of unknown identities, invalid counters and malformed claim-check metadata, duplicate completion, shared retry limits, sensitive header isolation and diagnostic redaction.
 
 ### Features for application integration
 

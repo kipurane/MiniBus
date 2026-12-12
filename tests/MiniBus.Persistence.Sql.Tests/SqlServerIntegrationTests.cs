@@ -686,6 +686,24 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
     }
 
     [SqlServerFact]
+    public async Task OutboxStore_RedactedFailureStoresOnlyExceptionTypeAndPreservesBackoff()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync(options => options.RedactOutboxErrors = true);
+        await using var session = await database.CreateSessionAsync();
+        await session.CommitAsync(database.CreateInboxMessage("redacted"), new[] { CreateOutboxOperation() });
+        var store = database.CreateOutboxStore();
+        var operation = Assert.Single(await store.ClaimPendingAsync(1));
+        var error = new TimeoutException("private", new Exception("inner secret"));
+
+        Assert.True(await store.TryMarkFailedAsync(operation.Id, operation.AttemptCount, error));
+
+        Assert.Equal(typeof(TimeoutException).FullName, Assert.Single(await database.QueryStringsAsync($"""
+            SELECT LastError FROM {database.OutboxTableName}
+            WHERE ClaimedUtc IS NULL AND AttemptCount = 1 AND NextAttemptUtc > SYSUTCDATETIME();
+            """)));
+    }
+
+    [SqlServerFact]
     public async Task OutboxStore_RecordsFailedDispatchMetadataAndLeavesOperationRetryable()
     {
         await using var database = await _fixture.CreateDatabaseAsync();

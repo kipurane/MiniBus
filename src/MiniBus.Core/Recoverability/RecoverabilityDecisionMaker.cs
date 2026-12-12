@@ -1,11 +1,22 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 
 namespace MiniBus.Core.Recoverability;
 
 public sealed class RecoverabilityDecisionMaker
 {
     public const string RetriesExhaustedDeadLetterReason = "MiniBus retries exhausted";
+    public const string PermanentFailureDeadLetterReason = "MiniBus permanent failure";
     private const int MaxDeadLetterDescriptionLength = 4096;
+
+    public static void ValidateRetryHeaders(IReadOnlyDictionary<string, string> headers)
+    {
+        ArgumentNullException.ThrowIfNull(headers);
+        if (ReadAttempts(headers, out _, out _) is { } invalidHeader)
+        {
+            throw new MiniBusInvalidRetryMetadataException(invalidHeader);
+        }
+    }
 
     public RecoverabilityDecision Decide(
         IReadOnlyDictionary<string, string> headers,
@@ -22,10 +33,11 @@ public sealed class RecoverabilityDecisionMaker
             throw new ArgumentOutOfRangeException(nameof(options), "Immediate retries cannot be negative.");
         }
 
-        var currentImmediateAttempt = ReadInt32(headers, MiniBusRecoverabilityHeaderNames.ImmediateAttempt);
-        var currentDelayedAttempt = ReadInt32(headers, MiniBusRecoverabilityHeaderNames.DelayedAttempt);
+        var invalidHeader = ReadAttempts(headers, out var currentImmediateAttempt, out var currentDelayedAttempt);
+        var permanent = invalidHeader is not null || exception is IMiniBusPermanentFailure;
 
-        if (currentImmediateAttempt < options.ImmediateRetries)
+        if (!permanent && currentImmediateAttempt < options.ImmediateRetries
+            && (options.ImmediateRetryBudget?.TryAcquire() ?? true))
         {
             var nextImmediateAttempt = currentImmediateAttempt + 1;
             var retryHeaders = CreateHeaders(
@@ -44,7 +56,7 @@ public sealed class RecoverabilityDecisionMaker
                 currentDelayedAttempt);
         }
 
-        if (currentDelayedAttempt < options.DelayedRetries.Count)
+        if (!permanent && currentDelayedAttempt < options.DelayedRetries.Count)
         {
             var nextDelayedAttempt = currentDelayedAttempt + 1;
             var retryHeaders = CreateHeaders(
@@ -88,7 +100,7 @@ public sealed class RecoverabilityDecisionMaker
             exception,
             currentImmediateAttempt,
             currentDelayedAttempt,
-            DeadLetterReason: RetriesExhaustedDeadLetterReason,
+            DeadLetterReason: permanent ? PermanentFailureDeadLetterReason : RetriesExhaustedDeadLetterReason,
             DeadLetterDescription: CreateDeadLetterDescription(
                 exhaustedHeaders,
                 options,
@@ -107,13 +119,24 @@ public sealed class RecoverabilityDecisionMaker
     {
         var updatedHeaders = new Dictionary<string, string>(headers, StringComparer.Ordinal)
         {
-            [MiniBusRecoverabilityHeaderNames.ImmediateAttempt] = immediateAttempt.ToString(),
-            [MiniBusRecoverabilityHeaderNames.DelayedAttempt] = delayedAttempt.ToString(),
-            [MiniBusRecoverabilityHeaderNames.MaxImmediateAttempts] = options.ImmediateRetries.ToString(),
-            [MiniBusRecoverabilityHeaderNames.MaxDelayedAttempts] = options.DelayedRetries.Count.ToString(),
+            [MiniBusRecoverabilityHeaderNames.ImmediateAttempt] = immediateAttempt.ToString(CultureInfo.InvariantCulture),
+            [MiniBusRecoverabilityHeaderNames.DelayedAttempt] = delayedAttempt.ToString(CultureInfo.InvariantCulture),
+            [MiniBusRecoverabilityHeaderNames.MaxImmediateAttempts] = options.ImmediateRetries.ToString(CultureInfo.InvariantCulture),
+            [MiniBusRecoverabilityHeaderNames.MaxDelayedAttempts] = options.DelayedRetries.Count.ToString(CultureInfo.InvariantCulture),
             [MiniBusRecoverabilityHeaderNames.ExceptionType] = exception.GetType().FullName ?? exception.GetType().Name,
-            [MiniBusRecoverabilityHeaderNames.ExceptionMessage] = exception.Message
+            [MiniBusRecoverabilityHeaderNames.ExceptionMessage] = options.RedactExceptionMessages ? "[REDACTED]" : exception.Message
         };
+
+        if (options.RedactExceptionMessages)
+        {
+            foreach (var name in headers.Keys)
+            {
+                if (name.Equals(MiniBusRecoverabilityHeaderNames.ExceptionMessage, StringComparison.OrdinalIgnoreCase))
+                {
+                    updatedHeaders[name] = "[REDACTED]";
+                }
+            }
+        }
 
         if (MiniBusOriginalMessageId.Resolve(headers, receivedMessageId) is { } originalId)
         {
@@ -135,7 +158,7 @@ public sealed class RecoverabilityDecisionMaker
         var description = string.Join(
             "; ",
             $"ExceptionType={exception.GetType().FullName ?? exception.GetType().Name}",
-            $"ExceptionMessage={exception.Message}",
+            $"ExceptionMessage={headers[MiniBusRecoverabilityHeaderNames.ExceptionMessage]}",
             $"ImmediateAttempt={immediateAttempt}",
             $"DelayedAttempt={delayedAttempt}",
             $"MaxImmediateAttempts={options.ImmediateRetries}",
@@ -147,10 +170,21 @@ public sealed class RecoverabilityDecisionMaker
             : description[..MaxDeadLetterDescriptionLength];
     }
 
-    private static int ReadInt32(IReadOnlyDictionary<string, string> headers, string headerName)
+    private static string? ReadAttempts(
+        IReadOnlyDictionary<string, string> headers, out int immediate, out int delayed)
     {
-        return headers.TryGetValue(headerName, out var value) && int.TryParse(value, out var parsedValue)
-            ? parsedValue
-            : 0;
+        static string? Read(IReadOnlyDictionary<string, string> headers, string name, out int value)
+        {
+            value = 0;
+            return headers.TryGetValue(name, out var raw)
+                && !int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out value)
+                ? name : null;
+        }
+
+        var immediateError = Read(headers, MiniBusRecoverabilityHeaderNames.ImmediateAttempt, out immediate);
+        var delayedError = Read(headers, MiniBusRecoverabilityHeaderNames.DelayedAttempt, out delayed);
+        return immediateError ?? delayedError
+            ?? Read(headers, MiniBusRecoverabilityHeaderNames.MaxImmediateAttempts, out _)
+            ?? Read(headers, MiniBusRecoverabilityHeaderNames.MaxDelayedAttempts, out _);
     }
 }

@@ -83,11 +83,11 @@ internal sealed class MiniBusProcessingDiagnostics
         _metrics.ProcessingRetried(context);
     }
 
-    public void ScopeDisposalFailed(Exception exception)
+    public void ScopeDisposalFailed(MiniBusProcessingContext context, Exception exception)
     {
         try
         {
-            _logger.ScopeDisposalFailed(exception);
+            _logger.ScopeDisposalFailed(context, exception);
         }
         catch (Exception)
         {

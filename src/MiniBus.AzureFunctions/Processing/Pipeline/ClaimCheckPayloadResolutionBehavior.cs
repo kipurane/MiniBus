@@ -17,7 +17,7 @@ internal sealed class ClaimCheckPayloadResolutionBehavior : IMiniBusProcessingBe
         MiniBusProcessingDelegate next,
         CancellationToken cancellationToken)
     {
-        if (!MiniBusClaimCheckReferenceReader.IsClaimChecked(context.Headers))
+        if (context.ClaimCheck is not { } reference)
         {
             await next(context, cancellationToken).ConfigureAwait(false);
             return;
@@ -31,8 +31,7 @@ internal sealed class ClaimCheckPayloadResolutionBehavior : IMiniBusProcessingBe
                 + "Register an IMiniBusClaimCheckPayloadStore implementation using AddMiniBusAzureStoragePersistence or a custom provider.");
         }
 
-        var reference = MiniBusClaimCheckReferenceReader.Read(context.Headers);
-        context.Body = await store.ReadAsync(reference, cancellationToken).ConfigureAwait(false);
+        context.ResolvedPayload = await store.ReadAsync(reference, cancellationToken).ConfigureAwait(false);
 
         await next(context, cancellationToken).ConfigureAwait(false);
     }

@@ -144,7 +144,7 @@ public sealed class MiniBusProcessor
             catch (Exception cleanupError) when (!finished)
             {
                 // Preserve the exception already propagating, including caller cancellation.
-                _diagnostics.ScopeDisposalFailed(cleanupError);
+                _diagnostics.ScopeDisposalFailed(context, cleanupError);
             }
         }
     }
@@ -163,8 +163,9 @@ public sealed class MiniBusProcessor
         catch (Exception exception) when (context.Actions is not null &&
                                           IsRecoverableProcessingException(exception, cancellationToken))
         {
+            var failure = GetRecoveryFailure(context, exception);
             var decision = _recoverabilityDecisionMaker.Decide(
-                context.Headers, _options.Recoverability, exception, context.Message.MessageId);
+                context.Headers, _options.Recoverability, failure, context.Message.MessageId);
             context.Headers = decision.Headers;
             context.RecoverabilityDecision = decision;
             if (decision.Kind == RecoverabilityDecisionKind.Propagate)
@@ -173,6 +174,26 @@ public sealed class MiniBusProcessor
             }
 
             return decision;
+        }
+    }
+
+    private static Exception GetRecoveryFailure(MiniBusProcessingContext context, Exception exception)
+    {
+        if (context.MessageType is not null || exception is IMiniBusPermanentFailure)
+        {
+            return exception;
+        }
+
+        // Opening the inbox can fail before the envelope is checked. Only schedule a routable copy.
+        try
+        {
+            ReceivedMetadataValidationBehavior.Validate(context);
+            context.MessageType = MessageTypeResolutionBehavior.ResolveMessageType(context.Headers, context.Options.MessageIdentities);
+            return exception;
+        }
+        catch (Exception metadataError) when (metadataError is IMiniBusPermanentFailure)
+        {
+            return metadataError;
         }
     }
 
@@ -246,6 +267,7 @@ public sealed class MiniBusProcessor
         return new MiniBusProcessingPipeline(new IMiniBusProcessingBehavior[]
         {
             new PersistenceBehavior(serviceProvider, diagnostics, persistenceMode),
+            new ReceivedMetadataValidationBehavior(),
             new MessageTypeResolutionBehavior(messageIdentities),
             new ClaimCheckPayloadResolutionBehavior(serviceProvider),
             new MessageDeserializationBehavior(serializer),

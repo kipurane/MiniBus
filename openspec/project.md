@@ -66,7 +66,7 @@ The normal path with message actions is shown below. See [processing details](#1
 ```text
 Function trigger → adapter → MiniBusProcessor
   → map headers → optional SQL inbox reservation
-  → resolve type and payload → deserialize
+  → validate metadata → resolve type and payload → deserialize
   → handlers → optional sagas
        direct sends run here, or outgoing operations accumulate in memory
   → optional SQL commit of inbox, saga state and outbox
@@ -533,7 +533,7 @@ Manual wrappers and [source-generated wrappers](../src/MiniBus.AzureFunctions.So
 [MiniBusProcessor](../src/MiniBus.AzureFunctions/Processing/MiniBusProcessor.cs) loads headers before the first attempt. Each attempt owns a fresh DI scope shared by handlers and registered sagas. The processor awaits disposal before retrying or returning, including on cancellation. Its internal pipeline runs in this order.
 
 1. `PersistenceBehavior` opens the optional session. With inbox enabled, it reserves the logical message ID and skips the inner pipeline for duplicates.
-2. `MessageTypeResolutionBehavior`, `ClaimCheckPayloadResolutionBehavior` and `MessageDeserializationBehavior` resolve the contract and body.
+2. `ReceivedMetadataValidationBehavior` validates retry counters and reads any claim-check reference. `MessageTypeResolutionBehavior`, `ClaimCheckPayloadResolutionBehavior` and `MessageDeserializationBehavior` resolve the contract and body.
 3. `HandlerContextBehavior` creates the handler context. `HandlerInvocationBehavior` runs ordinary handlers before `SagaInvocationBehavior` runs matching sagas.
 4. On return, `PersistenceBehavior` commits the session, including captured outgoing operations. A separate dispatcher can now drain committed rows.
 
@@ -543,7 +543,7 @@ The overload with message actions owns immediate retries, delayed retry scheduli
 
 ## 13. Recoverability
 
-MiniBus should support predictable recoverability.
+Invalid envelopes and exceptions marked with `IMiniBusPermanentFailure` bypass retries. See [permanent failures and retry limits](../src/MiniBus.AzureFunctions/README.md#permanent-failures-and-retry-limits) for the shared immediate retry budget and redaction options.
 
 ### 13.1 Immediate retries
 

@@ -50,13 +50,17 @@ public sealed class OutgoingMessageMetadataTests
     {
         var sender = new RecordingServiceBusSender();
         var receiver = new Receiver();
-        using var provider = CreateServices(sender, receiver)
+        using var provider = CreateServices(sender, receiver, redact: true)
             .AddSingleton<IHandleMessages<Parent>, ParentHandler>()
             .AddMiniBusSqlPersistence(database.ConnectionString, options => options.SchemaName = database.SchemaName)
             .BuildServiceProvider();
         var processor = provider.GetRequiredService<MiniBusProcessor>();
         var parent = await CreateRetriedParentAsync(provider);
         await processor.ProcessAsync(parent);
+        var snapshot = Assert.Single(await database.QueryStringsAsync($"SELECT HeadersJson FROM {database.InboxTableName}"));
+        Assert.Contains("tenant-a", snapshot);
+        Assert.DoesNotContain("private details", snapshot);
+        Assert.DoesNotContain("credential", snapshot);
         Assert.Empty(sender.Sends);
         Assert.Empty(sender.Schedules);
 
@@ -112,6 +116,8 @@ public sealed class OutgoingMessageMetadataTests
             retry.ApplicationProperties[MiniBusClaimCheckHeaderNames.PayloadId]);
         Assert.Equal("original", retry.ApplicationProperties[MiniBusRecoverabilityHeaderNames.OriginalMessageId]);
         Assert.Equal("2", retry.ApplicationProperties[MiniBusRecoverabilityHeaderNames.DelayedAttempt]);
+        Assert.Equal("credential", retry.ApplicationProperties["aUtHoRiZaTiOn"]);
+        Assert.Equal("credential", retry.ApplicationProperties["session-token"]);
         Assert.Equal("failed after send", retry.ApplicationProperties[MiniBusRecoverabilityHeaderNames.ExceptionMessage]);
     }
 
@@ -125,6 +131,9 @@ public sealed class OutgoingMessageMetadataTests
         Assert.Equal(parent.CorrelationId, child.CorrelationId);
         Assert.Equal(parent.CorrelationId, headers[MiniBusHeaderNames.CorrelationId]);
         Assert.Equal("tenant-a", headers["Tenant"]);
+        Assert.DoesNotContain("aUtHoRiZaTiOn", headers.Keys);
+        Assert.DoesNotContain("session-token", headers.Keys);
+        Assert.DoesNotContain("minibus.exception.message", headers.Keys);
         Assert.Equal("application/json", child.ContentType);
         Assert.Equal(child.Subject, headers[MiniBusHeaderNames.EnclosedMessageTypes]);
         Assert.DoesNotContain(MiniBusRecoverabilityHeaderNames.OriginalMessageId, headers.Keys);
@@ -151,7 +160,7 @@ public sealed class OutgoingMessageMetadataTests
         Assert.Contains(new Timeout("timeout"), receiver.Messages);
     }
 
-    private static ServiceCollection CreateServices(RecordingServiceBusSender sender, Receiver receiver)
+    private static ServiceCollection CreateServices(RecordingServiceBusSender sender, Receiver receiver, bool redact = false)
     {
         var routes = new AzureServiceBusTransportRoutes();
         routes.MapCommand<Parent>("parent");
@@ -172,6 +181,8 @@ public sealed class OutgoingMessageMetadataTests
         services.AddSingleton<IHandleMessages<Timeout>>(receiver);
         services.AddMiniBusAzureFunctions(options =>
         {
+            options.Recoverability.RedactExceptionMessages = redact;
+            options.SensitiveHeaders.Add("Session-Token");
             options.Recoverability.DelayedRetries.Add(TimeSpan.FromMinutes(1));
             options.Recoverability.DelayedRetries.Add(TimeSpan.FromMinutes(2));
         });
@@ -195,6 +206,9 @@ public sealed class OutgoingMessageMetadataTests
             [MiniBusRecoverabilityHeaderNames.ExceptionType] = "TimeoutException",
             [MiniBusRecoverabilityHeaderNames.ExceptionMessage] = "private details",
             [MiniBusClaimCheckHeaderNames.ExpiresUtc] = DateTimeOffset.UtcNow.AddDays(1).ToString("O"),
+            ["aUtHoRiZaTiOn"] = "credential",
+            ["session-token"] = "credential",
+            ["minibus.exception.message"] = "private details",
             ["Tenant"] = "tenant-a"
         };
         var message = await factory.CreateMessageAsync(new Parent(new string('p', 256)), typeof(Parent), headers);

@@ -6,6 +6,8 @@ All notable MiniBus package changes should be recorded here before release.
 
 ### Breaking Changes
 
+- [Permanent failures](src/MiniBus.AzureFunctions/README.md#permanent-failures-and-retry-limits) now bypass retries. Check identity mappings, retry counters and claim-check metadata before upgrading. Committed duplicates still skip processing. Review the [sensitive headers](src/MiniBus.AzureFunctions/README.md#sensitive-data) excluded by default from new operations, audit and inbox snapshots. Shared immediate retry budgets and exception redaction are opt-in.
+
 - Functions registration and processor construction reject `EnableInbox = false` with `EnableOutbox = true`. Keep both enabled for durable delivery. Disabling both now bypasses the processing session, including its shared saga transaction. See [persistence settings](src/MiniBus.AzureFunctions/README.md#sql-inbox-and-outbox-persistence).
 
 - SQL outbox stores and direct callers must replace `MarkDispatchedAsync` and `MarkFailedAsync` with `TryMarkDispatchedAsync` and `TryMarkFailedAsync`. Pass the claimed operation's `AttemptCount` after its ID. A `false` result means the claim is no longer current. Stop older workers before upgrading. Dispatcher entry points are unchanged. See [claim ownership](src/MiniBus.Persistence.Sql/README.md#claim-ownership).

@@ -117,10 +117,12 @@ internal sealed class MiniBusProcessingLogger
             });
     }
 
-    public void ScopeDisposalFailed(Exception exception)
+    public void ScopeDisposalFailed(MiniBusProcessingContext context, Exception exception)
     {
-        _logger.LogWarning(MiniBusProcessingLogEvents.ScopeDisposalFailed, exception,
-            "MiniBus attempt scope disposal failed while propagating an earlier exception");
+        _logger.LogWarning(MiniBusProcessingLogEvents.ScopeDisposalFailed,
+            context.Options.Recoverability.RedactExceptionMessages ? null : exception,
+            "MiniBus attempt scope disposal failed while propagating an earlier exception ({ExceptionType})",
+            exception.GetType().FullName);
     }
 
     public void ProcessingFailed(MiniBusProcessingContext context, Exception exception)
@@ -221,7 +223,7 @@ internal sealed class MiniBusProcessingLogger
             logLevel,
             eventId,
             state,
-            exception,
+            context.Options.Recoverability.RedactExceptionMessages ? null : exception,
             FormatLogMessage);
     }
 

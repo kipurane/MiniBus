@@ -1013,7 +1013,7 @@ public sealed partial class MiniBusProcessorTests
         Assert.Empty(recorder.Invocations);
         Assert.Null(actions.CompletedMessage);
         Assert.NotNull(actions.DeadLetteredMessage);
-        Assert.Equal(RecoverabilityDecisionMaker.RetriesExhaustedDeadLetterReason, actions.DeadLetterReason);
+        Assert.Equal(RecoverabilityDecisionMaker.PermanentFailureDeadLetterReason, actions.DeadLetterReason);
         Assert.Contains("metadata is missing", actions.DeadLetterDescription, StringComparison.Ordinal);
     }
 

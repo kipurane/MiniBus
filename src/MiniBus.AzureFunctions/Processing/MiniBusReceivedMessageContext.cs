@@ -9,13 +9,14 @@ namespace MiniBus.AzureFunctions.Processing;
 internal sealed class MiniBusReceivedMessageContext : MiniBusContext
 {
     private readonly IReadOnlyDictionary<string, string> _headers;
+    private readonly ISet<string> _sensitiveHeaders;
     private readonly IServiceProvider _serviceProvider;
     private readonly MiniBusOutboxOperationCollector? _outboxCollector;
     private IReadOnlyDictionary<string, string>? _outgoingHeaderTemplate;
     private AzureServiceBusTransportDispatcher? _dispatcher;
 
     public MiniBusReceivedMessageContext(
-        string endpointName,
+        MiniBusProcessorOptions options,
         string messageId,
         string correlationId,
         string? causationId,
@@ -23,7 +24,8 @@ internal sealed class MiniBusReceivedMessageContext : MiniBusContext
         IServiceProvider serviceProvider,
         MiniBusOutboxOperationCollector? outboxCollector = null)
     {
-        EndpointName = endpointName;
+        EndpointName = options.EndpointName;
+        _sensitiveHeaders = options.SensitiveHeaders;
         MessageId = messageId;
         CorrelationId = correlationId;
         CausationId = causationId;
@@ -122,7 +124,7 @@ internal sealed class MiniBusReceivedMessageContext : MiniBusContext
 
         foreach (var (name, value) in _headers)
         {
-            if (!IsDeliveryHeader(name))
+            if (!IsDeliveryHeader(name) && !_sensitiveHeaders.Contains(name))
             {
                 outgoingHeaders.TryAdd(name, value);
             }
@@ -139,6 +141,6 @@ internal sealed class MiniBusReceivedMessageContext : MiniBusContext
             or MiniBusHeaderNames.ContentType
             or MiniBusRecoverabilityHeaderNames.OriginalMessageId
         || name.StartsWith("MiniBus.Retry.", StringComparison.Ordinal)
-        || name.StartsWith("MiniBus.Exception.", StringComparison.Ordinal)
+        || name.StartsWith("MiniBus.Exception.", StringComparison.OrdinalIgnoreCase)
         || name.StartsWith("MiniBus.ClaimCheck.", StringComparison.Ordinal);
 }

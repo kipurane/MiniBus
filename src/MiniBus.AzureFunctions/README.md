@@ -79,13 +79,54 @@ services.AddMiniBusAzureFunctions(options =>
 
 Immediate retries run inside the same `MiniBusProcessor` invocation. Delayed retries use Azure Service Bus scheduled message copies and preserve MiniBus correlation, original message id, retry, and exception headers.
 
-Each `Send`, `Publish` or `Schedule` through the handler context creates a new message. It keeps the correlation ID and custom application headers and uses the received message ID as causation. Direct dispatch assigns a fresh ID. SQL outbox replay uses the same deterministic ID for every dispatch of a given operation.
+Each `Send`, `Publish` or `Schedule` through the handler context creates a new message. It keeps the correlation ID and non-sensitive custom application headers and uses the received message ID as causation. Direct dispatch assigns a fresh ID. SQL outbox replay uses the same deterministic ID for every dispatch of a given operation.
 
 The adapter excludes the incoming message and original IDs, type and content metadata, and the reserved `MiniBus.Retry.*`, `MiniBus.Exception.*` and `MiniBus.ClaimCheck.*` headers from new operations. The transport prepares the outgoing type and body independently. This applies to newly created operations. Existing queued messages and stored outbox rows retain their recorded headers.
 
 **Upgrading event consumers.** Configure `routes.MapDelayedRetry<InvoiceCreated>("billing-queue")` on Billing and use a separate queue for each other consuming endpoint. Deploy the queue trigger before enabling delayed event retries. A missing event retry route causes scheduling to fail and leaves the original unsettled. A publish route or ordinary scheduled route alone is insufficient.
 
 The retry's broker ID and `MiniBus.MessageId` change with each delayed attempt. Repeating the same schedule on the same queue reuses that attempt's ID. The inbox and recovery diagnostics use the first nonblank value among `MiniBus.OriginalMessageId`, `MiniBus.MessageId` and the broker ID. The scheduler stores that key in `MiniBus.OriginalMessageId` for later attempts.
+
+### Permanent failures and retry limits
+
+A committed inbox duplicate skips processing even if its contract has since been retired. For new deliveries, MiniBus checks the message type, retry counters and claim-check metadata before reading a payload or invoking handlers. If opening the inbox fails, MiniBus still checks the envelope before deciding whether to retry. An unknown or missing type, invalid claim-check flag or malformed enabled reference, or invalid attempt or limit header ends processing immediately. Omitted counters start at zero. Supply decimal digits in the range 0 through 2147483647. The local policy sets the limits.
+
+With message actions and dead-lettering enabled, these failures go straight to the dead-letter queue with reason `MiniBus permanent failure`. The processor writes a minimal audit first, with identifiers, outcome, counters and failure type. If the rejected message has no ID, the audit ID stands in. Missing correlation falls back to the message ID. A failed audit still prevents settlement. With dead-lettering disabled or without actions, the original exception propagates.
+
+Application exceptions can implement `IMiniBusPermanentFailure` from `MiniBus.Core.Recoverability` to skip both retry tiers. Reserve it for failures that cannot improve on retry. A missing payload behind a valid reference, a transient SQL connection error or a handler timeout can still retry.
+
+To limit extra calls during an outage, configure a shared budget when registering the endpoint.
+
+```csharp
+using MiniBus.Core.Recoverability;
+
+services.AddMiniBusAzureFunctions(options =>
+{
+    options.Recoverability.ImmediateRetries = 2;
+    options.Recoverability.ImmediateRetryBudget = new ImmediateRetryBudget(20, TimeSpan.FromMinutes(1));
+    options.Recoverability.DelayedRetries.Add(TimeSpan.FromMinutes(2));
+});
+```
+
+This example allows two immediate retries per delivery and at most 20 immediate retry decisions per fixed one-minute window across deliveries sharing the budget. The first decision starts the window. Once depleted, the processor uses the next configured delay or applies the exhausted policy. Without a budget only the per-message limits apply. Each host instance has its own budget. Limit host concurrency separately for first attempts, delayed deliveries and broker redelivery.
+
+### Sensitive data
+
+New operations, inbox header snapshots and audit headers exclude `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `Api-Key` and `X-Functions-Key` by default. Names are case-insensitive. Configure additional application headers and diagnostic capture during registration.
+
+```csharp
+services.AddMiniBusAzureFunctions(options =>
+{
+    options.SensitiveHeaders.Add("Session-Token");
+    options.Recoverability.RedactExceptionMessages = true;
+    options.Audit.CaptureInlineBodies = false;
+    options.Audit.CaptureClaimCheckedBodies = false;
+});
+```
+
+Redaction replaces exception messages in retry headers, dead-letter descriptions and stored header snapshots with `[REDACTED]`. Processor logs and trace tags omit exception text. The original exception still reaches callers on propagation. By default exception text and inline audit bodies are retained and claim-checked bodies are omitted. SQL dispatchers have a separate `RedactOutboxErrors` option.
+
+Handlers and retries of the same work retain application headers. Protect the original broker message, including dead-lettered messages, and retry queues accordingly. Keep secrets out of identifiers, claim-check references and bodies. Configure application and host logging separately. Existing stored records are unchanged.
 
 ### Settlement failures
 

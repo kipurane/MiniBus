@@ -57,8 +57,9 @@ internal sealed class MiniBusProcessingTracer
     public void ProcessingRetried(MiniBusProcessingContext context, Exception exception)
     {
         SetOutcome(context, MiniBusProcessingOutcomes.Retried);
-        AddExceptionTags(context.ProcessingActivity, exception);
-        AddEvent(context, MiniBusProcessingTraceEvents.Retried, tags => AddExceptionTags(tags, exception));
+        var message = context.Options.Recoverability.RedactExceptionMessages ? null : exception.Message;
+        AddExceptionTags(context.ProcessingActivity, exception, message);
+        AddEvent(context, MiniBusProcessingTraceEvents.Retried, tags => AddExceptionTags(tags, exception, message));
     }
 
     public void ProcessingDelayedRetryScheduled(MiniBusProcessingContext context)
@@ -89,9 +90,10 @@ internal sealed class MiniBusProcessingTracer
     public void ProcessingFailed(MiniBusProcessingContext context, Exception exception)
     {
         SetOutcome(context, MiniBusProcessingOutcomes.Failed);
-        AddExceptionTags(context.ProcessingActivity, exception);
-        context.ProcessingActivity?.SetStatus(ActivityStatusCode.Error, exception.Message);
-        AddEvent(context, MiniBusProcessingTraceEvents.Failed, tags => AddExceptionTags(tags, exception));
+        var message = context.Options.Recoverability.RedactExceptionMessages ? null : exception.Message;
+        AddExceptionTags(context.ProcessingActivity, exception, message);
+        context.ProcessingActivity?.SetStatus(ActivityStatusCode.Error, message);
+        AddEvent(context, MiniBusProcessingTraceEvents.Failed, tags => AddExceptionTags(tags, exception, message));
     }
 
     public void HandlerInvoked(MiniBusProcessingContext context, Type handlerType)
@@ -275,7 +277,8 @@ internal sealed class MiniBusProcessingTracer
 
     private static void AddExceptionTags(
         Activity? activity,
-        Exception exception)
+        Exception exception,
+        string? message)
     {
         if (activity is null)
         {
@@ -283,15 +286,16 @@ internal sealed class MiniBusProcessingTracer
         }
 
         AddIfNotEmpty(activity, MiniBusProcessingTraceTags.ExceptionType, exception.GetType().FullName);
-        AddIfNotEmpty(activity, MiniBusProcessingTraceTags.ExceptionMessage, exception.Message);
+        AddIfNotEmpty(activity, MiniBusProcessingTraceTags.ExceptionMessage, message);
     }
 
     private static void AddExceptionTags(
         ICollection<KeyValuePair<string, object?>> tags,
-        Exception exception)
+        Exception exception,
+        string? message)
     {
         AddIfNotEmpty(tags, MiniBusProcessingTraceTags.ExceptionType, exception.GetType().FullName);
-        AddIfNotEmpty(tags, MiniBusProcessingTraceTags.ExceptionMessage, exception.Message);
+        AddIfNotEmpty(tags, MiniBusProcessingTraceTags.ExceptionMessage, message);
     }
 
     private static void AddIfNotEmpty(

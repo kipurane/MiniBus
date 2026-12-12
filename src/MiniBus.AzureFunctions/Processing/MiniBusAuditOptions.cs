@@ -2,6 +2,8 @@ namespace MiniBus.AzureFunctions.Processing;
 
 public sealed class MiniBusAuditOptions
 {
+    public bool CaptureInlineBodies { get; set; } = true;
+
     public bool CaptureClaimCheckedBodies { get; set; }
 
     public Func<string> AuditIdFactory { get; set; } = () => Guid.NewGuid().ToString("N");

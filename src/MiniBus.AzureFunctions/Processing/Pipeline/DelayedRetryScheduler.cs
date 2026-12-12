@@ -21,7 +21,7 @@ internal sealed class DelayedRetryScheduler
                         ?? throw new InvalidOperationException("Azure Service Bus delayed retry scheduling is not configured for MiniBus Azure Functions processing. Register MiniBus Azure Functions with AddMiniBusAzureFunctions, or register IAzureServiceBusDelayedRetryScheduler with AzureServiceBusDelayedRetryScheduler.");
 
         var messageType = context.MessageType
-            ?? MessageTypeResolutionBehavior.ResolveMessageType(context.Headers, context.Options.MessageIdentities);
+            ?? throw new InvalidOperationException("A delayed retry requires a resolved message type.");
         var dueTime = DateTimeOffset.UtcNow.Add(decision.Delay ?? TimeSpan.Zero);
 
         await scheduler
