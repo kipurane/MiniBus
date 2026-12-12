@@ -4,13 +4,15 @@ Reviewed 12 December 2026 against `bdfd23d` and the working tree, including the 
 
 **Recommendation.** Keep the Azure Functions and Service Bus focus. Fix the SQL package installation blocker before distributing the preview. Before relying on MiniBus for business-critical work, fix outgoing message isolation, settlement and retry behavior, per-attempt dependency lifetimes, saga concurrency and SQL outbox recovery. Verify end-to-end that each distinct operation reaches its destination and repeated deliveries have no extra business effect.
 
+**Follow-up.** The [SQL package check](../eng/verify-sql-package.py) covers the fix for the release blocker below. The findings describe the original review.
+
 ## Findings
 
 ### Release blocker
 
 **A fresh SQL package consumer fails to compile.** A Release pack with SDK 11.0.101 succeeded. A clean `net10.0` project referencing only `MiniBus.Persistence.Sql` 0.1.0-preview.1 then produced 157 compiler errors on both SDK 10.0.405 and 11.0.101. Each `.sql` file appeared as `Compile` in `obj/project.assets.json`. The [package path](../src/MiniBus.Persistence.Sql/MiniBus.Persistence.Sql.csproj) produced a doubled separator after `Schema` in the archive and manifest. The restored paths had one separator, so the manifest's `None` rule did not match.
 
-In a disposable copy, setting `PackagePath="contentFiles/any/any/Schema/%(Filename)%(Extension)"` and restoring the rebuilt package into a fresh cache yielded `None` and a successful build. [Excluding content files](../src/MiniBus.Persistence.Sql/README.md#preview-package-workaround) also worked with the original package. Add a clean consumer build to CI because project-reference tests bypass NuGet content handling.
+In a disposable copy, setting `PackagePath="contentFiles/any/any/Schema/%(Filename)%(Extension)"` and restoring the rebuilt package into a fresh cache yielded `None` and a successful build. Project-reference tests bypass NuGet content handling.
 
 ### High impact
 

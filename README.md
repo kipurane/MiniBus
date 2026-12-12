@@ -4,7 +4,7 @@ MiniBus is a small Azure-native message-processing framework for .NET applicatio
 
 The goal is to hide repetitive messaging infrastructure concerns while keeping business handlers simple, testable, and independent from Azure SDK and Azure Functions trigger types.
 
-**Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). The [production reliability TODOs](openspec/backlog.md#production-reliability) cover known issues with inherited message IDs and Blob references, retries, handler lifetimes, saga concurrency and SQL outbox recovery. For the SQL preview package, see the [consumer build workaround](src/MiniBus.Persistence.Sql/README.md#preview-package-workaround).
+**Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). The [production reliability TODOs](openspec/backlog.md#production-reliability) cover known issues with inherited message IDs and Blob references, retries, handler lifetimes, saga concurrency and SQL outbox recovery.
 
 ## What It Provides
 
@@ -127,7 +127,7 @@ The AppHost runs the idempotent MiniBus SQL schema applier before the Billing Fu
 
 ## SQL Persistence
 
-If a fresh preview package installation reports C# compiler errors in `.sql` files, [exclude the package's content files](src/MiniBus.Persistence.Sql/README.md#preview-package-workaround) and deploy the scripts separately.
+NuGet restores the SQL deployment scripts under `contentFiles/any/any/Schema/` with build action `None`.
 
 [`MiniBus.Persistence.Sql`](https://github.com/kipurane/MiniBus/tree/main/src/MiniBus.Persistence.Sql) provides the inbox/outbox contracts, SQL saga persistence, schema scripts, persistence session, outbox store, and dispatcher. The common SQL Server/Azure SQL setup path uses a connection string:
 
@@ -369,6 +369,8 @@ openspec status
 openspec list
 ```
 
+The [SQL package check](eng/verify-sql-package.py) requires Python 3 and .NET SDKs 10 and 11. Run `python3 eng/verify-sql-package.py` to compare the packaged scripts with source and build a clean consumer under each SDK.
+
 ## Status
 
-MiniBus is a preview framework. The next priorities are [SQL package installation](docs/architecture-review.md#release-blocker) and [delivery correctness and recovery](openspec/backlog.md#production-reliability), followed by [business transaction support](openspec/backlog.md#features-for-application-integration) and workload-based tuning.
+MiniBus is a preview framework. The next priorities are [delivery correctness and recovery](openspec/backlog.md#production-reliability), followed by [business transaction support](openspec/backlog.md#features-for-application-integration) and workload-based tuning.

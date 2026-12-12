@@ -14,19 +14,9 @@ It includes:
 - SQL-backed `ISagaPersistence` with optimistic concurrency.
 - Explicit SQL schema scripts packaged under `contentFiles/any/any/Schema/`.
 
-## Preview package workaround
-
-If installing `0.1.0-preview.1` causes C# compiler errors in `.sql` files, replace the SQL package reference with the following entry inside an `ItemGroup`. This was verified for a `net10.0` consumer of the locally packed preview.
-
-```xml
-<PackageReference Include="MiniBus.Persistence.Sql" Version="0.1.0-preview.1" ExcludeAssets="contentFiles" />
-```
-
-Restore and rebuild. This excludes the schema files from the consuming project. Deploy the scripts separately from the matching source version or the restored package's `contentFiles/any/any/Schema/` directory. Project references in the repository do not exercise this NuGet issue.
-
 ## Setup
 
-Apply every script in `src/MiniBus.Persistence.Sql/Schema/` to the target database in filename order before enabling the package:
+NuGet restores the scripts with build action `None`. Apply every script from the package or the matching `src/MiniBus.Persistence.Sql/Schema/` directory to the target database in filename order before enabling the package.
 
 ```text
 001-inbox-outbox.sql

@@ -25,7 +25,7 @@
     </ItemGroup>
 
     <ItemGroup>
-        <None Include="Schema\*.sql" Pack="true" PackagePath="contentFiles\any\any\Schema\" />
+        <None Update="Schema/*.sql" Pack="true" PackagePath="contentFiles/any/any/Schema/%(Filename)%(Extension)" />
     </ItemGroup>
 
 </Project>

@@ -6,11 +6,11 @@ See the [project guide](project.md) for architecture and design decisions.
 
 Track active and completed work here as OpenSpec changes are proposed, implemented and archived. See [throughput and operations](#throughput-and-operations) for performance work and the [deferred feature backlog](#deferred-feature-backlog) for longer-term ideas.
 
-Start with the SQL packaging blocker below and [production reliability](#production-reliability) before extending the framework. The [architecture review](../docs/architecture-review.md) records the code paths, local reproductions, comparison with NServiceBus and MassTransit, and measurements behind these TODOs. Unchecked items are proposals for future work.
+Prioritize [production reliability](#production-reliability) before extending the framework. The [architecture review](../docs/architecture-review.md) records the code paths, local reproductions, comparison with NServiceBus and MassTransit, and measurements behind these TODOs. Unchecked items are proposals for future work.
 
 ### Development and verification improvements
 
-- [ ] **Release blocker.** Fix the SQL package so NuGet never compiles schema scripts as C#. [An explicit filename in the package path worked in isolation](../docs/architecture-review.md#release-blocker). Install the Release package in an empty consumer with a fresh cache, verify all scripts have build action `None`, build on SDKs 10 and 11 and remove the preview workaround after verification.
+- [x] [Package SQL schema scripts as non-compiling content](changes/fix-sql-package-schema-content/proposal.md). The [consumer check](../eng/verify-sql-package.py) verifies the archive, restored build actions and fresh consumer builds on SDKs 10 and 11.
 - [ ] Run solution restore, build, infrastructure-free tests and the TypeScript/Vite build on pull requests without secrets. Split SQL Server, Azurite and emulator runs from the [live Azure workflow](../.github/workflows/live-azure-servicebus-tests.yml), which currently also triggers on push and pull request. Gate live use explicitly.
 - [x] Verify mixed outbox batches in SQL Server. [The integration test](../tests/MiniBus.Persistence.Sql.Tests/SqlServerIntegrationTests.cs#L179) verifies failure metadata and claim release for an unknown identity alongside a successful dispatch.
 - [ ] Fix the emulator test gate so the installed xUnit runner reports an unavailable emulator as a skip. Verify both offline and running-emulator paths, including failure when a required CI dependency is down.
