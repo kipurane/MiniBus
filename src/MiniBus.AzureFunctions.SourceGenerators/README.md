@@ -51,4 +51,6 @@ The generator reports compile-time diagnostics for empty required values, requir
 
 ## Limits
 
+Generated queue and topic triggers pass `ServiceBusMessageActions` to MiniBus and currently omit the explicit `AutoCompleteMessages = false` setting. [Microsoft's trigger guidance](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-service-bus-trigger) recommends disabling automatic completion for manual settlement. Verify the effective host configuration or use a manual wrapper with that attribute setting.
+
 The generator does not create queues, topics, subscriptions, filters, handlers, message contracts, routes, or saga-specific code. It only generates the same thin wrapper shape that an application can write manually.

@@ -1,0 +1,164 @@
+# MiniBus feature backlog
+
+See the [project guide](project.md) for architecture and design decisions.
+
+## Remaining feature backlog
+
+Track active and completed work here as OpenSpec changes are proposed, implemented and archived. See [throughput and operations](#throughput-and-operations) for performance work and the [deferred feature backlog](#deferred-feature-backlog) for longer-term ideas.
+
+Start with the SQL packaging blocker below and [production reliability](#production-reliability) before extending the framework. The [architecture review](../docs/architecture-review.md) records the code paths, local reproductions, comparison with NServiceBus and MassTransit, and measurements behind these TODOs. Unchecked items are proposals for future work.
+
+### Development and verification improvements
+
+- [ ] **Release blocker.** Fix the SQL package so NuGet never compiles schema scripts as C#. [An explicit filename in the package path worked in isolation](../docs/architecture-review.md#release-blocker). Install the Release package in an empty consumer with a fresh cache, verify all scripts have build action `None`, build on SDKs 10 and 11 and remove the preview workaround after verification.
+- [ ] Run solution restore, build, infrastructure-free tests and the TypeScript/Vite build on pull requests without secrets. Split SQL Server, Azurite and emulator runs from the [live Azure workflow](../.github/workflows/live-azure-servicebus-tests.yml), which currently also triggers on push and pull request. Gate live use explicitly.
+- [x] Verify mixed outbox batches in SQL Server. [The integration test](../tests/MiniBus.Persistence.Sql.Tests/SqlServerIntegrationTests.cs#L179) verifies failure metadata and claim release for an unknown identity alongside a successful dispatch.
+- [ ] Fix the emulator test gate so the installed xUnit runner reports an unavailable emulator as a skip. Verify both offline and running-emulator paths, including failure when a required CI dependency is down.
+- [ ] Verify a clean Release pack, installed CLI, generated Function App and packaged web assets in CI. Use locked frontend installs and invalidate cached dependencies when the lockfile changes. Record clean and incremental build times.
+- [ ] Add a test-infrastructure preflight command that checks Podman socket connectivity, SQL Server and Azurite Testcontainers readiness, and Service Bus emulator availability, then reports which integration suites are expected to run or skip without exposing credentials.
+- [ ] Add an OpenSpec review checklist that asks reviewers to associate each completed task with the corresponding implementation, test, or verified artifact. Check coverage before marking tasks complete or archiving; keep the final assessment human-reviewed.
+
+### Core and processing architecture
+
+- [x] Decide whether to introduce a broader `MiniBusOptions` core configuration object beyond the current package-specific options.
+- [x] Refactor `MiniBusProcessor` orchestration into explicit pipeline behaviors.
+- [x] Add a pipeline context that can carry received message metadata, deserialized payloads, headers, recoverability state, saga state, outgoing operations, and settlement decisions.
+- [x] Add unit tests for pipeline ordering and behavior isolation.
+
+### SQL persistence and production reliability
+
+- [x] Create `MiniBus.Persistence.Sql`.
+- [x] Add a provider-neutral SQL connection/session abstraction based on caller-provided `DbConnection`.
+- [x] Add first-class SQL Server/Azure SQL provider support with `Microsoft.Data.SqlClient`.
+- [x] Add connection-string-based registration for SQL Server/Azure SQL while preserving the existing `DbConnection` factory escape hatch.
+- [x] Define how MiniBus persistence shares a transaction boundary with business data when configured.
+- [x] Implement inbox table schema and duplicate-message detection.
+- [x] Complete duplicate messages without re-running business handlers.
+- [x] Implement outbox table schema.
+- [x] Capture outgoing `Send`, `Publish`, and `Schedule` operations into the outbox.
+- [x] Dispatch pending outbox operations after successful processing.
+- [x] Add deterministic outgoing message IDs for replay-safe outbox dispatch.
+- [x] Mark outbox operations as dispatched and support retry metadata after dispatch failures.
+- [x] Harden outbox crash recovery semantics with SQL Server/Azure SQL integration coverage.
+- [x] Add cleanup and expiry policy for inbox/outbox records.
+- [x] Decide whether migrations are framework-owned or shipped as SQL scripts.
+- [x] Add SQL Server/Azure SQL integration tests for schema creation, inbox duplicate detection, outbox capture, outbox replay, transaction behavior, and cleanup.
+- [x] Add a high-level SQL outbox dispatch/drain acceptance test that processes the reference workflow, captures SQL outbox rows, runs `SqlMiniBusOutboxDispatcher.DispatchPendingAsync`, and verifies the configured transport receives the expected send, publish, and schedule operations.
+- [x] Add opt-in hosted-service SQL outbox dispatch with bounded cycles, startup drain, failure backoff, best-effort wake-up, graceful shutdown behavior, and tests.
+- [x] Add timer-triggered Azure Functions SQL outbox dispatcher reference path and sample.
+
+### Saga follow-ups
+
+Basic saga contracts, correlation, invocation, in-memory persistence, SQL persistence, and Service Bus-backed timeout behavior exist.
+
+- [x] Implement SQL saga persistence.
+- [x] Implement durable optimistic concurrency using SQL version metadata.
+- [x] Ensure saga persistence failures and concurrency conflicts flow through recoverability.
+- [x] Add saga timeout scheduling APIs or conventions.
+- [x] Decide whether saga timeouts use Service Bus scheduled messages only or an optional SQL timeout table.
+- [x] Add integration tests for SQL saga load/create/save/complete and concurrency conflicts.
+- [x] Add integration tests for saga timeout dispatch.
+
+### Azure Storage support
+
+- [x] Create `MiniBus.Persistence.AzureStorage` or equivalent storage package.
+- [x] Implement Blob payload store.
+- [x] Implement large payload claim-check support.
+- [x] Add receive-side claim-check resolution before deserialization.
+- [x] Implement audit blob writer.
+- [x] Add Testcontainers-backed Azurite or live-resource-gated integration tests for Blob payload storage.
+
+### Observability
+
+- [x] Add structured logging integration.
+- [x] Add correlation-aware log scopes.
+- [x] Add OpenTelemetry-friendly activities/tracing.
+- [x] Emit diagnostic metadata such as endpoint name, message type, message id, correlation id, causation id, handler type, retry attempt, delayed retry attempt, saga type, and saga correlation id.
+- [x] Add processing outcome diagnostics for completed, retried, delayed, dead-lettered, skipped duplicate, saga-completed, and outbox-dispatched outcomes.
+- [x] Add metrics for processing duration, handler duration, retry counts, dead-letter counts, outbox dispatch duration, and saga handling.
+- [x] Add tests or verification hooks for log/tracing metadata.
+
+### Developer experience
+
+- [ ] Validate endpoint configuration at startup. Check serializer, handler and saga registrations, trigger and retry routes, schema version, identity mappings and dispatcher ownership. Offer diagnostics for commands with no consumer while preserving intentional saga-only and ignored-event paths.
+- [ ] Check that dispatchers sharing an outbox table can resolve and route every row, or support endpoint-specific claims. Cover two endpoints with different routes and a shared schema.
+- [ ] Add a processor test harness with a controllable clock, recording transport and settlement, duplicate delivery, fault injection and ordered saga scenarios. Exercise the same interfaces as the Functions adapter.
+- [ ] Add compatibility fixtures for earlier JSON contracts, queued aliases, stored outbox rows and saga data. Document rollout, rollback and payload migration when an alias alone is insufficient.
+
+- [x] Add source generator for Azure Function wrappers.
+- [x] Add Roslyn analyzers for common configuration and handler mistakes.
+- [x] Add project templates.
+- [x] Add package metadata and central build props before real NuGet publishing.
+- [x] Add a buildable Azure Functions billing sample project that demonstrates MiniBus registration, handler code, Service Bus routing, recoverability, and saga setup.
+- [x] Expand the billing sample into a fuller locally runnable reference app against the Azure Service Bus emulator once the remaining core production features are stable.
+- [x] Add an inventory or multi-endpoint sample on top of the emulator-backed reference workflow.
+- [x] Add the timer-triggered SQL outbox dispatcher sample.
+- [x] Add live Azure Service Bus integration tests once the emulator-backed sample workflow is stable and reusable Azure infrastructure exists.
+- [x] Add documentation for configuration, routing, recoverability, sagas, SQL persistence, outbox behavior, observability, and testing.
+- [x] Add a `MiniBus.Testing` package with `TestableMiniBusContext`, fake bus helpers, and handler test harnesses.
+
+### Tooling and local operations
+
+The first tooling increment should harden a shared model before investing heavily in UI. CLI and UI should reuse the same core services so command output, API responses, and UI screens describe the same MiniBus state.
+
+- [x] Create a tooling proposal that defines the shared tooling substrate, package/project boundaries, provider model, and first safe operations.
+- [x] Add a provider-neutral tooling core for read models and action contracts over inbox, outbox, sagas, broker state, and observability sources.
+- [x] Add SQL tooling readers for inbox, outbox, and saga state, including filtering by endpoint, message id, correlation id, status, and time window.
+- [x] Add safe SQL outbox operations for bounded drain and retry-oriented troubleshooting over the existing `SqlMiniBusOutboxDispatcher`.
+- [x] Add CLI inventory and bounded DLQ metadata peek in the [open inspection change](changes/add-service-bus-inspection/proposal.md). Browser inspection remains deferred.
+- [ ] Verify broker-only and missing settings through the public CLI entry point. Test absent counts versus reported zero, wrapped SDK errors and correlation/type fallbacks. Keep output bounded, asynchronous and metadata-only.
+- [ ] Prevent stale responses in the web client and use the full inbox key. Test rapid view changes, competing timeline queries and identical message IDs at two endpoints.
+- [ ] Decide the first structured log source for local tooling, such as JSON log files, OpenTelemetry collector output, or a MiniBus-native audit/event store.
+- [x] Add a CLI console app over the shared tooling core for local troubleshooting, scripts, and CI diagnostics.
+- [x] Add `MiniBus.Tooling.Web` as a packaged ASP.NET Core Minimal API over the shared tooling core so the UI and future remote tooling use a stable HTTP boundary.
+- [x] Add a React and TypeScript UI served by `MiniBus.Tooling.Web`, focused first on read-only correlated message timelines, inbox/outbox state, saga state, and list/detail troubleshooting views.
+- [x] Add Aspire-based local orchestration for the reference samples, SQL Server, Service Bus emulator, dispatcher host, and `MiniBus.Tooling.Web`.
+- [x] Document local-only versus Azure-hosted tooling deployment guidance, including credential handling, read/write action safety, and redaction expectations.
+
+### Production reliability
+
+These are the highest priority fixes from the [review findings](../docs/architecture-review.md#findings).
+
+- [ ] Separate new outgoing operations from retry copies. Generate distinct transport IDs for direct sends, preserve deterministic outbox replay IDs and strip inherited original IDs, retry, exception and claim-check metadata. Round-trip two sibling messages and a scheduled timeout after a claim-checked retry.
+- [ ] Keep successful processing out of the retry loop when completion fails. Verify one handler invocation and separate audit and settlement telemetry on timeout and lock loss. Set manual settlement explicitly in generated wrappers, templates and samples and test with a real Functions host.
+- [ ] Give delayed retries stable per-attempt transport IDs and endpoint-specific destinations. Verify original inbox identity, broker duplicate detection and two subscriptions with only one failing.
+- [ ] Create and dispose an async DI scope per processing attempt. Test scoped dependencies under concurrent deliveries, retries and cancellation with scope validation enabled.
+- [ ] Make saga delegate caching safe on concurrent first use. Protect in-memory saga state and version comparisons, and test overlapping starts and stale updates.
+- [ ] Prevent failed rows from monopolizing SQL claims. Add per-row backoff, attempt limits and quarantine. Verify a later valid row progresses when a whole batch fails, including batch size one.
+- [ ] Protect SQL dispatch status updates with a claim token. Reject stale results, test overlapping workers after lease expiry and measure whether renewal is needed.
+- [ ] Define supported inbox/outbox switches. Verify duplicate processing and SQL writes for each combination, including caller-owned transactions. Reject unsupported modes before handling messages.
+- [ ] Classify permanent failures and bound retries during dependency outages. Cover unknown identities, invalid retry counters and malformed claim-check metadata with auditing enabled. Keep exception text and sensitive headers out of unrelated messages and expose redaction options for stored diagnostics.
+
+### Features for application integration
+
+- [ ] Let handlers enlist business SQL writes in the active MiniBus transaction through a scoped interface. Prove that business state, saga data, inbox and outgoing operations roll back together on failure.
+- [ ] Support transactional outgoing operations from HTTP requests or workers without an inbound message. Test an application-owned commit, rollback and retry after ambiguous dispatch.
+- [ ] Add a configurable missing-saga policy for early follow-up events. Distinguish an absent starter from a completed saga and verify bounded redelivery and late timeout behavior.
+- [ ] Expose dispatcher health, oldest pending age, claim expiry, retries, quarantine and settlement failures. Trace a single workflow across producer, SQL replay and consumer with bounded metric dimensions.
+
+### Throughput and operations
+
+Use the [local timing method and workload matrix](../docs/architecture-review.md#bottlenecks-and-how-to-measure-them) to establish a baseline before changing defaults.
+
+- [ ] Benchmark direct and durable delivery under steady load, bursts and dependency failures. Record p50/p95/p99 end-to-end latency, throughput, allocations, pool waits, lock loss, backlog recovery time and duplicate effects across host concurrency and saga key distributions.
+- [ ] Compare sequential dispatch with bounded concurrency, grouped sends and batched SQL writes. Preserve per-row outcomes, scheduling, cancellation and deterministic replay. Verify lease headroom and the timer's ability to catch up.
+- [ ] Measure SQL transaction duration with slow handlers, claim-check reads and writes, and large outgoing batches. Profile serialization, header copies, handler reflection and Blob container checks before optimizing them.
+- [ ] Exercise retention and cleanup at production volumes. Cover completed sagas, orphaned payloads, scheduled delivery and replay windows. Verify cleanup never silently removes work that operators expect to recover.
+- [ ] Bound tooling queries and inventory enumeration. Compare SQL plans and logical reads for recent records, correlation searches and cleanup before adding indexes or pagination.
+
+---
+
+## Deferred feature backlog
+
+This list captures capabilities that may become valuable later but should not distract from the active framework baseline. Promote an item into the remaining feature backlog only when there is a clear use case, an OpenSpec proposal, and a reason to implement it in the next planning horizon.
+
+- [ ] Add a SQL-managed scheduled-message store and dispatcher if MiniBus needs transport-independent delayed delivery, timeout cancellation/replacement, or operational inspection beyond Azure Service Bus scheduled messages.
+- [ ] Add Service Bus sessions support where ordering or saga-heavy workflows need it.
+- [ ] Add request/reply if a workflow needs typed responses. Define correlation, deadlines, fault replies, late responses and outbox behavior first.
+- [ ] Add optional Azure Table Storage inbox and saga persistence if MiniBus needs a SQL-free Azure Storage reliability mode for lightweight/serverless workloads.
+- [ ] Decide whether automatic Azure infrastructure provisioning belongs in this framework or in templates/documentation only.
+- [ ] Add an optional one-topic-per-event-type topology if the shared topic plus subscription filter model becomes too limiting.
+- [ ] Add browser broker inspection if CLI inventory and peek are insufficient. Gate manual retries, DLQ resubmission and message replay on explicit authorization, audit, idempotency and operator safeguards.
+- [ ] Add Azure Monitor/Application Insights query integration for hosted UI diagnostics if local structured log reading is not enough.
+- [ ] Add a durable MiniBus-native audit/event store if SQL inbox/outbox/saga state plus logs/traces cannot answer message timeline questions reliably.
+- [ ] Add remote Azure Container Apps or Container Apps Environment deployment templates for the tooling API/UI if local tooling proves useful enough.

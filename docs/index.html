@@ -236,29 +236,6 @@
       fill: #e8edf7;
     }
 
-    .bar {
-      display: grid;
-      grid-template-columns: 190px 1fr 72px;
-      gap: 12px;
-      align-items: center;
-      margin: 10px 0;
-      font-size: .92rem;
-    }
-    .bar-name { color: var(--text); font-weight: 650; }
-    .bar-track {
-      height: 14px;
-      border-radius: 999px;
-      background: rgba(255,255,255,.08);
-      overflow: hidden;
-      border: 1px solid rgba(255,255,255,.08);
-    }
-    .bar-fill {
-      height: 100%;
-      border-radius: 999px;
-      background: linear-gradient(90deg, var(--accent), var(--accent-2));
-    }
-    .bar-value { color: var(--muted); text-align: right; font-family: var(--mono); }
-
     .steps {
       counter-reset: step;
       display: grid;
@@ -329,8 +306,6 @@
     @media (max-width: 960px) {
       .hero, .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
       .toc { grid-template-columns: repeat(2, 1fr); }
-      .bar { grid-template-columns: 1fr; gap: 6px; }
-      .bar-value { text-align: left; }
       .matrix-row { grid-template-columns: 1fr; }
     }
 
@@ -407,7 +382,7 @@
         <div class="mini-card">
           <span class="badge">Runtime</span>
           <h3>MiniBusProcessor</h3>
-          <p>Maps headers, resolves message type, deserializes, invokes handlers and sagas, commits persistence state, dispatches outgoing operations, then settles.</p>
+          <p>Checks the optional inbox, resolves the payload, invokes handlers and sagas, commits configured persistence and coordinates settlement.</p>
         </div>
         <div class="mini-card">
           <span class="badge">Application</span>
@@ -441,19 +416,19 @@
           <text x="572" y="126" text-anchor="middle" fill="#aeb9cf" font-size="13">ordered behaviors</text>
 
           <rect x="715" y="30" width="185" height="70" rx="14" fill="#132641" stroke="#2f4b7a"/>
-          <text x="807" y="61" text-anchor="middle" font-weight="700" font-size="15">Deserialize</text>
-          <text x="807" y="82" text-anchor="middle" fill="#aeb9cf" font-size="12">headers + body</text>
+          <text x="807" y="61" text-anchor="middle" font-weight="700" font-size="15">Prepare</text>
+          <text x="807" y="82" text-anchor="middle" fill="#aeb9cf" font-size="12">inbox check + payload</text>
 
           <rect x="715" y="130" width="185" height="70" rx="14" fill="#132641" stroke="#2f4b7a"/>
           <text x="807" y="161" text-anchor="middle" font-weight="700" font-size="15">Invoke</text>
-          <text x="807" y="182" text-anchor="middle" fill="#aeb9cf" font-size="12">handlers + sagas</text>
+          <text x="807" y="182" text-anchor="middle" fill="#aeb9cf" font-size="12">handlers, sagas, direct sends</text>
 
           <rect x="950" y="30" width="185" height="70" rx="14" fill="#132641" stroke="#2f4b7a"/>
-          <text x="1042" y="61" text-anchor="middle" font-weight="700" font-size="15">Persistence</text>
+          <text x="1042" y="61" text-anchor="middle" font-weight="700" font-size="15">Optional SQL commit</text>
           <text x="1042" y="82" text-anchor="middle" fill="#aeb9cf" font-size="12">inbox/outbox/saga</text>
 
           <rect x="950" y="130" width="185" height="70" rx="14" fill="#132641" stroke="#2f4b7a"/>
-          <text x="1042" y="161" text-anchor="middle" font-weight="700" font-size="15">Dispatch</text>
+          <text x="1042" y="161" text-anchor="middle" font-weight="700" font-size="15">Outbox dispatcher</text>
           <text x="1042" y="182" text-anchor="middle" fill="#aeb9cf" font-size="12">send/publish/schedule</text>
 
           <rect x="480" y="245" width="420" height="72" rx="14" fill="#15213a" stroke="#405481"/>
@@ -463,10 +438,9 @@
           <line x1="195" y1="109" x2="245" y2="109" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
           <line x1="430" y1="109" x2="480" y2="109" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
           <line x1="665" y1="109" x2="715" y2="65" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
-          <line x1="665" y1="109" x2="715" y2="165" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
-          <line x1="900" y1="65" x2="950" y2="65" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
-          <line x1="900" y1="165" x2="950" y2="165" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
-          <path d="M1042 200 C1042 250, 900 280, 900 280" fill="none" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
+          <line x1="807" y1="100" x2="807" y2="130" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
+          <path d="M900 165 H925 V65 H950" fill="none" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
+          <line x1="1042" y1="100" x2="1042" y2="130" stroke="#7dd3fc" stroke-dasharray="5 3" stroke-width="2" marker-end="url(#arrow)"/>
           <path d="M572 148 C572 210, 572 230, 600 245" fill="none" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
         </svg>
       </div>
@@ -484,10 +458,10 @@
           <div class="steps">
             <div class="step"><div><strong>Receive</strong><span>Azure Functions receives a Service Bus message and calls the wrapper.</span></div></div>
             <div class="step"><div><strong>Adapt</strong><span>The adapter maps the Azure message into MiniBus processing inputs.</span></div></div>
-            <div class="step"><div><strong>Resolve + deserialize</strong><span>Headers identify the message type and payload is deserialized through the configured serializer.</span></div></div>
-            <div class="step"><div><strong>Check inbox</strong><span>When SQL persistence is enabled, duplicate messages can be skipped before handlers run.</span></div></div>
-            <div class="step"><div><strong>Invoke handlers and sagas</strong><span>Handlers and sagas can publish, send, schedule and request saga timeouts through <code>MiniBusContext</code>.</span></div></div>
-            <div class="step"><div><strong>Commit + dispatch + settle</strong><span>MiniBus commits persistence state, captures or dispatches outgoing work, then completes, retries, schedules retry, dead-letters, or propagates failure.</span></div></div>
+            <div class="step"><div><strong>Reserve the inbox ID</strong><span>With SQL inbox enabled, duplicates skip payload retrieval and business work.</span></div></div>
+            <div class="step"><div><strong>Resolve and deserialize</strong><span>Resolve the contract, fetch a referenced Blob if needed and deserialize the payload.</span></div></div>
+            <div class="step"><div><strong>Invoke handlers and sagas</strong><span>Direct sends run here. With an outbox, the context collects outgoing operations in memory.</span></div></div>
+            <div class="step"><div><strong>Commit and settle</strong><span>Commit configured SQL state, write any audit record and complete the input. A separate dispatcher can send outbox rows once committed.</span></div></div>
           </div>
         </div>
         <div>
@@ -504,11 +478,10 @@
             <div class="matrix-row"><strong>SQL outbox metrics</strong><span>Dispatch batches, batch duration, operations and operation duration.</span></div>
           </div>
 
-          <h3>Reliability posture</h3>
-          <div class="bar"><span class="bar-name">Handler simplicity</span><span class="bar-track"><span class="bar-fill" style="width: 92%"></span></span><span class="bar-value">high</span></div>
-          <div class="bar"><span class="bar-name">Runtime explicitness</span><span class="bar-track"><span class="bar-fill" style="width: 88%"></span></span><span class="bar-value">high</span></div>
-          <div class="bar"><span class="bar-name">Managed abstraction</span><span class="bar-track"><span class="bar-fill" style="width: 62%"></span></span><span class="bar-value">medium</span></div>
-          <div class="bar"><span class="bar-name">Operational control</span><span class="bar-track"><span class="bar-fill" style="width: 90%"></span></span><span class="bar-value">high</span></div>
+          <h3>Before production</h3>
+          <p>Verify child message IDs and payloads, settlement failures and SQL claim recovery.
+            The <a href="architecture-review.md">architecture review</a> includes reproducible examples,
+            local dispatch timings and a comparison with NServiceBus and MassTransit.</p>
         </div>
       </div>
     </section>
@@ -516,8 +489,7 @@
     <section id="projects" class="section-card card">
       <h2>3. Project/package map</h2>
       <p>
-        The solution is divided into small packages. Architecturally, this makes the application decide how much runtime surface it wants:
-        only core contracts, Functions hosting, Service Bus transport, SQL reliability, Azure Storage payload/audit support, tooling, analyzers, templates, or testing helpers.
+        The arrows show direct project references for the runtime packages and testing helpers. Analyzers and source generators run at build time. The CLI and web app share tooling contracts and SQL readers.
       </p>
 
       <div class="grid-4">
@@ -531,8 +503,8 @@
         <div class="mini-card"><h3>Templates + Tooling</h3><p><code>dotnet new</code> starters and SQL-first local troubleshooting commands.</p></div>
       </div>
 
-      <div class="flow" role="img" aria-label="Package dependency graph">
-        <svg viewBox="0 0 1160 390" width="100%" height="100%">
+      <div class="flow" role="img" aria-label="Runtime and testing package references">
+        <svg viewBox="0 0 1160 275" width="100%" height="100%">
           <defs>
             <marker id="arrow2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
               <path d="M0,0 L0,6 L9,3 z" fill="#a7f3d0"></path>
@@ -559,22 +531,15 @@
           <text x="957" y="187" text-anchor="middle" font-weight="800">AzureStorage</text>
           <text x="957" y="209" text-anchor="middle" fill="#aeb9cf" font-size="12">claim-check + audit</text>
 
-          <rect x="250" y="285" width="190" height="58" rx="14" fill="#17243b" stroke="#3a4f7a"/>
-          <text x="345" y="320" text-anchor="middle" font-weight="800">Testing</text>
-
-          <rect x="485" y="285" width="190" height="58" rx="14" fill="#17243b" stroke="#3a4f7a"/>
-          <text x="580" y="320" text-anchor="middle" font-weight="800">Analyzers</text>
-
-          <rect x="720" y="285" width="190" height="58" rx="14" fill="#17243b" stroke="#3a4f7a"/>
-          <text x="815" y="320" text-anchor="middle" font-weight="800">Templates / CLI</text>
+          <rect x="880" y="44" width="155" height="54" rx="14" fill="#17243b" stroke="#3a4f7a"/>
+          <text x="957" y="77" text-anchor="middle" font-weight="800">Testing</text>
 
           <line x1="237" y1="155" x2="505" y2="107" stroke="#a7f3d0" stroke-width="2" marker-end="url(#arrow2)"/>
           <line x1="477" y1="155" x2="550" y2="107" stroke="#a7f3d0" stroke-width="2" marker-end="url(#arrow2)"/>
           <line x1="717" y1="155" x2="610" y2="107" stroke="#a7f3d0" stroke-width="2" marker-end="url(#arrow2)"/>
           <line x1="957" y1="155" x2="655" y2="107" stroke="#a7f3d0" stroke-width="2" marker-end="url(#arrow2)"/>
-          <line x1="345" y1="285" x2="520" y2="107" stroke="#a7f3d0" stroke-width="2" marker-end="url(#arrow2)"/>
-          <line x1="580" y1="285" x2="580" y2="107" stroke="#a7f3d0" stroke-width="2" marker-end="url(#arrow2)"/>
-          <line x1="815" y1="285" x2="640" y2="107" stroke="#a7f3d0" stroke-width="2" marker-end="url(#arrow2)"/>
+          <line x1="880" y1="71" x2="690" y2="71" stroke="#a7f3d0" stroke-width="2" marker-end="url(#arrow2)"/>
+          <line x1="345" y1="191" x2="370" y2="191" stroke="#a7f3d0" stroke-width="2" marker-end="url(#arrow2)"/>
         </svg>
       </div>
     </section>
@@ -624,7 +589,7 @@ public sealed class CreateInvoiceHandler
           <h3>Handler rules</h3>
           <div class="matrix">
             <div class="matrix-row"><strong>Use contracts</strong><span>Define messages as <code>ICommand</code>, <code>IEvent</code>, or <code>IMessage</code>.</span></div>
-            <div class="matrix-row"><strong>Use DI</strong><span>Register handlers explicitly, or use the discovery/registration style the application adopts.</span></div>
+            <div class="matrix-row"><strong>Use DI</strong><span>Register each handler explicitly. The current processor resolves handlers from the root provider, so scoped dependencies require special care.</span></div>
             <div class="matrix-row"><strong>Use MiniBusContext</strong><span>Call <code>Send</code>, <code>Publish</code>, and <code>Schedule</code> from context instead of constructing broker messages.</span></div>
             <div class="matrix-row"><strong>Keep idempotency</strong><span>Outbox dispatch is at-least-once. Downstream handlers should tolerate duplicates; SQL inbox helps with receive-side deduplication.</span></div>
             <div class="matrix-row"><strong>Test directly</strong><span>Unit test handler logic without Azure Functions host, Service Bus emulator, or Azure SDK objects unless infrastructure behavior is under test.</span></div>
@@ -782,7 +747,7 @@ openspec list</code></pre>
             <div class="step"><div><strong>Implement handlers</strong><span>Use <code>IHandleMessages&lt;T&gt;</code> and depend on <code>MiniBusContext</code>.</span></div></div>
             <div class="step"><div><strong>Register endpoint</strong><span>Call <code>AddMiniBusAzureFunctions</code> with endpoint name, recoverability and saga options.</span></div></div>
             <div class="step"><div><strong>Configure routes</strong><span>Map commands, events and scheduled messages to queues, topics or timeout queues.</span></div></div>
-            <div class="step"><div><strong>Add wrappers</strong><span>Use manual Functions wrappers or source-generated wrappers.</span></div></div>
+            <div class="step"><div><strong>Add wrappers</strong><span>When passing message actions, verify that automatic completion is disabled in the deployed binding.</span></div></div>
             <div class="step"><div><strong>Add reliability</strong><span>Apply SQL schema scripts, enable SQL persistence, then run outbox dispatch from a timer, worker, hosted dispatcher, or separate dispatcher app.</span></div></div>
             <div class="step"><div><strong>Add payload/audit support</strong><span>Enable Azure Storage claim-check and/or audit blobs only when required.</span></div></div>
             <div class="step"><div><strong>Test at the right layer</strong><span>Start with direct handler/saga tests, then add processor, SQL, storage and acceptance tests where needed.</span></div></div>
@@ -823,7 +788,8 @@ services.AddSingleton&lt;AzureServiceBusMessageFactory&gt;();
 services.AddSingleton&lt;AzureServiceBusTransportDispatcher&gt;();
 services.AddSingleton(_ =&gt; new ServiceBusClient(serviceBusConnectionString));
 services.AddSingleton&lt;IAzureServiceBusSender, AzureServiceBusSender&gt;();
-services.AddSingleton&lt;IAzureServiceBusDelayedRetryScheduler, AzureServiceBusDelayedRetryScheduler&gt;();
+services.AddSingleton&lt;IMiniBusOutboxDispatcher&gt;(provider =&gt;
+    provider.GetRequiredService&lt;AzureServiceBusTransportDispatcher&gt;());
 
 var sagaRegistry = new SagaRegistry();
 sagaRegistry.Register&lt;BillingSaga, BillingSagaData&gt;();
@@ -842,7 +808,7 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         </div>
         <div class="mini-card">
           <h3>Delayed retries</h3>
-          <p>Immediate retries run inside the same processor call. Delayed retries use scheduled Azure Service Bus message copies while preserving MiniBus metadata.</p>
+          <p>Scheduled retries reuse message IDs and can be dropped by broker duplicate detection. A retry sent to a topic can reach other matching subscriptions.</p>
         </div>
         <div class="mini-card">
           <h3>SQL schema</h3>
@@ -858,15 +824,14 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         </div>
         <div class="mini-card">
           <h3>Tooling</h3>
-          <p>Initial tooling is SQL-first: inspect inbox, outbox, sagas, message details and correlations without dumping sensitive payloads by default.</p>
+          <p>The CLI and browser inspect SQL inbox, outbox and saga records. The CLI also lists broker entities and peeks at dead-letter metadata.</p>
         </div>
       </div>
     </section>
 
     <footer class="footer">
       <p>
-        Generated from the MiniBus repository README files, solution structure, project metadata, and sample Billing/Inventory Function App code.
-        Commit context observed: <code>fe4167834b0c08d91087017362c28c6a45399411</code>.
+        See the <a href="../README.md">setup guide</a> and <a href="../openspec/backlog.md#remaining-feature-backlog">feature and reliability backlog</a>.
       </p>
     </footer>
   </main>

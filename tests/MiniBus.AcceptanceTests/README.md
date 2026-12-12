@@ -8,4 +8,14 @@ Tier 2 tests verify the SQL-backed Billing reference workflow, including durable
 
 See the [Podman test setup](../../README.md#sql-integration-tests) for the macOS socket configuration and full-suite command.
 
-The Service Bus emulator acceptance tests verify the emulator-backed Billing and Inventory reference workflow when the Billing sample emulator is already running. The SQL-backed emulator scenario also uses the SQL endpoint exposed by that compose stack on `localhost:14333`, applies the packaged MiniBus SQL schema scripts, and drains Billing outbox work before checking transport-visible messages. The tests skip when the emulator is not reachable on `localhost:5672`; set `MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING` when the emulator is exposed through another connection string. Message receive waits default to 10 seconds; set `MINIBUS_SERVICEBUS_EMULATOR_RECEIVE_TIMEOUT_SECONDS` when a slower emulator host needs more time.
+The Service Bus emulator tests require the [Billing sample stack](../../samples/MiniBus.Samples.Billing.FunctionApp/README.md). Stop the sample Function hosts before running the tests so they do not consume the same messages. The SQL-backed emulator scenario also uses the compose SQL endpoint on `localhost:14333`, applies the packaged schema scripts and drains Billing outbox work. The default emulator endpoint is `localhost:5672`. Set `MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING` for another endpoint or `MINIBUS_SERVICEBUS_EMULATOR_RECEIVE_TIMEOUT_SECONDS` to increase the default 10-second receive wait.
+
+## Running without the emulator
+
+The current xUnit setup can report `$XunitDynamicSkip$` as a failure when the emulator is unavailable. For a local run without that stack, use this filter from the repository root.
+
+```bash
+dotnet test MiniBus.sln --filter 'FullyQualifiedName!~ServiceBusEmulatorBillingWorkflowTests'
+```
+
+This excludes all three emulator scenarios. SQL Server and Azurite still use their own prerequisites. Report the exclusion separately from skips and run the unfiltered suite with the emulator for transport coverage.

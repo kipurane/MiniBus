@@ -1,7 +1,9 @@
 # structured-processing-logging Specification
 
 ## Purpose
-TBD - created by archiving change add-structured-processing-logging. Update Purpose after archive.
+
+Defines structured events and correlation fields for tracing a processing attempt through handler invocation, saga execution, retries and settlement decisions using the host’s logging provider.
+
 ## Requirements
 ### Requirement: Processing logs use structured logging
 MiniBus SHALL emit framework-level processing logs through `Microsoft.Extensions.Logging` without requiring application handler code changes or a specific logging provider.

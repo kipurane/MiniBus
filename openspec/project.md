@@ -61,28 +61,17 @@ Business handlers should not directly depend on:
 - Function execution context
 - Azure SDK transport concerns
 
-Instead, the flow should be:
+The normal path with message actions is shown below. See [processing details](#12-processing-pipeline) for failure and duplicate handling.
 
 ```text
-Azure Function trigger
-        ↓
-MiniBus Azure Functions adapter
-        ↓
-MiniBus processor
-        ↓
-Deserialize message
-        ↓
-Load headers and context
-        ↓
-Apply pipeline behaviors
-        ↓
-Invoke application handlers
-        ↓
-Persist inbox/outbox/saga state when configured
-        ↓
-Dispatch outgoing messages directly, or capture them into SQL outbox
-        ↓
-Complete, schedule retry, dead-letter, or propagate failure
+Function trigger → adapter → MiniBusProcessor
+  → map headers → optional SQL inbox reservation
+  → resolve type and payload → deserialize
+  → handlers → optional sagas
+       direct sends run here, or outgoing operations accumulate in memory
+  → optional SQL commit of inbox, saga state and outbox
+       committed rows become available to an independent dispatcher
+  → optional audit → settle the incoming message
 ```
 
 ---
@@ -149,6 +138,7 @@ MiniBus.sln
     Context
     Handlers
     Headers
+    Identity
     Persistence
     Recoverability
     Routing
@@ -181,6 +171,8 @@ MiniBus.sln
 
   /MiniBus.Tooling.Sql
 
+  /MiniBus.Tooling.AzureServiceBus
+
   /MiniBus.Tooling.Cli
 
   /MiniBus.Tooling.Web
@@ -190,6 +182,8 @@ MiniBus.sln
   /MiniBus.Templates
 
 /samples
+  /MiniBus.Samples.AppHost
+  /MiniBus.Samples.Billing.OutboxDispatcher.FunctionApp
   /MiniBus.Samples.Contracts
   /MiniBus.Samples.Billing.FunctionApp
   /MiniBus.Samples.Inventory.FunctionApp
@@ -199,6 +193,7 @@ MiniBus.sln
   /MiniBus.Analyzers.Tests
   /MiniBus.Core.Tests
   /MiniBus.AzureServiceBus.Tests
+  /MiniBus.AzureServiceBus.IntegrationTests
   /MiniBus.AzureFunctions.Tests
   /MiniBus.AzureFunctions.SourceGenerators.Tests
   /MiniBus.Persistence.AzureStorage.Tests
@@ -206,6 +201,8 @@ MiniBus.sln
   /MiniBus.Tooling.Core.Tests
   /MiniBus.Tooling.Sql.Tests
   /MiniBus.Tooling.Cli.Tests
+  /MiniBus.Tooling.AzureServiceBus.Tests
+  /MiniBus.Tooling.Web.Tests
   /MiniBus.Templates.Tests
   /MiniBus.Testing.Tests
 
@@ -377,7 +374,7 @@ Important design decision:
 
 MiniBus should store metadata in Azure Service Bus application properties.
 
-Recommended headers:
+The following list includes design ideas. For the implemented names see [core headers](../src/MiniBus.Core/Headers/MiniBusHeaderNames.cs), [retry headers](../src/MiniBus.Core/Recoverability/MiniBusRecoverabilityHeaderNames.cs) and [claim-check headers](../src/MiniBus.Core/ClaimCheck/MiniBusClaimCheckHeaderNames.cs).
 
 ```text
 MiniBus.MessageId
@@ -431,7 +428,7 @@ Initial conventions:
 - Keep message contracts small.
 - Use Blob Storage claim-check for large payloads.
 
-Future extension point:
+Serializer interface
 
 ```csharp
 public interface IMessageSerializer
@@ -455,13 +452,9 @@ Commands are routed to queues.
 Example configuration:
 
 ```csharp
-services.AddMiniBus(options =>
-{
-    options.EndpointName = "Billing";
-
-    options.Routing.MapCommand<CreateInvoice>("billing-queue");
-    options.Routing.MapCommand<ReserveInventory>("inventory-queue");
-});
+var routes = new AzureServiceBusTransportRoutes();
+routes.MapCommand<CreateInvoice>("billing-queue");
+routes.MapCommand<ReserveInventory>("inventory-queue");
 ```
 
 Rules:
@@ -477,10 +470,8 @@ Events are published to topics.
 Example:
 
 ```csharp
-services.AddMiniBus(options =>
-{
-    options.Routing.PublishToTopic<InvoiceCreated>("domain-events");
-});
+routes.MapEvent<InvoiceCreated>("domain-events");
+services.AddSingleton(routes);
 ```
 
 Initial recommendation:
@@ -516,7 +507,7 @@ public sealed class BillingFunction
 
     [Function("BillingInput")]
     public Task Run(
-        [ServiceBusTrigger("billing-queue", Connection = "ServiceBus")]
+        [ServiceBusTrigger("billing-queue", Connection = "ServiceBus", AutoCompleteMessages = false)]
         ServiceBusReceivedMessage message,
         ServiceBusMessageActions actions,
         CancellationToken cancellationToken)
@@ -533,48 +524,20 @@ Important constraint:
 
 Azure Functions trigger bindings are static. MiniBus cannot fully hide trigger declarations at runtime.
 
-Preferred developer experience for later phase:
-
-- Source generator creates trigger wrapper functions from MiniBus endpoint configuration.
-- Manual adapter remains supported for clarity and debugging.
+Manual wrappers and [source-generated wrappers](../src/MiniBus.AzureFunctions.SourceGenerators/README.md) are both available. Follow [Microsoft's manual settlement guidance](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-service-bus-trigger) when passing message actions. Verify the generated binding because the generator currently omits the explicit auto-completion setting.
 
 ---
 
 ## 12. Processing pipeline
 
-MiniBus should use a pipeline model before production inbox, outbox, observability, and richer recoverability behavior are layered in.
+[MiniBusProcessor](../src/MiniBus.AzureFunctions/Processing/MiniBusProcessor.cs) loads headers before the first attempt. Its internal pipeline runs in this order.
 
-Current MVP processing is still partly orchestrated directly by `MiniBusProcessor`: receive metadata is adapted, the message is deserialized, regular handlers run, optional saga handlers run, recoverability decides failures, and settlement is applied. The pipeline below is the target refactor that should make those responsibilities independently testable.
+1. `PersistenceBehavior` opens the optional session. With inbox enabled, it reserves the logical message ID and skips the inner pipeline for duplicates.
+2. `MessageTypeResolutionBehavior`, `ClaimCheckPayloadResolutionBehavior` and `MessageDeserializationBehavior` resolve the contract and body.
+3. `HandlerContextBehavior` creates the handler context. `HandlerInvocationBehavior` runs ordinary handlers before `SagaInvocationBehavior` runs matching sagas.
+4. On return, `PersistenceBehavior` commits the session, including captured outgoing operations. A separate dispatcher can now drain committed rows.
 
-```csharp
-public delegate Task MiniBusPipelineDelegate();
-
-public interface IMiniBusBehavior
-{
-    Task Invoke(MiniBusPipelineContext context, MiniBusPipelineDelegate next);
-}
-```
-
-Initial pipeline:
-
-```text
-TransportReceiveBehavior
-DeserializeBehavior
-HeaderBehavior
-CorrelationBehavior
-LoggingBehavior
-ImmediateRetryBehavior
-InboxBehavior
-OutboxBehavior
-SagaBehavior
-HandlerInvocationBehavior
-OutgoingDispatchBehavior
-SettlementBehavior
-```
-
-Design rule:
-
-Each behavior should have one responsibility and should be testable in isolation.
+The overload with message actions owns immediate retries, delayed retry scheduling, optional audit and settlement. The overload without actions performs a single attempt and leaves settlement to the caller. Pipeline behaviors are internal. See the [review](../docs/architecture-review.md#findings) for known gaps.
 
 ---
 
@@ -597,7 +560,7 @@ Flow:
 ```text
 Handler throws
   ↓
-Retry same handler execution immediately
+Start another processing attempt immediately
   ↓
 If still failing, continue to delayed retry
 ```
@@ -629,117 +592,32 @@ Schedule message for later
 Complete original after the retry copy is accepted
 ```
 
-If delayed retry scheduling or completion fails, the processor should propagate the failure to the host. Stronger atomicity between retry scheduling, business state, and settlement requires the SQL inbox/outbox phase.
+Retry scheduling is separate from the SQL outbox. If scheduling or completion of the original in the delayed retry path fails, the exception propagates. A retry copy might already exist. See the [Service Bus retry caveats](../src/MiniBus.AzureFunctions/README.md#registration).
 
 ### 13.3 Dead-lettering
 
-After retry policy is exhausted, MiniBus should dead-letter the message with useful metadata.
-
-Dead-letter reason examples:
-
-```text
-MiniBus.RetriesExhausted
-MiniBus.UnhandledMessageType
-MiniBus.DeserializationFailed
-MiniBus.HandlerFailed
-MiniBus.SagaConcurrencyExceeded
-```
-
-Dead-letter description should include:
-
-```text
-Exception type
-Exception message
-Handler type
-Message type
-CorrelationId
-MiniBus retry attempt
-```
+With dead-lettering enabled, [RecoverabilityDecisionMaker](../src/MiniBus.Core/Recoverability/RecoverabilityDecisionMaker.cs) uses `MiniBus retries exhausted` when retries run out. The description includes the exception type and message, retry counts and limits, and original message ID when available. Treat exception details as sensitive. With dead-lettering disabled, the exception propagates.
 
 ---
 
 ## 14. Inbox
 
-The inbox prevents duplicate processing.
+SQL reserves the endpoint and logical ID by inserting the inbox record before invoking handlers. A duplicate key skips business work. A rollback of a MiniBus-owned transaction undoes the reservation. Retention determines how long the endpoint remembers a delivery.
 
-Purpose:
-
-```text
-If Azure Functions retries the same Service Bus message,
-or the message is delivered more than once,
-MiniBus should not repeat business side effects.
-```
-
-SQL table concept:
-
-```sql
-CREATE TABLE MiniBusInbox
-(
-    EndpointName nvarchar(200) NOT NULL,
-    MessageId nvarchar(200) NOT NULL,
-    ProcessedUtc datetime2 NOT NULL,
-    HeadersJson nvarchar(max) NULL,
-
-    CONSTRAINT PK_MiniBusInbox PRIMARY KEY (EndpointName, MessageId)
-);
-```
-
-Processing behavior:
-
-```text
-1. Read endpoint name and message ID.
-2. Check inbox.
-3. If already processed, complete incoming message.
-4. If not processed, allow handler execution.
-5. Insert inbox record in same transaction as business data and outbox operations.
-```
+Use the [shipped SQL scripts](../src/MiniBus.Persistence.Sql/Schema/) in filename order. A handler's own database connection and external side effects are outside the default session. See the [application-owned transaction option](../src/MiniBus.Persistence.Sql/README.md) and [remaining work](backlog.md#features-for-application-integration).
 
 ---
 
 ## 15. Outbox
 
-The outbox is mandatory for serious workflows.
-
-Purpose:
-
-```text
-Ensure database changes and outgoing messages are committed consistently.
-```
-
-Problem it solves:
-
-```text
-Business data saved, outgoing message not sent.
-Outgoing message sent, business data not saved.
-Duplicate outgoing message after crash.
-```
-
-SQL table concept:
-
-```sql
-CREATE TABLE MiniBusOutbox
-(
-    OutboxId uniqueidentifier NOT NULL,
-    EndpointName nvarchar(200) NOT NULL,
-    IncomingMessageId nvarchar(200) NOT NULL,
-    OperationsJson nvarchar(max) NOT NULL,
-    CreatedUtc datetime2 NOT NULL,
-    DispatchedUtc datetime2 NULL,
-    ExpiresUtc datetime2 NULL,
-
-    CONSTRAINT PK_MiniBusOutbox PRIMARY KEY (OutboxId)
-);
-
-CREATE INDEX IX_MiniBusOutbox_Undispatched
-ON MiniBusOutbox (EndpointName, DispatchedUtc, CreatedUtc);
-```
+The optional SQL outbox stores one row per outgoing operation with a deterministic outgoing ID. Enable it for durable workflows and run a dispatcher. The [SQL package guide](../src/MiniBus.Persistence.Sql/README.md) covers configuration and cleanup.
 
 Outbox processing:
 
 ```text
-1. Handler calls context.Send or context.Publish.
+1. Handler calls context.Send, context.Publish or context.Schedule.
 2. MiniBus records outgoing operation in memory.
-3. MiniBus persists outgoing operations to MiniBusOutbox inside SQL transaction.
+3. MiniBus persists outgoing operations to MiniBus.Outbox inside the SQL transaction.
 4. SQL transaction commits.
 5. A dispatcher claims committed outbox rows later.
 6. The dispatcher sends outgoing messages through the configured transport.
@@ -756,8 +634,7 @@ Hosted service:
   AddMiniBusSqlHostedOutboxDispatch registers an opt-in BackgroundService.
 
 Timer-triggered Function:
-  Active backlog item. Preferred first Azure Functions-native automatic drain shape,
-  especially as a separate dispatcher Function App for production-style clarity.
+  MiniBus.Samples.Billing.OutboxDispatcher.FunctionApp demonstrates a separate timer host.
 
 Dedicated worker:
   Application hosts the same dispatcher in an independently scaled process.
@@ -767,7 +644,7 @@ Crash behavior:
 
 ```text
 Crash before SQL commit:
-  No side effects committed. Incoming message retries.
+  The SQL transaction rolls back. Independent external effects can remain.
 
 Crash after SQL commit but before dispatch:
   Inbox/outbox records exist. Outbox dispatcher can send later.
@@ -791,44 +668,7 @@ Current MVP status:
 - `InMemorySagaPersistence` is intended for tests and samples only.
 - Production SQL saga persistence exists in `MiniBus.Persistence.Sql`, with optimistic concurrency and explicit schema scripts.
 
-Initial saga abstraction:
-
-```csharp
-public abstract class MiniBusSaga<TData>
-    where TData : class, new()
-{
-    public TData Data { get; protected set; } = new();
-
-    public abstract void ConfigureHowToFindSaga(SagaMapper<TData> mapper);
-}
-```
-
-Saga data requirements:
-
-```csharp
-public interface ISagaData
-{
-    Guid Id { get; set; }
-
-    string CorrelationId { get; set; }
-}
-```
-
-SQL saga table concept:
-
-```sql
-CREATE TABLE MiniBusSaga
-(
-    SagaType nvarchar(500) NOT NULL,
-    CorrelationId nvarchar(500) NOT NULL,
-    DataJson nvarchar(max) NOT NULL,
-    CreatedUtc datetime2 NOT NULL,
-    UpdatedUtc datetime2 NOT NULL,
-    Version rowversion NOT NULL,
-
-    CONSTRAINT PK_MiniBusSaga PRIMARY KEY (SagaType, CorrelationId)
-);
-```
+[MiniBusSaga<TData>](../src/MiniBus.Core/Sagas/MiniBusSaga.cs) attaches state implementing [ISagaData](../src/MiniBus.Core/Sagas/ISagaData.cs). The [SQL schema](../src/MiniBus.Persistence.Sql/Schema/003-sagas.sql) keys state by data type and correlation ID, retains completion metadata and uses a rowversion for optimistic concurrency.
 
 Concurrency model:
 
@@ -838,12 +678,7 @@ If concurrent updates happen, one wins and the other fails.
 Failed concurrent update should go through recoverability.
 ```
 
-Optional transport-level ordering:
-
-```text
-For saga-heavy workflows, Service Bus sessions may be used.
-Set SessionId = saga correlation ID.
-```
+Service Bus session support for per-key ordering is [deferred](backlog.md#deferred-feature-backlog).
 
 ---
 
@@ -1087,7 +922,7 @@ Large payload is stored in Blob Storage.
 
 ### 22.3 Handler testing API
 
-Future `MiniBus.Testing` helper example:
+Direct handler test with [MiniBus.Testing](../src/MiniBus.Testing/README.md)
 
 ```csharp
 var context = new TestableMiniBusContext();
@@ -1099,13 +934,14 @@ await handler.Handle(
     context,
     CancellationToken.None);
 
-context.PublishedMessages
-    .ShouldContainSingle<InvoiceCreated>();
+var published = context.SinglePublished<InvoiceCreated>();
 ```
 
 ---
 
 ## 23. MVP implementation plan
+
+The phases below record the original design. See [the backlog](backlog.md#remaining-feature-backlog) for current status and [the README](../README.md) for supported setup.
 
 ### Phase 1 — Core abstractions
 
@@ -1201,7 +1037,7 @@ Implement:
 - Outgoing dispatch behavior.
 - Settlement behavior.
 
-This phase should land before production inbox/outbox and observability so those features can plug into explicit behavior boundaries instead of expanding `MiniBusProcessor`.
+Section 12 describes the implemented pipeline and the responsibilities retained by `MiniBusProcessor`.
 
 ### Phase 7 — SQL persistence and production reliability
 
@@ -1302,7 +1138,7 @@ Initial operational surfaces:
 - SQL saga records: saga type, correlation id, completion state, updated timestamp, version metadata, and serialized state inspection with appropriate redaction boundaries.
 - Azure Service Bus entities: configured queues, topics, subscriptions, active/dead-letter counts, and dead-letter peek where credentials allow it.
 - Observability: structured MiniBus logs, traces, metrics, and audit records when the application has configured a readable sink.
-- Safe actions: bounded outbox drain exists for SQL; failed outbox retry, broker/DLQ peek, and later carefully scoped DLQ resubmission remain future work if requirements justify them.
+- The CLI supports broker inventory and read-only DLQ peek. SQL drain requires an application-configured dispatcher. DLQ resubmission remains deferred.
 
 The main value of the UI is correlation rather than replacing Azure Portal or Service Bus Explorer:
 
@@ -1319,133 +1155,7 @@ Custom application logs should not be scraped from arbitrary console output. Too
 
 ---
 
-## 24. Remaining feature backlog
-
-This list is the updateable checklist of near-term work still needed for MiniBus to become a fully operational framework. Keep it current as OpenSpec changes are proposed, implemented, and archived. Conditional or long-range ideas belong in the deferred feature backlog.
-
-Saga timeout support now uses Service Bus scheduled messages, with SQL outbox capture for durable workflows. The next major framework feature should come from the active backlog below.
-
-### 24.0 Development and verification improvements
-
-- [ ] Add pull-request CI for solution restore, build, infrastructure-free tests, and the tooling web client's existing TypeScript/Vite build. Evaluate a separate container-backed job for SQL Server and Azurite; retain live Azure Service Bus as an explicit opt-in.
-- [ ] Add a SQL Server integration regression test with a mixed outbox batch containing an unresolvable message identity and a valid row. Verify the invalid row records failure metadata and releases its claim while the valid row is dispatched.
-- [ ] Add a test-infrastructure preflight command that checks Podman socket connectivity, SQL Server and Azurite Testcontainers readiness, and Service Bus emulator availability, then reports which integration suites are expected to run or skip without exposing credentials.
-- [ ] Add an OpenSpec review checklist that asks reviewers to associate each completed task with the corresponding implementation, test, or verified artifact. Check coverage before marking tasks complete or archiving; keep the final assessment human-reviewed.
-
-### 24.1 Core and processing architecture
-
-- [x] Decide whether to introduce a broader `MiniBusOptions` core configuration object beyond the current package-specific options.
-- [x] Refactor `MiniBusProcessor` orchestration into explicit pipeline behaviors.
-- [x] Add a pipeline context that can carry received message metadata, deserialized payloads, headers, recoverability state, saga state, outgoing operations, and settlement decisions.
-- [x] Add unit tests for pipeline ordering and behavior isolation.
-
-### 24.2 SQL persistence and production reliability
-
-- [x] Create `MiniBus.Persistence.Sql`.
-- [x] Add a provider-neutral SQL connection/session abstraction based on caller-provided `DbConnection`.
-- [x] Add first-class SQL Server/Azure SQL provider support with `Microsoft.Data.SqlClient`.
-- [x] Add connection-string-based registration for SQL Server/Azure SQL while preserving the existing `DbConnection` factory escape hatch.
-- [x] Define how MiniBus persistence shares a transaction boundary with business data when configured.
-- [x] Implement inbox table schema and duplicate-message detection.
-- [x] Complete duplicate messages without re-running business handlers.
-- [x] Implement outbox table schema.
-- [x] Capture outgoing `Send`, `Publish`, and `Schedule` operations into the outbox.
-- [x] Dispatch pending outbox operations after successful processing.
-- [x] Add deterministic outgoing message IDs for replay-safe outbox dispatch.
-- [x] Mark outbox operations as dispatched and support retry metadata after dispatch failures.
-- [x] Harden outbox crash recovery semantics with SQL Server/Azure SQL integration coverage.
-- [x] Add cleanup and expiry policy for inbox/outbox records.
-- [x] Decide whether migrations are framework-owned or shipped as SQL scripts.
-- [x] Add SQL Server/Azure SQL integration tests for schema creation, inbox duplicate detection, outbox capture, outbox replay, transaction behavior, and cleanup.
-- [x] Add a high-level SQL outbox dispatch/drain acceptance test that processes the reference workflow, captures SQL outbox rows, runs `SqlMiniBusOutboxDispatcher.DispatchPendingAsync`, and verifies the configured transport receives the expected send, publish, and schedule operations.
-- [x] Add opt-in hosted-service SQL outbox dispatch with bounded cycles, startup drain, failure backoff, best-effort wake-up, graceful shutdown behavior, and tests.
-- [x] Add timer-triggered Azure Functions SQL outbox dispatcher reference path and sample.
-
-### 24.3 Saga follow-ups
-
-Basic saga contracts, correlation, invocation, in-memory persistence, SQL persistence, and Service Bus-backed timeout behavior exist.
-
-- [x] Implement SQL saga persistence.
-- [x] Implement durable optimistic concurrency using SQL version metadata.
-- [x] Ensure saga persistence failures and concurrency conflicts flow through recoverability.
-- [x] Add saga timeout scheduling APIs or conventions.
-- [x] Decide whether saga timeouts use Service Bus scheduled messages only or an optional SQL timeout table.
-- [x] Add integration tests for SQL saga load/create/save/complete and concurrency conflicts.
-- [x] Add integration tests for saga timeout dispatch.
-
-### 24.4 Azure Storage support
-
-- [x] Create `MiniBus.Persistence.AzureStorage` or equivalent storage package.
-- [x] Implement Blob payload store.
-- [x] Implement large payload claim-check support.
-- [x] Add receive-side claim-check resolution before deserialization.
-- [x] Implement audit blob writer.
-- [x] Add Testcontainers-backed Azurite or live-resource-gated integration tests for Blob payload storage.
-
-### 24.5 Observability
-
-- [x] Add structured logging integration.
-- [x] Add correlation-aware log scopes.
-- [x] Add OpenTelemetry-friendly activities/tracing.
-- [x] Emit diagnostic metadata such as endpoint name, message type, message id, correlation id, causation id, handler type, retry attempt, delayed retry attempt, saga type, and saga correlation id.
-- [x] Add processing outcome diagnostics for completed, retried, delayed, dead-lettered, skipped duplicate, saga-completed, and outbox-dispatched outcomes.
-- [x] Add metrics for processing duration, handler duration, retry counts, dead-letter counts, outbox dispatch duration, and saga handling.
-- [x] Add tests or verification hooks for log/tracing metadata.
-
-### 24.6 Developer experience
-
-The next sample increment should prefer a local Azure Service Bus emulator path for a runnable reference workflow. Live Azure Service Bus coverage should remain a separate proof layer after the emulator-backed workflow shape is useful and stable.
-
-- [x] Add source generator for Azure Function wrappers.
-- [x] Add Roslyn analyzers for common configuration and handler mistakes.
-- [x] Add project templates.
-- [x] Add package metadata and central build props before real NuGet publishing.
-- [x] Add a buildable Azure Functions billing sample project that demonstrates MiniBus registration, handler code, Service Bus routing, recoverability, and saga setup.
-- [x] Expand the billing sample into a fuller locally runnable reference app against the Azure Service Bus emulator once the remaining core production features are stable.
-- [x] Add an inventory or multi-endpoint sample on top of the emulator-backed reference workflow.
-- [x] Add the timer-triggered SQL outbox dispatcher sample.
-- [x] Add live Azure Service Bus integration tests once the emulator-backed sample workflow is stable and reusable Azure infrastructure exists.
-- [x] Add documentation for configuration, routing, recoverability, sagas, SQL persistence, outbox behavior, observability, and testing.
-- [x] Add a `MiniBus.Testing` package with `TestableMiniBusContext`, fake bus helpers, and handler test harnesses.
-
-### 24.7 Tooling and local operations
-
-The first tooling increment should harden a shared model before investing heavily in UI. CLI and UI should reuse the same core services so command output, API responses, and UI screens describe the same MiniBus state.
-
-- [x] Create a tooling proposal that defines the shared tooling substrate, package/project boundaries, provider model, and first safe operations.
-- [x] Add a provider-neutral tooling core for read models and action contracts over inbox, outbox, sagas, broker state, and observability sources.
-- [x] Add SQL tooling readers for inbox, outbox, and saga state, including filtering by endpoint, message id, correlation id, status, and time window.
-- [x] Add safe SQL outbox operations for bounded drain and retry-oriented troubleshooting over the existing `SqlMiniBusOutboxDispatcher`.
-- [ ] Add Azure Service Bus inspection for queues, topics, subscriptions, active/dead-letter counts, and dead-letter peek where credentials allow it.
-- [ ] Decide the first structured log source for local tooling, such as JSON log files, OpenTelemetry collector output, or a MiniBus-native audit/event store.
-- [x] Add a CLI console app over the shared tooling core for local troubleshooting, scripts, and CI diagnostics.
-- [x] Add `MiniBus.Tooling.Web` as a packaged ASP.NET Core Minimal API over the shared tooling core so the UI and future remote tooling use a stable HTTP boundary.
-- [x] Add a React and TypeScript UI served by `MiniBus.Tooling.Web`, focused first on read-only correlated message timelines, inbox/outbox state, saga state, and list/detail troubleshooting views.
-- [x] Add Aspire-based local orchestration for the reference samples, SQL Server, Service Bus emulator, dispatcher host, and `MiniBus.Tooling.Web`.
-- [x] Document local-only versus Azure-hosted tooling deployment guidance, including credential handling, read/write action safety, and redaction expectations.
-
----
-
-## 25. Deferred feature backlog
-
-This list captures capabilities that may become valuable later but should not distract from the active framework baseline. Promote an item into the remaining feature backlog only when there is a clear use case, an OpenSpec proposal, and a reason to implement it in the next planning horizon.
-
-- [ ] Add a SQL-managed scheduled-message store and dispatcher if MiniBus needs transport-independent delayed delivery, timeout cancellation/replacement, or operational inspection beyond Azure Service Bus scheduled messages.
-- [ ] Add Service Bus sessions support where ordering or saga-heavy workflows need it.
-- [ ] Add batch sending if throughput requirements justify it.
-- [ ] Add advanced retry and exception classification policies.
-- [ ] Add manual retry tooling or dashboard support.
-- [ ] Add optional Azure Table Storage inbox and saga persistence if MiniBus needs a SQL-free Azure Storage reliability mode for lightweight/serverless workloads.
-- [ ] Decide whether automatic Azure infrastructure provisioning belongs in this framework or in templates/documentation only.
-- [ ] Add an optional one-topic-per-event-type topology if the shared topic plus subscription filter model becomes too limiting.
-- [ ] Add DLQ resubmission, message replay, or destructive broker actions only after explicit safety, authorization, and audit requirements exist.
-- [ ] Add Azure Monitor/Application Insights query integration for hosted UI diagnostics if local structured log reading is not enough.
-- [ ] Add a durable MiniBus-native audit/event store if SQL inbox/outbox/saga state plus logs/traces cannot answer message timeline questions reliably.
-- [ ] Add remote Azure Container Apps or Container Apps Environment deployment templates for the tooling API/UI if local tooling proves useful enough.
-
----
-
-## 26. Non-goals
+## 24. Non-goals
 
 MiniBus should not initially support:
 
@@ -1465,9 +1175,9 @@ These can be revisited later only if there is a clear use case.
 
 ---
 
-## 27. Important design decisions
+## 25. Important design decisions
 
-### 27.1 Use SQL as the primary reliability store
+### 25.1 Use SQL as the primary reliability store
 
 SQL is the preferred persistence option for:
 
@@ -1478,31 +1188,33 @@ SQL is the preferred persistence option for:
 
 Azure Storage is useful but should not be the primary consistency mechanism when business data is also in SQL.
 
-### 27.2 Keep Azure Functions as adapter only
+### 25.2 Keep Azure Functions as adapter only
 
 The framework should not put business logic in function classes.
 
 Function classes should only call `MiniBusProcessor`.
 
-### 27.3 Prefer explicit routes
+### 25.3 Prefer explicit routes
 
 Do not rely too much on naming conventions.
 
 Explicit routing makes Copilot-generated code safer and makes production behavior more predictable.
 
-### 27.4 Outbox should be opt-in for MVP, but strongly recommended
+### 25.4 Outbox should be opt-in for MVP, but strongly recommended
 
 During early MVP, simple send/publish can work without outbox.
 
 For production business workflows, outbox should be enabled.
 
-### 27.5 Support manual wrappers before source generation
+### 25.5 Support manual wrappers before source generation
 
 Source generation improves developer experience, but manual trigger wrappers are easier to debug and should come first.
 
 ---
 
-## 28. Example end-to-end flow
+## 26. Example end-to-end flow
+
+This sketch shows handler intent. A separate `SaveChangesAsync` does not enlist the business context in MiniBus SQL persistence. For current registration and lifetime limitations see the [architecture review](../docs/architecture-review.md#architecture-and-guarantees).
 
 Example command:
 
@@ -1562,7 +1274,7 @@ public sealed class BillingInputFunction
 
     [Function("BillingInput")]
     public Task Run(
-        [ServiceBusTrigger("billing-queue", Connection = "ServiceBus")]
+        [ServiceBusTrigger("billing-queue", Connection = "ServiceBus", AutoCompleteMessages = false)]
         ServiceBusReceivedMessage message,
         ServiceBusMessageActions actions,
         CancellationToken cancellationToken)
@@ -1577,7 +1289,7 @@ public sealed class BillingInputFunction
 
 ---
 
-## 29. Current planning questions
+## 27. Current planning questions
 
 Resolved early questions:
 
@@ -1601,23 +1313,13 @@ Open or deferred questions:
 
 ---
 
-## 30. Active OpenSpec changes
+## 28. Active OpenSpec changes
 
-Current active changes:
-
-```text
-add-operational-tooling-foundation
-```
-
-Completed but not yet archived changes:
-
-```text
-None.
-```
+Run `openspec list` for current changes, including completed work awaiting archival. Use `openspec status --change <name>` to inspect a change and check its `tasks.md` for implementation progress.
 
 ---
 
-## 31. Copilot guidance
+## 29. Copilot guidance
 
 When using GitHub Copilot, prefer small implementation prompts.
 

@@ -17,6 +17,8 @@ It includes:
 This package depends on `MiniBus.Core` and `Azure.Messaging.ServiceBus`. It is usually used with `MiniBus.AzureFunctions` for Azure Functions isolated worker processing.
 
 ```csharp
+services.AddSingleton<IMessageSerializer, SystemTextJsonMessageSerializer>();
+
 var routes = new AzureServiceBusTransportRoutes();
 routes.MapCommand<CreateInvoice>("billing-queue");
 routes.MapCommand<SendInvoiceReceipt>("billing-receipts");
@@ -28,12 +30,15 @@ services.AddSingleton<AzureServiceBusMessageFactory>();
 services.AddSingleton<AzureServiceBusTransportDispatcher>();
 services.AddSingleton(_ => new ServiceBusClient(serviceBusConnectionString));
 services.AddSingleton<IAzureServiceBusSender, AzureServiceBusSender>();
-services.AddSingleton<IAzureServiceBusDelayedRetryScheduler, AzureServiceBusDelayedRetryScheduler>();
 ```
+
+The Functions adapter registers `IAzureServiceBusDelayedRetryScheduler`. In a standalone host that uses the scheduler, register `AzureServiceBusDelayedRetryScheduler` for that interface explicitly.
 
 Routes are explicit. A missing route fails dispatch instead of guessing a destination. Applications remain responsible for creating Azure Service Bus queues, topics, subscriptions, and any duplicate-detection settings they need.
 
-The Billing Function App sample under `samples/MiniBus.Samples.Billing.FunctionApp` includes a repo-owned Azure Service Bus emulator topology and uses the same `ServiceBusClient` plus `AzureServiceBusSender` registration locally. Its sibling Inventory Function App under `samples/MiniBus.Samples.Inventory.FunctionApp` consumes the Billing workflow's `ReserveInventory` command from `inventory-queue`, making the sample the runnable local transport reference path for a focused two-endpoint flow.
+**Delayed retry limitations.** Command and event mappings take priority over a scheduled route for the same type. A retry sent back to an event topic can reach all matching subscribers. Retry copies reuse the message ID, so [Service Bus duplicate detection](https://learn.microsoft.com/en-us/azure/service-bus-messaging/duplicate-detection) can discard a scheduled copy inside the deduplication window. Test retry delivery against the intended topology and settings.
+
+The Billing Function App sample under `samples/MiniBus.Samples.Billing.FunctionApp` includes an emulator topology and registers `BillingSampleServiceBusSender`. Its sibling Inventory Function App under `samples/MiniBus.Samples.Inventory.FunctionApp` consumes the Billing workflow's `ReserveInventory` command from `inventory-queue`.
 
 Opt-in live integration tests live under `tests/MiniBus.AzureServiceBus.IntegrationTests`. They require `MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS=true` plus `MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING` for a dedicated namespace with send, listen, and entity-management rights:
 

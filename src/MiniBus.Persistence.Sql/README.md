@@ -14,6 +14,16 @@ It includes:
 - SQL-backed `ISagaPersistence` with optimistic concurrency.
 - Explicit SQL schema scripts packaged under `contentFiles/any/any/Schema/`.
 
+## Preview package workaround
+
+If installing `0.1.0-preview.1` causes C# compiler errors in `.sql` files, replace the SQL package reference with the following entry inside an `ItemGroup`. This was verified for a `net10.0` consumer of the locally packed preview.
+
+```xml
+<PackageReference Include="MiniBus.Persistence.Sql" Version="0.1.0-preview.1" ExcludeAssets="contentFiles" />
+```
+
+Restore and rebuild. This excludes the schema files from the consuming project. Deploy the scripts separately from the matching source version or the restored package's `contentFiles/any/any/Schema/` directory. Project references in the repository do not exercise this NuGet issue.
+
 ## Setup
 
 Apply every script in `src/MiniBus.Persistence.Sql/Schema/` to the target database in filename order before enabling the package:
@@ -22,6 +32,7 @@ Apply every script in `src/MiniBus.Persistence.Sql/Schema/` to the target databa
 001-inbox-outbox.sql
 002-outbox-outgoing-message-id.sql
 003-sagas.sql
+004-outbox-correlation-id.sql
 ```
 
 MiniBus ships explicit scripts instead of applying migrations at runtime. The scripts target the default `MiniBus` schema and table names. If an application configures custom SQL schema or table names, adapt the scripts through the application's normal database deployment process.
@@ -53,7 +64,9 @@ services.AddMiniBusSqlPersistence(options =>
 
 ## Inbox and outbox behavior
 
-When SQL persistence is enabled, MiniBus checks the inbox before invoking handlers or sagas. Duplicate messages are completed or skipped without invoking handlers or sagas again. Successful processing commits the inbox record, captured outbox operations, and any saga state changes in one SQL transaction before the Azure Functions adapter completes the received Service Bus message. If that SQL commit fails, none of the inbox, outbox, or saga changes from the attempt are durable and the message is not treated as complete.
+With the default SQL settings, MiniBus reserves the endpoint and logical ID before resolving the body or invoking handlers. A duplicate skips handlers and sagas. Successful processing commits the inbox record, captured outgoing operations and saga changes together before the Azure Functions adapter completes the received message. A rollback undoes these SQL writes. If the commit outcome is unknown, the processor propagates the failure and the inbox can resolve a redelivery.
+
+Independently opened business transactions and external side effects are outside this transaction. `SqlMiniBusPersistenceSessionFactory.CreateForTransaction` lets a caller explicitly manage a session on its own open connection and transaction. The caller owns commit, rollback and disposal. A handler's own connection does not automatically join the Functions processor session.
 
 `SqlOutboxOperationSerializer.SerializeAsync` and the transport's asynchronous message factory share outgoing message preparation. With claim-check enabled, use `SerializeAsync` for fresh outbox operations. The selected identity is stored consistently in the message-type column and prepared headers, and replay preserves historical identity headers.
 
@@ -61,7 +74,14 @@ Outgoing operations are at-least-once. The SQL outbox dispatcher claims a bounde
 
 Outbox dispatch is separate from handler and saga execution. Handlers and sagas finish by committing inbox, outbox, and saga state durably; transport dispatch happens later through either an application-owned manual drain or the optional hosted drain. That separation is what lets the SQL outbox recover after process crashes without holding broker calls inside the SQL transaction.
 
-Manual dispatch remains the default and is the right fit for dedicated dispatcher processes, timer-triggered drains, tests, and hosts that need custom scheduling:
+The dispatching host must supply an `IMessageSerializer`, the contract identity mappings, and an `IMiniBusOutboxDispatcher`. For Azure Service Bus, map the interface to the configured transport instance.
+
+```csharp
+services.AddSingleton<IMiniBusOutboxDispatcher>(provider =>
+    provider.GetRequiredService<AzureServiceBusTransportDispatcher>());
+```
+
+Manual dispatch remains the default. A timer or worker can drain one batch per call.
 
 ```csharp
 var dispatcher = serviceProvider.GetRequiredService<SqlMiniBusOutboxDispatcher>();
@@ -96,7 +116,7 @@ public sealed class OutboxDispatcherFunction
 }
 ```
 
-The timer schedule and drain bound belong to the application, not to MiniBus runtime defaults. Short intervals lower latency but increase idle SQL polling. Larger `maxBatches` values drain bursts faster but can keep one timer invocation active longer. Scale-out is safe because dispatchers claim rows in SQL and abandoned claims recover after `OutboxClaimLeaseDuration`, but dispatch remains at-least-once after crash windows.
+The application sets the timer schedule and drain bound. Short intervals lower latency but increase idle SQL polling. Larger `maxBatches` values can drain bursts faster but keep one timer invocation active longer. Check the operating limits below before scaling out.
 
 ### Choosing an outbox dispatch host
 
@@ -132,7 +152,13 @@ Hosted dispatch validates that `PollInterval`, `MaxBatchesPerCycle`, and `Failur
 
 Advanced hosts can replace `ISqlMiniBusOutboxDispatchSignal` before calling `AddMiniBusSqlHostedOutboxDispatch` when they need custom in-process wake-up coordination. Custom signal implementations must treat `Wake` as best-effort and propagate cancellation from `WaitAsync`.
 
-Outbox claims use `OutboxClaimLeaseDuration`; abandoned claims become eligible for later dispatch after the lease expires. Cleanup is explicit through `ISqlMiniBusOutboxStore.CleanupAsync` and retention options.
+## Operating limits
+
+- Each claim covers the configured outbox table across endpoints. All dispatchers sharing a table need compatible routes, contracts and aliases. Use separate tables or schemas when their routing domains differ.
+- The default batch is 100 operations with a five-minute lease. Sends and status updates run sequentially. Size the lease against the slowest full batch, including transport retries. An expired worker can still update a row after another worker has reclaimed it.
+- Failed operations immediately become eligible again. A batch of permanent failures at the front of the queue can starve newer work. Alert on oldest pending age, repeated attempts and lease expiry. A zero dispatch count alone does not establish an empty outbox.
+- Keep the default inbox setting. With `EnableInbox = false`, the processor skips reservation, but SQL commit still inserts an inbox row. A duplicate can execute business code before failing on the key constraint.
+- Schedule `ISqlMiniBusOutboxStore.CleanupAsync` explicitly. Keep inbox entries through the replay window. `FailedOutboxRetention` can delete undispatched rows based on creation time. Leave it unset when failed work must remain recoverable.
 
 ## SQL saga persistence
 

@@ -22,7 +22,7 @@ public sealed class BillingInputFunction
 
     [Function("BillingInput")]
     public Task Run(
-        [ServiceBusTrigger("billing-queue", Connection = "ServiceBus")]
+        [ServiceBusTrigger("billing-queue", Connection = "ServiceBus", AutoCompleteMessages = false)]
         ServiceBusReceivedMessage message,
         ServiceBusMessageActions actions,
         CancellationToken cancellationToken)
@@ -34,7 +34,11 @@ public sealed class BillingInputFunction
 
 Handlers still implement `IHandleMessages<TMessage>` from `MiniBus.Core` and receive only the deserialized message, `MiniBusContext`, and `CancellationToken`.
 
+The overload with message actions applies the configured retry policy and settles the message. The overload without actions executes one attempt and propagates failures. With actions, [Microsoft recommends disabling automatic completion](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-service-bus-trigger) so the host does not attempt another completion.
+
 ## Generated wrappers
+
+The current generator, starter template and sample bindings omit the explicit `AutoCompleteMessages = false` setting. Verify the effective binding in the deployed host. Use the manual example above to set it directly.
 
 `MiniBus.AzureFunctions.SourceGenerators` can generate the same thin wrapper shape from assembly-level declarations in the Function App project. The declaration attributes live in the reserved `MiniBus.AzureFunctions.SourceGenerators.Declarations` namespace and require explicit trigger metadata; there are no optional generated type-name overrides in this version.
 
@@ -65,7 +69,6 @@ Register the Azure Functions adapter with endpoint and recoverability options:
 services.AddMiniBusAzureFunctions(options =>
 {
     options.EndpointName = "Billing";
-    options.EnableSagas = true;
     options.Recoverability.ImmediateRetries = 3;
     options.Recoverability.DelayedRetries.Add(TimeSpan.FromSeconds(10));
     options.Recoverability.DelayedRetries.Add(TimeSpan.FromMinutes(1));
@@ -76,9 +79,14 @@ services.AddMiniBusAzureFunctions(options =>
 
 Immediate retries run inside the same `MiniBusProcessor` invocation. Delayed retries use Azure Service Bus scheduled message copies and preserve MiniBus correlation, original message id, retry, and exception headers.
 
+**Retry caveats.** A scheduled copy currently reuses the message ID. [Broker duplicate detection](https://learn.microsoft.com/en-us/azure/service-bus-messaging/duplicate-detection) can suppress that copy inside the deduplication window. A mapped event can be retried through its publish topic and reach other matching subscriptions. Verify these paths before enabling delayed retries. Completion errors can also re-enter processing. Keep external effects idempotent.
+
 The adapter is normally paired with Azure Service Bus transport registrations:
 
 ```csharp
+services.AddSingleton<IMessageSerializer, SystemTextJsonMessageSerializer>();
+services.AddTransient<IHandleMessages<CreateInvoice>, CreateInvoiceHandler>();
+
 var routes = new AzureServiceBusTransportRoutes();
 routes.MapCommand<CreateInvoice>("billing-queue");
 routes.MapCommand<SendInvoiceReceipt>("billing-receipts");
@@ -90,10 +98,16 @@ services.AddSingleton<AzureServiceBusMessageFactory>();
 services.AddSingleton<AzureServiceBusTransportDispatcher>();
 services.AddSingleton(_ => new ServiceBusClient(serviceBusConnectionString));
 services.AddSingleton<IAzureServiceBusSender, AzureServiceBusSender>();
-services.AddSingleton<IAzureServiceBusDelayedRetryScheduler, AzureServiceBusDelayedRetryScheduler>();
 ```
 
-Use `MiniBus.Persistence.Sql` when the endpoint needs SQL inbox/outbox/saga persistence, and `MiniBus.Persistence.AzureStorage` when it needs Blob-backed claim-check or audit behavior.
+`AddMiniBusAzureFunctions` registers the delayed retry scheduler. Register every ordinary handler explicitly. The current singleton processor resolves handlers from the root provider. Scoped dependencies can be shared across invocations or rejected by scope validation. Avoid injecting per-message mutable state into handlers until per-attempt scoping is available.
+
+Use `MiniBus.Persistence.Sql` when the endpoint needs SQL inbox/outbox/saga persistence, and `MiniBus.Persistence.AzureStorage` when it needs Blob-backed claim-check or audit behavior. When a host dispatches SQL outbox rows, also register the transport as `IMiniBusOutboxDispatcher` from `MiniBus.Core.Persistence`.
+
+```csharp
+services.AddSingleton<IMiniBusOutboxDispatcher>(provider =>
+    provider.GetRequiredService<AzureServiceBusTransportDispatcher>());
+```
 
 For a runnable local Functions reference path, the Billing sample under `samples/MiniBus.Samples.Billing.FunctionApp` and sibling Inventory endpoint under `samples/MiniBus.Samples.Inventory.FunctionApp` include manual queue and topic/subscription wrappers, a repo-owned Azure Service Bus emulator topology, a command seed mode, and emulator-gated acceptance verification. The wrappers stay thin: Service Bus trigger arguments still flow directly into `MiniBusProcessor.ProcessAsync`.
 
@@ -229,7 +243,7 @@ services.AddMiniBusSqlPersistence(options =>
 
 Run every script in `src/MiniBus.Persistence.Sql/Schema/` in filename order before enabling the package. The scripts create and evolve the default `MiniBus` SQL objects for inbox, outbox, deterministic outgoing message ids, and SQL saga state. If the application configures custom SQL schema or table names, adapt the packaged scripts through the application's normal database deployment process.
 
-When SQL persistence is registered, `MiniBusProcessor` checks the inbox before invoking handlers or sagas. Duplicate messages are completed without invoking handlers or sagas again. Successful processing commits the inbox record, captured outbox operations, and any saga state changes before completing the received Service Bus message. If the SQL commit fails, none of those changes from the attempt are durable, the message is not completed, and the failure is propagated to the host.
+With the default SQL settings, `MiniBusProcessor` reserves the inbox ID before invoking handlers or sagas. Duplicate messages skip both. Successful processing commits the inbox record, captured outbox operations and saga changes together before completing the received message. A commit exception propagates to the host without completion. A lost commit acknowledgement can leave the outcome unknown until redelivery checks the inbox.
 
 Outgoing operations are at-least-once. The SQL outbox dispatcher claims a bounded batch of pending operations, dispatches them through the configured transport, then marks successful rows dispatched. If a process exits after Service Bus accepts a message but before the row is marked dispatched, the operation can be sent again; receivers should keep idempotent handlers and inbox persistence enabled.
 

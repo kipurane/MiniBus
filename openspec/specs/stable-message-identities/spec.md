@@ -1,7 +1,9 @@
 # stable-message-identities Specification
 
 ## Purpose
-TBD - created by archiving change add-stable-message-identities. Update Purpose after archive.
+
+Defines how producers and consumers map message contracts to stable wire names and receive aliases so queued messages and stored outbox operations remain readable across CLR type and assembly changes.
+
 ## Requirements
 ### Requirement: Applications register stable message identities
 MiniBus SHALL provide a transport-independent registry that maps a MiniBus message contract type to one primary stable wire identity and zero or more receive aliases.

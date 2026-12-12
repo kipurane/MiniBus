@@ -1,7 +1,9 @@
 # core-processing-pipeline Specification
 
 ## Purpose
-TBD - created by archiving change add-core-processing-pipeline. Update Purpose after archive.
+
+Defines the order and responsibilities of the internal processing behaviors so handlers, saga persistence and recoverability can be tested independently while the Functions adapter retains its public entry points.
+
 ## Requirements
 ### Requirement: Processing uses ordered pipeline behaviors
 MiniBus SHALL process received messages through an ordered set of explicit pipeline behaviors for the current processing responsibilities.

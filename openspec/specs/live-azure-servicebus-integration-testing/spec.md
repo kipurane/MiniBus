@@ -1,7 +1,9 @@
 # live-azure-servicebus-integration-testing Specification
 
 ## Purpose
-TBD - created by archiving change add-live-azure-service-bus-integration-tests. Update Purpose after archive.
+
+Defines opt-in tests against a dedicated Azure Service Bus namespace to verify transport behavior, message metadata, recoverability and settlement with isolated test entities and safe cleanup.
+
 ## Requirements
 ### Requirement: Live Azure Service Bus tests require explicit opt-in
 MiniBus SHALL provide live Azure Service Bus integration tests that run only when an explicit live-test opt-in and a non-empty Azure Service Bus connection string are both configured.

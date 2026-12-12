@@ -1,7 +1,9 @@
 # large-payload-claim-check Specification
 
 ## Purpose
-TBD - created by archiving change add-claim-check-large-payload-support. Update Purpose after archive.
+
+Defines when MiniBus replaces an outgoing body with a payload reference and how receivers, retries and outbox dispatch preserve and resolve that reference without exposing storage details to handlers.
+
 ## Requirements
 ### Requirement: Claim-check behavior is opt-in and threshold based
 MiniBus SHALL provide opt-in claim-check/DataBus configuration that stores outgoing serialized payloads externally only when their serialized body length exceeds the configured threshold.
