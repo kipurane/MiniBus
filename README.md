@@ -150,7 +150,9 @@ During SQL-backed message processing, saga state changes use the active SQL pers
 
 SQL saga persistence uses the configured MiniBus serializer for saga data. Keep saga data focused on workflow state rather than large document payloads, and treat data type renames as application-owned data migrations because stored rows are keyed by the saga data type identity.
 
-`MiniBus.Outbox` stores a deterministic outgoing message ID for each captured operation. A crash between broker acceptance and the SQL status update can cause replay with the same ID. The `002-outbox-outgoing-message-id.sql` migration uses row IDs for legacy data because the original capture sequence is unavailable. Also apply `004-outbox-correlation-id.sql` when upgrading older databases.
+`MiniBus.Outbox` stores a deterministic outgoing message ID for each captured operation. A crash between broker acceptance and the SQL status update can cause replay with the same ID. The `002-outbox-outgoing-message-id.sql` migration uses row IDs for legacy data because the original capture sequence is unavailable.
+
+Stop old dispatchers and apply all scripts in order through `005-outbox-retries.sql` before upgrading. Failed operations now back off independently and enter quarantine after ten attempts by default. See [retries and quarantine](src/MiniBus.Persistence.Sql/README.md#retries-and-quarantine) for configuration and monitoring.
 
 In the dispatching host, register the configured transport under the interface that the SQL dispatcher resolves. The [Billing sample](samples/MiniBus.Samples.Billing.FunctionApp/MiniBusFunctionAppConfiguration.cs) shows the full registration.
 

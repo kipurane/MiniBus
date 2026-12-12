@@ -58,6 +58,35 @@ public sealed class SqlPersistenceTests
     }
 
     [Fact]
+    public void OutboxRetryPolicy_HasBoundedDefaults()
+    {
+        var options = new MiniBusSqlPersistenceOptions();
+
+        Assert.Equal(10, options.OutboxMaxAttempts);
+        Assert.Equal(TimeSpan.FromSeconds(30), options.OutboxInitialRetryDelay);
+    }
+
+    [Theory]
+    [InlineData(0, 30, "OutboxMaxAttempts")]
+    [InlineData(-1, 30, "OutboxMaxAttempts")]
+    [InlineData(1, 0, "OutboxInitialRetryDelay")]
+    [InlineData(1, -1, "OutboxInitialRetryDelay")]
+    [InlineData(1, 33554432, "OutboxInitialRetryDelay")]
+    public void OutboxStore_RejectsInvalidRetryPolicy(int attempts, int delaySeconds, string setting)
+    {
+        var options = new MiniBusSqlPersistenceOptions
+        {
+            OutboxMaxAttempts = attempts,
+            OutboxInitialRetryDelay = TimeSpan.FromSeconds(delaySeconds)
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            new SqlMiniBusOutboxStore(options, new SqlOutboxOperationSerializer(new RecordingSerializer())));
+
+        Assert.Contains(setting, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void SqlTableNames_BracketQuotesAndEscapesConfiguredIdentifiers()
     {
         var tableNames = new SqlTableNames(new MiniBusSqlPersistenceOptions

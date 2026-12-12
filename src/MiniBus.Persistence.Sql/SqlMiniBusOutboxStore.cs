@@ -5,10 +5,15 @@ namespace MiniBus.Persistence.Sql;
 
 public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusOutboxBatchStore
 {
+    private const int MaxRetryDoublings = 6;
+    private const int MaxInitialDelaySeconds = int.MaxValue >> MaxRetryDoublings;
+
     private readonly MiniBusSqlPersistenceOptions _options;
     private readonly SqlOutboxOperationSerializer _operationSerializer;
     private readonly SqlTableNames _tableNames;
     private readonly int _claimLeaseSeconds;
+    private readonly int _initialRetryDelaySeconds;
+    private readonly int _maxAttempts;
 
     public SqlMiniBusOutboxStore(
         MiniBusSqlPersistenceOptions options,
@@ -18,6 +23,21 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
         _operationSerializer = operationSerializer;
         _tableNames = new SqlTableNames(options);
         _claimLeaseSeconds = GetClaimLeaseSeconds(options);
+
+        if (options.OutboxInitialRetryDelay <= TimeSpan.Zero ||
+            options.OutboxInitialRetryDelay > TimeSpan.FromSeconds(MaxInitialDelaySeconds))
+        {
+            throw new InvalidOperationException(
+                $"OutboxInitialRetryDelay must be positive and at most {MaxInitialDelaySeconds} seconds.");
+        }
+
+        if (options.OutboxMaxAttempts <= 0)
+        {
+            throw new InvalidOperationException("OutboxMaxAttempts must be greater than zero.");
+        }
+
+        _initialRetryDelaySeconds = (int)Math.Ceiling(options.OutboxInitialRetryDelay.TotalSeconds);
+        _maxAttempts = options.OutboxMaxAttempts;
     }
 
     public async Task<IReadOnlyList<MiniBusOutboxStoredOperation>> ClaimPendingAsync(
@@ -63,8 +83,10 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
                 SELECT TOP (@BatchSize) *
                 FROM {_tableNames.Outbox} WITH (UPDLOCK, READPAST, ROWLOCK)
                 WHERE DispatchedUtc IS NULL
+                  AND QuarantinedUtc IS NULL
+                  AND (NextAttemptUtc IS NULL OR NextAttemptUtc <= SYSUTCDATETIME())
                   AND (ClaimedUtc IS NULL OR ClaimedUtc < DATEADD(second, -@ClaimLeaseSeconds, SYSUTCDATETIME()))
-                ORDER BY CreatedUtc, Id
+                ORDER BY COALESCE(NextAttemptUtc, CreatedUtc), Id
             ) AS pending;
             """;
         AddParameter(command, "@BatchSize", batchSize);
@@ -163,7 +185,7 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
     {
         await ExecuteStatusUpdateAsync(
                 operationId,
-                "DispatchedUtc = SYSUTCDATETIME(), ClaimedUtc = NULL, LastError = NULL",
+                "DispatchedUtc = SYSUTCDATETIME(), ClaimedUtc = NULL, LastError = NULL, NextAttemptUtc = NULL",
                 error: null,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -178,7 +200,16 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
 
         await ExecuteStatusUpdateAsync(
                 operationId,
-                "ClaimedUtc = NULL, LastError = @LastError",
+                """
+                ClaimedUtc = NULL,
+                LastError = @LastError,
+                QuarantinedUtc = CASE WHEN AttemptCount >= @MaxAttempts THEN SYSUTCDATETIME() END,
+                NextAttemptUtc = CASE WHEN AttemptCount < @MaxAttempts THEN
+                    DATEADD(second, @InitialDelaySeconds * POWER(2,
+                        CASE WHEN AttemptCount > @MaxDoublings THEN @MaxDoublings ELSE AttemptCount - 1 END),
+                        SYSUTCDATETIME())
+                END
+                """,
                 exception.ToString(),
                 cancellationToken)
             .ConfigureAwait(false);
@@ -201,13 +232,16 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
         command.CommandText = $"""
             UPDATE {_tableNames.Outbox}
             SET {setClause}
-            WHERE Id = @Id;
+            WHERE Id = @Id AND DispatchedUtc IS NULL AND QuarantinedUtc IS NULL;
             """;
         AddParameter(command, "@Id", operationId);
 
         if (error is not null)
         {
             AddParameter(command, "@LastError", error);
+            AddParameter(command, "@MaxAttempts", _maxAttempts);
+            AddParameter(command, "@InitialDelaySeconds", _initialRetryDelaySeconds);
+            AddParameter(command, "@MaxDoublings", MaxRetryDoublings);
         }
 
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

@@ -23,9 +23,12 @@ NuGet restores the scripts with build action `None`. Apply every script from the
 002-outbox-outgoing-message-id.sql
 003-sagas.sql
 004-outbox-correlation-id.sql
+005-outbox-retries.sql
 ```
 
 MiniBus ships explicit scripts instead of applying migrations at runtime. The scripts target the default `MiniBus` schema and table names. If an application configures custom SQL schema or table names, adapt the scripts through the application's normal database deployment process.
+
+Stop old dispatchers before upgrading. Script 005 adds two nullable timestamps and preserves existing rows and attempt counts. Apply it before starting the new dispatchers. Use consistent retry settings across workers. Older dispatchers ignore both timestamps, so reconcile deferred and quarantined operations before rolling back.
 
 Configured SQL schema and table names are treated as identifiers, not SQL fragments. Runtime SQL commands bracket-quote each configured schema/table identifier and escape closing brackets before interpolation. Empty, whitespace-only, and control-character identifiers are rejected.
 
@@ -38,6 +41,8 @@ services.AddMiniBusSqlPersistence(
     {
         options.DispatcherBatchSize = 100;
         options.OutboxClaimLeaseDuration = TimeSpan.FromMinutes(5);
+        options.OutboxInitialRetryDelay = TimeSpan.FromSeconds(30);
+        options.OutboxMaxAttempts = 10;
         options.SagaTableName = "Sagas";
     });
 ```
@@ -142,11 +147,30 @@ Hosted dispatch validates that `PollInterval`, `MaxBatchesPerCycle`, and `Failur
 
 Advanced hosts can replace `ISqlMiniBusOutboxDispatchSignal` before calling `AddMiniBusSqlHostedOutboxDispatch` when they need custom in-process wake-up coordination. Custom signal implementations must treat `Wake` as best-effort and propagate cancellation from `WaitAsync`.
 
+## Retries and quarantine
+
+When decoding or sending an operation fails, SQL records the error, releases the claim and sets `NextAttemptUtc`. The first delay defaults to 30 seconds. It doubles after each subsequent failed attempt up to 64 times the initial delay (32 minutes by default). Set a positive initial delay of at most 33,554,431 seconds. MiniBus rounds fractional seconds up.
+
+The next claim skips deferred rows and orders eligible operations by retry time or original creation time. This gives waiting work a turn even when a whole batch fails and the next poll comes after the retry time. The broker schedule in `DueTime` stays unchanged. A failed batch still ends a bounded drain and an entirely undecodable batch still throws. Continue polling after failures. Hosted `FailureBackoff` controls the worker separately.
+
+`OutboxMaxAttempts` must be positive and includes the initial claim. A failure at or above the limit (default 10) sets `QuarantinedUtc` and clears `NextAttemptUtc`. No dispatcher claims that row automatically. Claims abandoned by a crash count as attempts, but lease expiry still permits recovery. Only a recorded failure triggers quarantine.
+
+Monitor deferred and quarantined operations in SQL. For default names, use this query to inspect up to 100 rows without returning bodies, headers or exception text.
+
+```sql
+SELECT TOP (100) Id, EndpointName, OutgoingMessageId, AttemptCount, NextAttemptUtc, QuarantinedUtc
+FROM MiniBus.Outbox
+WHERE DispatchedUtc IS NULL AND (QuarantinedUtc IS NOT NULL OR NextAttemptUtc IS NOT NULL)
+ORDER BY QuarantinedUtc DESC, NextAttemptUtc, Id;
+```
+
+Inspect `LastError` in a restricted session. Resolve the cause and check for prior broker acceptance before any manual recovery. Preserve the outgoing ID for duplicate detection. Quarantine retains the original row unless an application explicitly enables failed-row cleanup.
+
 ## Operating limits
 
 - Each claim covers the configured outbox table across endpoints. All dispatchers sharing a table need compatible routes, contracts and aliases. Use separate tables or schemas when their routing domains differ.
 - The default batch is 100 operations with a five-minute lease. Sends and status updates run sequentially. Size the lease against the slowest full batch, including transport retries. An expired worker can still update a row after another worker has reclaimed it.
-- Failed operations immediately become eligible again. A batch of permanent failures at the front of the queue can starve newer work. Alert on oldest pending age, repeated attempts and lease expiry. A zero dispatch count alone does not establish an empty outbox.
+- Alert on quarantine, oldest pending age, repeated attempts and lease expiry. A zero dispatch count alone does not establish an empty outbox.
 - Keep the default inbox setting. With `EnableInbox = false`, the processor skips reservation, but SQL commit still inserts an inbox row. A duplicate can execute business code before failing on the key constraint.
 - Schedule `ISqlMiniBusOutboxStore.CleanupAsync` explicitly. Keep inbox entries through the replay window. `FailedOutboxRetention` can delete undispatched rows based on creation time. Leave it unset when failed work must remain recoverable.
 

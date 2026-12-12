@@ -6,6 +6,8 @@ All notable MiniBus package changes should be recorded here before release.
 
 ### Breaking Changes
 
+- Stop old SQL outbox dispatchers and apply all schema scripts through `005-outbox-retries.sql` before deploying new workers. Failed operations now retry with per-row backoff and enter quarantine on a recorded failure at the attempt limit. Configure `OutboxInitialRetryDelay` and `OutboxMaxAttempts` and [monitor quarantined rows](src/MiniBus.Persistence.Sql/README.md#retries-and-quarantine).
+
 - `MiniBusProcessor` now requires a provider that supports `IServiceScopeFactory` when constructed directly. The standard Functions registration already supplies one. Scoped services are shared only within a processing attempt and disposed asynchronously before the next retry or return.
 
 - Event consumers using delayed retries must configure `MapDelayedRetry<TEvent>` with an endpoint-owned queue. The scheduler no longer falls back to the publish topic. Each delayed attempt has its own broker ID and matching `MiniBus.MessageId`. Use `MiniBus.OriginalMessageId` to identify the original inbox entry across attempts.

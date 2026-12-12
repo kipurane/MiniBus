@@ -20,6 +20,10 @@ public sealed class MiniBusSqlPersistenceOptions
 
     public TimeSpan OutboxClaimLeaseDuration { get; set; } = TimeSpan.FromMinutes(5);
 
+    public TimeSpan OutboxInitialRetryDelay { get; set; } = TimeSpan.FromSeconds(30);
+
+    public int OutboxMaxAttempts { get; set; } = 10;
+
     public TimeSpan? InboxRetention { get; set; }
 
     public TimeSpan? DispatchedOutboxRetention { get; set; }
