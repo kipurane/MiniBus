@@ -12,6 +12,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "openspec", "openspec", "{E1
 	ProjectSection(SolutionItems) = preProject
 		openspec\project.md = openspec\project.md
 		openspec\config.yaml = openspec\config.yaml
+		openspec\backlog.md = openspec\backlog.md
 	EndProjectSection
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MiniBus.Core", "src\MiniBus.Core\MiniBus.Core.csproj", "{DC8FD8D2-667E-40A9-8D52-1E8792447820}"
