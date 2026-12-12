@@ -27,7 +27,7 @@ using MiniBus.AzureFunctions.SourceGenerators.Declarations;
         var generated = Assert.Single(result.GeneratedSources, source => source.HintName.EndsWith("Function.g.cs", StringComparison.Ordinal));
         Assert.Contains("namespace MiniBus.AzureFunctions.__Generated", generated.Source);
         Assert.Contains("[global::Microsoft.Azure.Functions.Worker.Function(\"BillingInput\")]", generated.Source);
-        Assert.Contains("[global::Microsoft.Azure.Functions.Worker.ServiceBusTrigger(\"billing-queue\", Connection = \"ServiceBus\")]", generated.Source);
+        Assert.Contains("[global::Microsoft.Azure.Functions.Worker.ServiceBusTrigger(\"billing-queue\", Connection = \"ServiceBus\", AutoCompleteMessages = false)]", generated.Source);
         Assert.Contains("global::Azure.Messaging.ServiceBus.ServiceBusReceivedMessage message", generated.Source);
         Assert.Contains("global::Microsoft.Azure.Functions.Worker.ServiceBusMessageActions actions", generated.Source);
         Assert.Contains("return _processor.ProcessAsync(message, actions, cancellationToken);", generated.Source);
@@ -49,7 +49,7 @@ using MiniBus.AzureFunctions.SourceGenerators.Declarations;
         Assert.Empty(result.Diagnostics);
         var generated = Assert.Single(result.GeneratedSources, source => source.HintName.EndsWith("Function.g.cs", StringComparison.Ordinal));
         Assert.Contains("[global::Microsoft.Azure.Functions.Worker.Function(\"BillingEvents\")]", generated.Source);
-        Assert.Contains("[global::Microsoft.Azure.Functions.Worker.ServiceBusTrigger(\"domain-events\", \"billing\", Connection = \"ServiceBus\")]", generated.Source);
+        Assert.Contains("[global::Microsoft.Azure.Functions.Worker.ServiceBusTrigger(\"domain-events\", \"billing\", Connection = \"ServiceBus\", AutoCompleteMessages = false)]", generated.Source);
         Assert.Contains("return _processor.ProcessAsync(message, actions, cancellationToken);", generated.Source);
     }
 
@@ -68,7 +68,7 @@ using Q = MiniBus.AzureFunctions.SourceGenerators.Declarations.MiniBusSourceGene
         Assert.Empty(result.Diagnostics);
         var generated = Assert.Single(result.GeneratedSources, source => source.HintName.EndsWith("Function.g.cs", StringComparison.Ordinal));
         Assert.Contains("[global::Microsoft.Azure.Functions.Worker.Function(\"BillingInput\")]", generated.Source);
-        Assert.Contains("[global::Microsoft.Azure.Functions.Worker.ServiceBusTrigger(\"billing-queue\", Connection = \"ServiceBus\")]", generated.Source);
+        Assert.Contains("[global::Microsoft.Azure.Functions.Worker.ServiceBusTrigger(\"billing-queue\", Connection = \"ServiceBus\", AutoCompleteMessages = false)]", generated.Source);
     }
 
     [Fact]
@@ -86,7 +86,7 @@ using MiniBus.AzureFunctions.SourceGenerators.Declarations;
         Assert.Empty(result.Diagnostics);
         var generated = Assert.Single(result.GeneratedSources, source => source.HintName.EndsWith("Function.g.cs", StringComparison.Ordinal));
         Assert.Contains("[global::Microsoft.Azure.Functions.Worker.Function(\"BillingInput\")]", generated.Source);
-        Assert.Contains("[global::Microsoft.Azure.Functions.Worker.ServiceBusTrigger(\"billing-queue\", Connection = \"ServiceBus\")]", generated.Source);
+        Assert.Contains("[global::Microsoft.Azure.Functions.Worker.ServiceBusTrigger(\"billing-queue\", Connection = \"ServiceBus\", AutoCompleteMessages = false)]", generated.Source);
     }
 
     [Fact]
@@ -142,7 +142,7 @@ internal static class Constants
 
         Assert.Empty(result.Diagnostics);
         var generated = Assert.Single(result.GeneratedSources, source => source.HintName.EndsWith("Function.g.cs", StringComparison.Ordinal));
-        Assert.Contains("[global::Microsoft.Azure.Functions.Worker.ServiceBusTrigger(\"billing-queue\", Connection = \"ServiceBus\")]", generated.Source);
+        Assert.Contains("[global::Microsoft.Azure.Functions.Worker.ServiceBusTrigger(\"billing-queue\", Connection = \"ServiceBus\", AutoCompleteMessages = false)]", generated.Source);
     }
 
     [Fact]

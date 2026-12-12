@@ -375,6 +375,7 @@ public sealed class MiniBusProcessorTests
             [MiniBusHeaderNames.CausationId] = "causation-1"
         }), new RecordingMessageActions());
 
+        AssertOperations(metrics, ("complete", "completed"));
         var attempts = Assert.Single(metrics.Measurements, measurement =>
             measurement.InstrumentName == MiniBusProcessingMetrics.ProcessingAttemptsInstrumentName);
         Assert.Equal(1L, attempts.Value);
@@ -1769,6 +1770,159 @@ public sealed class MiniBusProcessorTests
         Assert.Null(actions.DeadLetteredMessage);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProcessAsync_CompletionFailureDoesNotRepeatSuccessfulProcessing(bool lockLost)
+    {
+        using var metrics = new RecordingMeterListener(MiniBusProcessingMetrics.MeterName);
+        using var activities = new RecordingActivityListener();
+        var logs = new RecordingLoggerFactory();
+        Exception error = lockLost
+            ? new ServiceBusException("Lock lost", ServiceBusFailureReason.MessageLockLost)
+            : new TimeoutException("Completion timed out");
+        var actions = new RecordingMessageActions { OnSettlement = () => Task.FromException(error) };
+        var recorder = new HandlerRecorder();
+        var audit = new RecordingAuditWriter();
+        var sender = new RecordingSender();
+        var processor = CreateProcessor(new RecordingSerializer(new TestCommand(Guid.NewGuid())), services =>
+        {
+            services.AddSingleton<ILoggerFactory>(logs);
+            services.AddSingleton(recorder);
+            services.AddSingleton<IHandleMessages<TestCommand>, RecordingCommandHandler>();
+            services.AddSingleton<IMiniBusAuditWriter>(audit);
+            RegisterTransport(services, sender, routes => routes.MapCommand<TestCommand>("billing-queue"));
+        }, options =>
+        {
+            options.Recoverability.ImmediateRetries = 1;
+            options.Recoverability.DelayedRetries.Add(TimeSpan.FromSeconds(10));
+        });
+        var message = CreateMessage(new Dictionary<string, object>
+        {
+            [MiniBusHeaderNames.MessageType] = typeof(TestCommand).AssemblyQualifiedName!
+        });
+
+        var actual = await Record.ExceptionAsync(() => processor.ProcessAsync(message, actions));
+
+        Assert.Single(recorder.Invocations);
+        Assert.Same(error, actual);
+        Assert.Equal(1, actions.SettlementAttempts);
+        Assert.Same(message, actions.CompletedMessage);
+        Assert.Null(actions.DeadLetteredMessage);
+        Assert.Empty(sender.Schedules);
+        Assert.Equal(MiniBusAuditProcessingOutcome.Completed, Assert.Single(audit.Records).Outcome);
+
+        AssertOperations(metrics, ("audit", "completed"), ("complete", "failed"));
+        AssertFailedAttempt(metrics);
+        Assert.DoesNotContain(metrics.Measurements, m => m.InstrumentName == "minibus.processing.retries");
+        var failure = Assert.Single(logs.Entries, entry => entry.EventId == MiniBusProcessingLogEvents.ProcessingFailed);
+        Assert.Equal("completed", failure.State["AuditOutcome"]);
+        Assert.Equal("complete", failure.State["SettlementOperation"]);
+        Assert.Equal("failed", failure.State["SettlementOutcome"]);
+        Assert.DoesNotContain(logs.Entries, entry => entry.EventId == MiniBusProcessingLogEvents.ProcessingCompleted);
+        var activity = Assert.Single(activities.Activities);
+        Assert.Equal(ActivityStatusCode.Error, activity.Status);
+        Assert.Equal("completed", GetTag(activity, "minibus.audit_outcome"));
+        Assert.Equal("complete", GetTag(activity, "minibus.settlement_operation"));
+        Assert.Equal("failed", GetTag(activity, "minibus.settlement_outcome"));
+    }
+
+    [Theory]
+    [InlineData(MiniBusAuditProcessingOutcome.SkippedDuplicate)]
+    [InlineData(MiniBusAuditProcessingOutcome.DelayedRetryScheduled)]
+    [InlineData(MiniBusAuditProcessingOutcome.DeadLettered)]
+    public async Task ProcessAsync_SettlementFailurePreservesDecisionWithoutRetry(MiniBusAuditProcessingOutcome outcome)
+    {
+        using var metrics = new RecordingMeterListener(MiniBusProcessingMetrics.MeterName);
+        var audit = new RecordingAuditWriter();
+        var recorder = new HandlerRecorder();
+        var sender = new RecordingSender();
+        var error = new TimeoutException();
+        var actions = new RecordingMessageActions { OnSettlement = () => Task.FromException(error) };
+        var processor = CreateProcessor(new RecordingSerializer(new TestCommand(Guid.NewGuid())), services =>
+        {
+            services.AddSingleton<IMiniBusAuditWriter>(audit);
+            services.AddSingleton(recorder);
+            services.AddSingleton<IHandleMessages<TestCommand>, RecordingThenThrowingCommandHandler>();
+            RegisterTransport(services, sender, routes => routes.MapCommand<TestCommand>("billing-queue"));
+            if (outcome == MiniBusAuditProcessingOutcome.SkippedDuplicate)
+            {
+                var session = new RecordingPersistenceSession { IsProcessed = true };
+                services.AddSingleton<IMiniBusPersistenceSessionFactory>(new RecordingPersistenceSessionFactory(session));
+            }
+        }, options =>
+        {
+            if (outcome == MiniBusAuditProcessingOutcome.DelayedRetryScheduled)
+            {
+                options.Recoverability.DelayedRetries.Add(TimeSpan.FromSeconds(10));
+            }
+        });
+        var message = CreateMessage(new Dictionary<string, object>
+        {
+            [MiniBusHeaderNames.MessageType] = typeof(TestCommand).AssemblyQualifiedName!
+        });
+
+        Assert.Same(error, await Assert.ThrowsAsync<TimeoutException>(() => processor.ProcessAsync(message, actions)));
+
+        Assert.Equal(outcome, Assert.Single(audit.Records).Outcome);
+        Assert.Equal(1, actions.SettlementAttempts);
+        Assert.Equal(outcome == MiniBusAuditProcessingOutcome.SkippedDuplicate ? 0 : 1, recorder.Invocations.Count);
+        var delayed = outcome == MiniBusAuditProcessingOutcome.DelayedRetryScheduled;
+        Assert.Equal(delayed ? 1 : 0, sender.Schedules.Count);
+        Assert.Equal(delayed ? 1 : 0, metrics.Measurements.Count(m => m.InstrumentName == "minibus.processing.retries"));
+        Assert.DoesNotContain(metrics.Measurements, m => m.InstrumentName == "minibus.processing.dead_letters");
+        var operation = outcome == MiniBusAuditProcessingOutcome.DeadLettered ? "dead-letter" : "complete";
+        AssertOperations(metrics, ("audit", "completed"), (operation, "failed"));
+        AssertFailedAttempt(metrics);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_CancellationDuringCompletionPropagatesOnce()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var actions = new RecordingMessageActions
+        {
+            OnSettlement = () =>
+            {
+                cancellation.Cancel();
+                return Task.FromCanceled(cancellation.Token);
+            }
+        };
+        var processor = CreateProcessor(new RecordingSerializer(new TestCommand(Guid.NewGuid())),
+            configureOptions: options => options.Recoverability.ImmediateRetries = 1);
+        var message = CreateMessage(new Dictionary<string, object>
+        {
+            [MiniBusHeaderNames.MessageType] = typeof(TestCommand).AssemblyQualifiedName!
+        });
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => processor.ProcessAsync(message, actions, cancellation.Token));
+
+        Assert.Equal(cancellation.Token, error.CancellationToken);
+        Assert.Equal(1, actions.SettlementAttempts);
+        Assert.Null(actions.DeadLetteredMessage);
+    }
+
+    private static void AssertOperations(RecordingMeterListener metrics, params (string Operation, string Outcome)[] expected)
+    {
+        var operations = metrics.Measurements.Where(m => m.InstrumentName == "minibus.processing.operations");
+        Assert.Equal(expected, operations.Select(m =>
+        {
+            Assert.Equal("{operation}", m.Unit);
+            Assert.Equal(1L, m.Value);
+            return ((string)m.Tags["minibus.operation"]!, (string)m.Tags["minibus.operation_outcome"]!);
+        }));
+    }
+
+    private static void AssertFailedAttempt(RecordingMeterListener metrics)
+    {
+        foreach (var name in new[] { "minibus.processing.attempts", "minibus.processing.duration", "minibus.processing.failures" })
+        {
+            var measurement = Assert.Single(metrics.Measurements, m => m.InstrumentName == name);
+            Assert.Equal("failed", measurement.Tags["minibus.processing_outcome"]);
+        }
+    }
+
     [Fact]
     public async Task ProcessAsync_WithAuditWriterAuditsSuccessBeforeCompletion()
     {
@@ -1815,6 +1969,7 @@ public sealed class MiniBusProcessorTests
     [Fact]
     public async Task ProcessAsync_WithoutSettlementWithAuditWriterAuditsSuccess()
     {
+        using var metrics = new RecordingMeterListener(MiniBusProcessingMetrics.MeterName);
         var recorder = new HandlerRecorder();
         var auditWriter = new RecordingAuditWriter();
         var processor = CreateProcessor(new RecordingSerializer(new TestCommand(Guid.NewGuid())), services =>
@@ -1835,6 +1990,7 @@ public sealed class MiniBusProcessorTests
         var record = Assert.Single(auditWriter.Records);
         Assert.Equal(MiniBusAuditProcessingOutcome.Completed, record.Outcome);
         Assert.Equal("message-1", record.MessageId);
+        AssertOperations(metrics, ("audit", "completed"));
     }
 
     [Fact]
@@ -1959,6 +2115,7 @@ public sealed class MiniBusProcessorTests
     [Fact]
     public async Task ProcessAsync_WithAuditFailureDoesNotSettleMessage()
     {
+        using var metrics = new RecordingMeterListener(MiniBusProcessingMetrics.MeterName);
         var auditWriter = new RecordingAuditWriter
         {
             Exception = new InvalidOperationException("audit failed")
@@ -1982,6 +2139,8 @@ public sealed class MiniBusProcessorTests
         Assert.Equal("audit failed", exception.InnerException?.Message);
         Assert.Null(actions.CompletedMessage);
         Assert.Null(actions.DeadLetteredMessage);
+        AssertOperations(metrics, ("audit", "failed"));
+        AssertFailedAttempt(metrics);
     }
 
     [Fact]
@@ -2410,6 +2569,10 @@ public sealed class MiniBusProcessorTests
 
     private sealed class RecordingMessageActions : IMiniBusMessageActions
     {
+        public Func<Task>? OnSettlement { get; init; }
+
+        public int SettlementAttempts { get; private set; }
+
         public ServiceBusReceivedMessage? CompletedMessage { get; private set; }
 
         public ServiceBusReceivedMessage? DeadLetteredMessage { get; private set; }
@@ -2421,7 +2584,8 @@ public sealed class MiniBusProcessorTests
         public Task CompleteMessageAsync(ServiceBusReceivedMessage message, CancellationToken cancellationToken = default)
         {
             CompletedMessage = message;
-            return Task.CompletedTask;
+            SettlementAttempts++;
+            return OnSettlement?.Invoke() ?? Task.CompletedTask;
         }
 
         public Task DeadLetterMessageAsync(
@@ -2433,7 +2597,8 @@ public sealed class MiniBusProcessorTests
             DeadLetteredMessage = message;
             DeadLetterReason = deadLetterReason;
             DeadLetterDescription = deadLetterErrorDescription;
-            return Task.CompletedTask;
+            SettlementAttempts++;
+            return OnSettlement?.Invoke() ?? Task.CompletedTask;
         }
     }
 

@@ -14,6 +14,9 @@ internal static class MiniBusProcessingLogProperties
     public const string SagaType = nameof(SagaType);
     public const string SagaCorrelationId = nameof(SagaCorrelationId);
     public const string ProcessingOutcome = nameof(ProcessingOutcome);
+    public const string AuditOutcome = nameof(AuditOutcome);
+    public const string SettlementOperation = nameof(SettlementOperation);
+    public const string SettlementOutcome = nameof(SettlementOutcome);
     public const string OutboxOperationCount = nameof(OutboxOperationCount);
     public const string DeadLetterReason = nameof(DeadLetterReason);
     public const string DeadLetterDescription = nameof(DeadLetterDescription);

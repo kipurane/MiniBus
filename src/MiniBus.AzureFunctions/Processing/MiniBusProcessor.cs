@@ -60,7 +60,7 @@ public sealed class MiniBusProcessor
     {
         ArgumentNullException.ThrowIfNull(message);
         var context = new MiniBusProcessingContext(message, _options);
-        return ProcessWithoutSettlementAsync(context, cancellationToken);
+        return ProcessAsync(context, cancellationToken);
     }
 
     public Task ProcessAsync(
@@ -80,97 +80,34 @@ public sealed class MiniBusProcessor
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(actions);
 
-        var context = new MiniBusProcessingContext(message, _options, actions);
+        await ProcessAsync(new MiniBusProcessingContext(message, _options, actions), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task ProcessAsync(MiniBusProcessingContext context, CancellationToken cancellationToken)
+    {
         await LoadReceivedMessageHeadersAsync(context, cancellationToken).ConfigureAwait(false);
 
-        // Immediate retries stay in this invocation; delayed retry, dead-letter, propagate, and success paths return or throw.
         while (true)
         {
             using var processingScope = _diagnostics.BeginAttempt(context);
             try
             {
-                await _pipeline.InvokeAsync(context, cancellationToken).ConfigureAwait(false);
+                var decision = await InvokePipelineAsync(context, cancellationToken).ConfigureAwait(false);
+                if (decision is { Kind: RecoverabilityDecisionKind.ImmediateRetry })
+                {
+                    _diagnostics.ProcessingRetried(context, decision.Exception);
+                    context = new MiniBusProcessingContext(context.Message, _options, context.Actions)
+                    {
+                        Headers = decision.Headers,
+                        RecoverabilityDecision = decision
+                    };
+                    continue;
+                }
 
-                context.SettlementDecision = MiniBusSettlementDecision.Complete();
-                _diagnostics.ProcessingSucceeded(context);
-                await AuditAsync(
-                        context,
-                        context.IsShortCircuited
-                            ? MiniBusAuditProcessingOutcome.SkippedDuplicate
-                            : MiniBusAuditProcessingOutcome.Completed,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-                await ApplySettlementAsync(context, cancellationToken).ConfigureAwait(false);
+                await FinishAttemptAsync(context, decision, cancellationToken).ConfigureAwait(false);
                 return;
             }
-            catch (Exception exception) when (IsRecoverableProcessingException(exception, cancellationToken))
-            {
-                var decision = _recoverabilityDecisionMaker.Decide(
-                    context.Headers,
-                    _options.Recoverability,
-                    exception,
-                    message.MessageId);
-
-                context.Headers = decision.Headers;
-                context.RecoverabilityDecision = decision;
-
-                switch (decision.Kind)
-                {
-                    case RecoverabilityDecisionKind.ImmediateRetry:
-                        _diagnostics.ProcessingRetried(context, exception);
-                        context = new MiniBusProcessingContext(message, _options, actions)
-                        {
-                            Headers = decision.Headers,
-                            RecoverabilityDecision = decision
-                        };
-                        continue;
-                    case RecoverabilityDecisionKind.DelayedRetry:
-                        context.SettlementDecision = MiniBusSettlementDecision.DelayedRetry();
-                        try
-                        {
-                            await _delayedRetryScheduler.ScheduleAsync(context, decision, cancellationToken)
-                                .ConfigureAwait(false);
-                        }
-                        catch (Exception ex) when (IsNotCallerRequestedCancellation(ex, cancellationToken))
-                        {
-                            _diagnostics.ProcessingFailed(context, ex);
-                            throw;
-                        }
-
-                        context.SettlementDecision = MiniBusSettlementDecision.Complete();
-                        _diagnostics.ProcessingDelayedRetryScheduled(context);
-                        await AuditAsync(
-                                context,
-                                MiniBusAuditProcessingOutcome.DelayedRetryScheduled,
-                                cancellationToken)
-                            .ConfigureAwait(false);
-                        await ApplySettlementAsync(context, cancellationToken).ConfigureAwait(false);
-                        return;
-                    case RecoverabilityDecisionKind.DeadLetter:
-                        context.SettlementDecision = MiniBusSettlementDecision.DeadLetter(
-                            decision.DeadLetterReason ?? RecoverabilityDecisionMaker.RetriesExhaustedDeadLetterReason,
-                            decision.DeadLetterDescription);
-                        _diagnostics.ProcessingDeadLettered(
-                            context,
-                            context.SettlementDecision.DeadLetterReason,
-                            context.SettlementDecision.DeadLetterDescription);
-                        await AuditAsync(
-                                context,
-                                MiniBusAuditProcessingOutcome.DeadLettered,
-                                cancellationToken,
-                                context.SettlementDecision.DeadLetterReason,
-                                context.SettlementDecision.DeadLetterDescription)
-                            .ConfigureAwait(false);
-                        await ApplySettlementAsync(context, cancellationToken).ConfigureAwait(false);
-                        return;
-                    case RecoverabilityDecisionKind.Propagate:
-                    default:
-                        _diagnostics.ProcessingFailed(context, exception);
-                        throw;
-                }
-            }
-            // Exceptions rethrown from the recoverability catch above do not flow into sibling catches on this try.
-            // This catch therefore only handles failures from the main processing body that were not already logged.
             catch (Exception exception) when (IsNotCallerRequestedCancellation(exception, cancellationToken))
             {
                 _diagnostics.ProcessingFailed(context, exception);
@@ -179,29 +116,82 @@ public sealed class MiniBusProcessor
         }
     }
 
-    private async Task ProcessWithoutSettlementAsync(
+    private async Task<RecoverabilityDecision?> InvokePipelineAsync(
         MiniBusProcessingContext context,
         CancellationToken cancellationToken)
     {
-        await LoadReceivedMessageHeadersAsync(context, cancellationToken).ConfigureAwait(false);
-
-        using var processingScope = _diagnostics.BeginAttempt(context);
+        // Only pipeline failures can repeat business work. Settlement may have succeeded at the broker.
         try
         {
             await _pipeline.InvokeAsync(context, cancellationToken).ConfigureAwait(false);
-            _diagnostics.ProcessingSucceeded(context);
-            await AuditAsync(
-                    context,
-                    context.IsShortCircuited
-                        ? MiniBusAuditProcessingOutcome.SkippedDuplicate
-                        : MiniBusAuditProcessingOutcome.Completed,
-                    cancellationToken)
-                .ConfigureAwait(false);
+            return null;
         }
-        catch (Exception exception) when (IsNotCallerRequestedCancellation(exception, cancellationToken))
+        catch (Exception exception) when (context.Actions is not null &&
+                                          IsRecoverableProcessingException(exception, cancellationToken))
         {
-            _diagnostics.ProcessingFailed(context, exception);
-            throw;
+            var decision = _recoverabilityDecisionMaker.Decide(
+                context.Headers, _options.Recoverability, exception, context.Message.MessageId);
+            context.Headers = decision.Headers;
+            context.RecoverabilityDecision = decision;
+            if (decision.Kind == RecoverabilityDecisionKind.Propagate)
+            {
+                throw;
+            }
+
+            return decision;
+        }
+    }
+
+    private async Task FinishAttemptAsync(
+        MiniBusProcessingContext context,
+        RecoverabilityDecision? decision,
+        CancellationToken cancellationToken)
+    {
+        MiniBusAuditProcessingOutcome outcome;
+        switch (decision?.Kind)
+        {
+            case RecoverabilityDecisionKind.DelayedRetry:
+                context.SettlementDecision = MiniBusSettlementDecision.DelayedRetry();
+                await _delayedRetryScheduler.ScheduleAsync(context, decision, cancellationToken).ConfigureAwait(false);
+                _diagnostics.CountScheduledRetry(context);
+                context.SettlementDecision = MiniBusSettlementDecision.Complete();
+                outcome = MiniBusAuditProcessingOutcome.DelayedRetryScheduled;
+                break;
+            case RecoverabilityDecisionKind.DeadLetter:
+                context.SettlementDecision = MiniBusSettlementDecision.DeadLetter(
+                    decision.DeadLetterReason ?? RecoverabilityDecisionMaker.RetriesExhaustedDeadLetterReason,
+                    decision.DeadLetterDescription);
+                outcome = MiniBusAuditProcessingOutcome.DeadLettered;
+                break;
+            case null:
+                if (context.Actions is not null)
+                {
+                    context.SettlementDecision = MiniBusSettlementDecision.Complete();
+                }
+
+                outcome = context.IsShortCircuited
+                    ? MiniBusAuditProcessingOutcome.SkippedDuplicate
+                    : MiniBusAuditProcessingOutcome.Completed;
+                break;
+            default:
+                throw new InvalidOperationException($"Unexpected recovery decision: {decision.Kind}.");
+        }
+
+        await AuditAsync(context, outcome, cancellationToken).ConfigureAwait(false);
+        await ApplySettlementAsync(context, cancellationToken).ConfigureAwait(false);
+
+        switch (outcome)
+        {
+            case MiniBusAuditProcessingOutcome.DelayedRetryScheduled:
+                _diagnostics.ProcessingDelayedRetryScheduled(context);
+                break;
+            case MiniBusAuditProcessingOutcome.DeadLettered:
+                _diagnostics.ProcessingDeadLettered(
+                    context, context.SettlementDecision.DeadLetterReason, context.SettlementDecision.DeadLetterDescription);
+                break;
+            default:
+                _diagnostics.ProcessingSucceeded(context);
+                break;
         }
     }
 
@@ -234,7 +224,7 @@ public sealed class MiniBusProcessor
         return ReceivedMessageHeadersBehavior.InvokeAsync(context, NoopProcessingDelegate, cancellationToken);
     }
 
-    private static async Task ApplySettlementAsync(
+    private async Task ApplySettlementAsync(
         MiniBusProcessingContext context,
         CancellationToken cancellationToken)
     {
@@ -243,34 +233,39 @@ public sealed class MiniBusProcessor
             return;
         }
 
-        switch (context.SettlementDecision.Kind)
+        var settlement = context.SettlementDecision;
+        try
         {
-            case MiniBusSettlementDecisionKind.Complete:
-                await context.Actions.CompleteMessageAsync(context.Message, cancellationToken).ConfigureAwait(false);
-                return;
-            case MiniBusSettlementDecisionKind.DeadLetter:
-                await context.Actions
-                    .DeadLetterMessageAsync(
-                        context.Message,
-                        context.SettlementDecision.DeadLetterReason ??
-                        RecoverabilityDecisionMaker.RetriesExhaustedDeadLetterReason,
-                        context.SettlementDecision.DeadLetterDescription,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-                return;
-            case MiniBusSettlementDecisionKind.None:
-            case MiniBusSettlementDecisionKind.DelayedRetry:
-            default:
-                return;
+            switch (settlement.Kind)
+            {
+                case MiniBusSettlementDecisionKind.Complete:
+                    await context.Actions.CompleteMessageAsync(context.Message, cancellationToken).ConfigureAwait(false);
+                    break;
+                case MiniBusSettlementDecisionKind.DeadLetter:
+                    await context.Actions.DeadLetterMessageAsync(
+                            context.Message,
+                            settlement.DeadLetterReason ?? RecoverabilityDecisionMaker.RetriesExhaustedDeadLetterReason,
+                            settlement.DeadLetterDescription,
+                            cancellationToken)
+                        .ConfigureAwait(false);
+                    break;
+                default:
+                    return;
+            }
         }
+        catch (Exception exception) when (IsNotCallerRequestedCancellation(exception, cancellationToken))
+        {
+            _diagnostics.SettlementFinished(context, succeeded: false);
+            throw;
+        }
+
+        _diagnostics.SettlementFinished(context, succeeded: true);
     }
 
     private async Task AuditAsync(
         MiniBusProcessingContext context,
         MiniBusAuditProcessingOutcome outcome,
-        CancellationToken cancellationToken,
-        string? deadLetterReason = null,
-        string? deadLetterDescription = null)
+        CancellationToken cancellationToken)
     {
         var auditWriter = _serviceProvider.GetService<IMiniBusAuditWriter>();
         if (auditWriter is null)
@@ -286,15 +281,18 @@ public sealed class MiniBusProcessor
                 outcome,
                 context.Options.Audit.AuditIdFactory(),
                 context.Options.Audit.UtcNowProvider(),
-                deadLetterReason,
-                deadLetterDescription);
+                context.SettlementDecision.DeadLetterReason,
+                context.SettlementDecision.DeadLetterDescription);
 
             await auditWriter.WriteAsync(record, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsNotCallerRequestedCancellation(exception, cancellationToken))
         {
+            _diagnostics.AuditFinished(context, succeeded: false);
             throw new MiniBusAuditWriteException("MiniBus audit write failed.", exception);
         }
+
+        _diagnostics.AuditFinished(context, succeeded: true);
     }
 
     private static bool IsNotCallerRequestedCancellation(

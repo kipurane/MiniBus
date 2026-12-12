@@ -15,6 +15,7 @@ internal sealed class MiniBusProcessingMetrics
 
     // Stable instrument names, units, descriptions, and tag names are observability contracts.
     public const string ProcessingAttemptsInstrumentName = "minibus.processing.attempts";
+    public const string ProcessingOperationsInstrumentName = "minibus.processing.operations";
     public const string ProcessingDurationInstrumentName = "minibus.processing.duration";
     public const string ProcessingRetriesInstrumentName = "minibus.processing.retries";
     public const string ProcessingDeadLettersInstrumentName = "minibus.processing.dead_letters";
@@ -43,6 +44,11 @@ internal sealed class MiniBusProcessingMetrics
         ProcessingAttemptsInstrumentName,
         AttemptsUnit,
         "Number of MiniBus processing attempts.");
+
+    private static readonly Counter<long> ProcessingOperations = Meter.CreateCounter<long>(
+        ProcessingOperationsInstrumentName,
+        "{operation}",
+        "Number of MiniBus audit and settlement operations.");
 
     private static readonly Histogram<double> ProcessingDuration = Meter.CreateHistogram<double>(
         ProcessingDurationInstrumentName,
@@ -94,6 +100,17 @@ internal sealed class MiniBusProcessingMetrics
         return new MiniBusProcessingMetricAttempt(Stopwatch.GetTimestamp());
     }
 
+    public void OperationFinished(MiniBusProcessingContext context, string operation, string outcome)
+    {
+        if (ProcessingOperations.Enabled)
+        {
+            var tags = CreateBaseTags(context);
+            tags.Add(MiniBusProcessingMetricTags.MiniBusOperation, operation);
+            tags.Add(MiniBusProcessingMetricTags.MiniBusOperationOutcome, outcome);
+            ProcessingOperations.Add(1, tags);
+        }
+    }
+
     public void ProcessingCompleted(MiniBusProcessingContext context)
     {
         RecordProcessing(context, MiniBusProcessingOutcomes.Completed);
@@ -124,7 +141,10 @@ internal sealed class MiniBusProcessingMetrics
     public void ProcessingDelayedRetryScheduled(MiniBusProcessingContext context)
     {
         RecordProcessing(context, MiniBusProcessingOutcomes.DelayedRetryScheduled);
+    }
 
+    public void CountScheduledRetry(MiniBusProcessingContext context)
+    {
         if (ProcessingRetries.Enabled)
         {
             ProcessingRetries.Add(

@@ -18,7 +18,8 @@ public sealed class BillingEventsFunction
         [ServiceBusTrigger(
             BillingTopology.EventsTopic,
             BillingTopology.BillingSubscription,
-            Connection = BillingTopology.ServiceBusConnectionSetting)]
+            Connection = BillingTopology.ServiceBusConnectionSetting,
+            AutoCompleteMessages = false)]
         ServiceBusReceivedMessage message,
         ServiceBusMessageActions actions,
         CancellationToken cancellationToken)

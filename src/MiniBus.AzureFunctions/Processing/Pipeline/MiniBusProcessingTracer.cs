@@ -163,6 +163,9 @@ internal sealed class MiniBusProcessingTracer
         }
 
         AddEnrichedTags(activity, context);
+        AddIfNotEmpty(activity, MiniBusProcessingTraceTags.MiniBusAuditOutcome, context.AuditOutcome);
+        AddIfNotEmpty(activity, MiniBusProcessingTraceTags.MiniBusSettlementOperation, context.SettlementOperation);
+        AddIfNotEmpty(activity, MiniBusProcessingTraceTags.MiniBusSettlementOutcome, context.SettlementOutcome);
         activity.SetTag(MiniBusProcessingTraceTags.MiniBusProcessingOutcome, outcome);
     }
 

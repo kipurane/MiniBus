@@ -15,7 +15,7 @@ public sealed class StarterInputFunction
 
     [Function("StarterInput")]
     public Task Run(
-        [ServiceBusTrigger(StarterTopology.InputQueue, Connection = StarterTopology.ServiceBusConnectionSetting)]
+        [ServiceBusTrigger(StarterTopology.InputQueue, Connection = StarterTopology.ServiceBusConnectionSetting, AutoCompleteMessages = false)]
         ServiceBusReceivedMessage message,
         ServiceBusMessageActions actions,
         CancellationToken cancellationToken)

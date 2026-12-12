@@ -120,6 +120,12 @@ The default local connection string lives in `local.settings.json`:
 
 Set the `ServiceBus` environment variable before the seed command when it should send to another Service Bus connection string.
 
+### Verify manual settlement
+
+With the local emulator ready, start Billing with `AzureFunctionsJobHost__logging__logLevel__default=Debug func start` in the sample directory. Check the per-function overrides for `BillingInput` and `BillingEvents`. Both should set `AutoCompleteMessages` to false even when the host default is true.
+
+Seed one invoice with SQL disabled. For each trigger, check for one `CompleteAsync start` and matching `CompleteAsync done` followed by a successful function result. Use debug logging only for the local check because the output can include message and lock identifiers.
+
 ## Emulator Topology
 
 The emulator config and `BillingTopology` agree on these entities:

@@ -26,6 +26,7 @@ public sealed class AzureFunctionsProjectTemplateTests
 
         var wrapper = File.ReadAllText(Path.Combine(templateRoot, "StarterInputFunction.cs"));
         Assert.Contains("ServiceBusTrigger", wrapper, StringComparison.Ordinal);
+        Assert.Contains("AutoCompleteMessages = false", wrapper, StringComparison.Ordinal);
         Assert.Contains("_processor.ProcessAsync(message, actions, cancellationToken)", wrapper, StringComparison.Ordinal);
 
         var settings = File.ReadAllText(Path.Combine(templateRoot, "local.settings.json"));

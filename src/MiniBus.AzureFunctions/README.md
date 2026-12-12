@@ -38,7 +38,7 @@ The overload with message actions applies the configured retry policy and settle
 
 ## Generated wrappers
 
-The current generator, starter template and sample bindings omit the explicit `AutoCompleteMessages = false` setting. Verify the effective binding in the deployed host. Use the manual example above to set it directly.
+Generated queue and topic subscription wrappers, the starter template and sample apps set `AutoCompleteMessages = false` on each trigger. Rebuild apps that use the generator and check existing manual wrappers, including those created with earlier templates.
 
 `MiniBus.AzureFunctions.SourceGenerators` can generate the same thin wrapper shape from assembly-level declarations in the Function App project. The declaration attributes live in the reserved `MiniBus.AzureFunctions.SourceGenerators.Declarations` namespace and require explicit trigger metadata; there are no optional generated type-name overrides in this version.
 
@@ -83,7 +83,13 @@ Each `Send`, `Publish` or `Schedule` through the handler context creates a new m
 
 The adapter excludes the incoming message and original IDs, type and content metadata, and the reserved `MiniBus.Retry.*`, `MiniBus.Exception.*` and `MiniBus.ClaimCheck.*` headers from new operations. The transport prepares the outgoing type and body independently. This applies to newly created operations. Existing queued messages and stored outbox rows retain their recorded headers.
 
-**Retry caveats.** A scheduled copy currently reuses the message ID. [Broker duplicate detection](https://learn.microsoft.com/en-us/azure/service-bus-messaging/duplicate-detection) can suppress that copy inside the deduplication window. A mapped event can be retried through its publish topic and reach other matching subscriptions. Verify these paths before enabling delayed retries. Completion errors can also re-enter processing. Keep external effects idempotent.
+**Retry caveats.** A scheduled copy currently reuses the message ID. [Broker duplicate detection](https://learn.microsoft.com/en-us/azure/service-bus-messaging/duplicate-detection) can suppress that copy inside the deduplication window. A mapped event can be retried through its publish topic and reach other matching subscriptions. Verify these paths before enabling delayed retries.
+
+### Settlement failures
+
+MiniBus applies recoverability to processing errors. After a successful attempt, a duplicate skip or a recovery decision, MiniBus writes any configured audit record before attempting settlement. An audit failure prevents settlement. A completion or dead-letter error propagates to the host without another handler invocation, retry copy or settlement attempt in that invocation.
+
+The audit record describes the decision made before settlement. A timeout can leave the broker outcome unknown. A delayed copy may already exist, and the original message may be redelivered. Use an inbox and keep downstream effects idempotent.
 
 The adapter is normally paired with Azure Service Bus transport registrations:
 
@@ -157,6 +163,7 @@ The stable processing Meter name is `MiniBus.Processing`. SQL outbox dispatch me
 Processing instruments:
 
 - `minibus.processing.attempts` with unit `{attempt}`
+- `minibus.processing.operations` with unit `{operation}`
 - `minibus.processing.duration` with unit `s`
 - `minibus.processing.retries` with unit `{retry}`
 - `minibus.processing.dead_letters` with unit `{message}`
@@ -165,6 +172,10 @@ Processing instruments:
 - `minibus.handler.duration` with unit `s`
 - `minibus.saga.duration` with unit `s`
 - `minibus.saga.completions` with unit `{saga}`
+
+The operations counter uses `minibus.operation` (`audit`, `complete` or `dead-letter`) and `minibus.operation_outcome` (`completed` or `failed`). Disabled audit and caller-owned settlement produce no corresponding measurements. A scheduled retry increments the retry count when scheduling succeeds, even if completing the original later fails.
+
+Terminal logs include `AuditOutcome`, `SettlementOperation` and `SettlementOutcome` when available. The corresponding activity tags are `minibus.audit_outcome`, `minibus.settlement_operation` and `minibus.settlement_outcome`. For example, a successful audit followed by a completion timeout records a completed audit, a failed completion and one failed processing attempt. MiniBus reports a completed attempt only after all required operations succeed.
 
 SQL outbox dispatch instruments:
 

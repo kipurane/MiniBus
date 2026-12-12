@@ -41,6 +41,26 @@ internal sealed class MiniBusProcessingDiagnostics
         }
     }
 
+    public void AuditFinished(MiniBusProcessingContext context, bool succeeded)
+    {
+        context.AuditOutcome = succeeded ? MiniBusProcessingMetricOutcomes.Completed : MiniBusProcessingMetricOutcomes.Failed;
+        _metrics.OperationFinished(context, "audit", context.AuditOutcome);
+    }
+
+    public void SettlementFinished(MiniBusProcessingContext context, bool succeeded)
+    {
+        context.SettlementOperation = context.SettlementDecision.Kind == MiniBusSettlementDecisionKind.DeadLetter
+            ? "dead-letter"
+            : "complete";
+        context.SettlementOutcome = succeeded ? MiniBusProcessingMetricOutcomes.Completed : MiniBusProcessingMetricOutcomes.Failed;
+        _metrics.OperationFinished(context, context.SettlementOperation, context.SettlementOutcome);
+    }
+
+    public void CountScheduledRetry(MiniBusProcessingContext context)
+    {
+        _metrics.CountScheduledRetry(context);
+    }
+
     public void ProcessingSucceeded(MiniBusProcessingContext context)
     {
         if (context.IsShortCircuited)

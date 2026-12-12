@@ -15,7 +15,7 @@ public sealed class InventoryInputFunction
 
     [Function("InventoryInput")]
     public Task Run(
-        [ServiceBusTrigger(InventoryTopology.InputQueue, Connection = InventoryTopology.ServiceBusConnectionSetting)]
+        [ServiceBusTrigger(InventoryTopology.InputQueue, Connection = InventoryTopology.ServiceBusConnectionSetting, AutoCompleteMessages = false)]
         ServiceBusReceivedMessage message,
         ServiceBusMessageActions actions,
         CancellationToken cancellationToken)

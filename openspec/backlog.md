@@ -120,7 +120,7 @@ The first tooling increment should harden a shared model before investing heavil
 These are the highest priority fixes from the [review findings](../docs/architecture-review.md#findings).
 
 - [x] [Isolate new outgoing messages from retry copies](changes/isolate-outgoing-message-metadata/proposal.md). [Round-trip tests](../tests/MiniBus.AcceptanceTests/OutgoingMessageMetadataTests.cs) cover direct delivery, SQL replay and retry metadata when a handler fails after sending a message.
-- [ ] Keep successful processing out of the retry loop when completion fails. Verify one handler invocation and separate audit and settlement telemetry on timeout and lock loss. Set manual settlement explicitly in generated wrappers, templates and samples and test with a real Functions host.
+- [x] [Keep settlement failures out of processing retries](changes/separate-processing-from-settlement/proposal.md). [Verification](changes/separate-processing-from-settlement/tasks.md#verification) covers timeout and lock loss, independent audit and settlement telemetry, and manual settlement in generated wrappers, the template and running sample hosts.
 - [ ] Give delayed retries stable per-attempt transport IDs and endpoint-specific destinations. Verify original inbox identity, broker duplicate detection and two subscriptions with only one failing.
 - [ ] Create and dispose an async DI scope per processing attempt. Test scoped dependencies under concurrent deliveries, retries and cancellation with scope validation enabled.
 - [ ] Make saga delegate caching safe on concurrent first use. Protect in-memory saga state and version comparisons, and test overlapping starts and stale updates.

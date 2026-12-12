@@ -205,6 +205,9 @@ internal sealed class MiniBusProcessingLogger
         }
 
         var state = CreateBaseState(context);
+        AddIfNotEmpty(state, MiniBusProcessingLogProperties.AuditOutcome, context.AuditOutcome);
+        AddIfNotEmpty(state, MiniBusProcessingLogProperties.SettlementOperation, context.SettlementOperation);
+        AddIfNotEmpty(state, MiniBusProcessingLogProperties.SettlementOutcome, context.SettlementOutcome);
         state[MiniBusProcessingLogProperties.ProcessingOutcome] = outcome;
         addState?.Invoke(state);
 

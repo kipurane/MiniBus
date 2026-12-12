@@ -6,6 +6,8 @@ This project is the first MiniBus `dotnet new` starter for an Azure Functions is
 
 `StarterInputFunction` receives `SubmitOrder` messages from the `starter-commands` queue and delegates them to `MiniBusProcessor`. `SubmitOrderHandler` stays on MiniBus APIs, handles the command, and publishes `OrderSubmitted` to the `starter-events` topic through the explicit Azure Service Bus route in `MiniBusConfiguration`.
 
+Keep `AutoCompleteMessages = false` on triggers that pass message actions to MiniBus. The processor owns completion and dead-lettering.
+
 Build the project before connecting cloud resources:
 
 ```bash

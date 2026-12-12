@@ -344,7 +344,7 @@ namespace MiniBus.AzureFunctions.__Generated
 
         [global::Microsoft.Azure.Functions.Worker.Function({{functionName}})]
         public global::System.Threading.Tasks.Task RunAsync(
-            [global::Microsoft.Azure.Functions.Worker.ServiceBusTrigger({{trigger}})] global::Azure.Messaging.ServiceBus.ServiceBusReceivedMessage message,
+            [global::Microsoft.Azure.Functions.Worker.ServiceBusTrigger({{trigger}}, AutoCompleteMessages = false)] global::Azure.Messaging.ServiceBus.ServiceBusReceivedMessage message,
             global::Microsoft.Azure.Functions.Worker.ServiceBusMessageActions actions,
             global::System.Threading.CancellationToken cancellationToken)
         {

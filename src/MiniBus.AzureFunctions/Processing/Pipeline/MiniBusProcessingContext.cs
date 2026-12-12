@@ -52,6 +52,12 @@ internal sealed class MiniBusProcessingContext
 
     public MiniBusSettlementDecision SettlementDecision { get; set; } = MiniBusSettlementDecision.None();
 
+    public string? AuditOutcome { get; set; }
+
+    public string? SettlementOperation { get; set; }
+
+    public string? SettlementOutcome { get; set; }
+
     public Type? LastHandlerType { get; set; }
 
     public Type? LastSagaType { get; set; }

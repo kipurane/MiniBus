@@ -4,7 +4,7 @@ MiniBus is a small Azure-native message-processing framework for .NET applicatio
 
 The goal is to hide repetitive messaging infrastructure concerns while keeping business handlers simple, testable, and independent from Azure SDK and Azure Functions trigger types.
 
-**Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). The [production reliability TODOs](openspec/backlog.md#production-reliability) cover known issues with settlement, retries, handler lifetimes, saga concurrency and SQL outbox recovery.
+**Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). The [production reliability TODOs](openspec/backlog.md#production-reliability) cover known issues with delayed retries, handler lifetimes, saga concurrency and SQL outbox recovery.
 
 ## What It Provides
 
@@ -106,7 +106,7 @@ This is a breaking API change. It should be released in a breaking release line:
 2. Register the serializer and each handler explicitly, for example `services.AddSingleton<IMessageSerializer, SystemTextJsonMessageSerializer>()` and `services.AddTransient<IHandleMessages<CreateInvoice>, CreateInvoiceHandler>()`. A resolved message without a matching handler or saga can complete without executing business code.
 3. Register `AddMiniBusAzureFunctions` with endpoint, recoverability, and saga options.
 4. Register Azure Service Bus routes, `AzureServiceBusMessageFactory`, `AzureServiceBusTransportDispatcher`, `ServiceBusClient` and `IAzureServiceBusSender`. The Functions adapter registers the delayed retry scheduler.
-5. Add manual Azure Functions wrappers or opt into generated wrappers with assembly-level trigger declarations. When passing `ServiceBusMessageActions`, [disable automatic completion](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-service-bus-trigger). See the [wrapper caveat](src/MiniBus.AzureFunctions/README.md#generated-wrappers).
+5. Add manual Azure Functions wrappers or opt into generated wrappers with assembly-level trigger declarations. When passing `ServiceBusMessageActions`, [disable automatic completion](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-service-bus-trigger). The [generated wrappers](src/MiniBus.AzureFunctions/README.md#generated-wrappers) and starter template set this explicitly.
 6. Apply every script in `src/MiniBus.Persistence.Sql/Schema/` in filename order, then register `AddMiniBusSqlPersistence` if the endpoint needs SQL inbox/outbox/saga persistence.
 7. If using the SQL outbox, [register the dispatch interface](#sql-persistence) and run a timer, worker or hosted dispatcher. Otherwise committed messages remain pending.
 8. Optionally register Azure Blob payload persistence, claim-check behavior, and audit blob writing.

@@ -524,7 +524,7 @@ Important constraint:
 
 Azure Functions trigger bindings are static. MiniBus cannot fully hide trigger declarations at runtime.
 
-Manual wrappers and [source-generated wrappers](../src/MiniBus.AzureFunctions.SourceGenerators/README.md) are both available. Follow [Microsoft's manual settlement guidance](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-service-bus-trigger) when passing message actions. Verify the generated binding because the generator currently omits the explicit auto-completion setting.
+Manual wrappers and [source-generated wrappers](../src/MiniBus.AzureFunctions.SourceGenerators/README.md) are both available. Follow [Microsoft's manual settlement guidance](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-service-bus-trigger) when passing message actions. Generated wrappers, the starter template and the sample apps set `AutoCompleteMessages = false` on each Service Bus trigger.
 
 ---
 
@@ -537,7 +537,7 @@ Manual wrappers and [source-generated wrappers](../src/MiniBus.AzureFunctions.So
 3. `HandlerContextBehavior` creates the handler context. `HandlerInvocationBehavior` runs ordinary handlers before `SagaInvocationBehavior` runs matching sagas.
 4. On return, `PersistenceBehavior` commits the session, including captured outgoing operations. A separate dispatcher can now drain committed rows.
 
-The overload with message actions owns immediate retries, delayed retry scheduling, optional audit and settlement. The overload without actions performs a single attempt and leaves settlement to the caller. Pipeline behaviors are internal. See the [review](../docs/architecture-review.md#findings) for known gaps.
+The overload with message actions owns immediate retries, delayed retry scheduling, optional audit and settlement. Settlement errors propagate to the host without repeating the processing attempt. The overload without actions performs a single attempt and leaves settlement to the caller. Pipeline behaviors are internal. See the [review](../docs/architecture-review.md#findings) for known gaps.
 
 ---
 

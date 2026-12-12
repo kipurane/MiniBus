@@ -27,7 +27,7 @@ using MiniBus.AzureFunctions.SourceGenerators.Declarations;
     connection: "ServiceBus")]
 ```
 
-This generates a Functions wrapper equivalent to a manual class with `[Function("BillingInput")]`, `[ServiceBusTrigger("billing-queue", Connection = "ServiceBus")]`, and a call to `MiniBusProcessor.ProcessAsync`.
+This generates a Functions wrapper equivalent to a manual class with `[Function("BillingInput")]`, `[ServiceBusTrigger("billing-queue", Connection = "ServiceBus", AutoCompleteMessages = false)]`, and a call to `MiniBusProcessor.ProcessAsync`.
 
 Constructor-style arguments such as `functionName:` and property-assignment arguments such as `FunctionName =` are both supported.
 
@@ -51,6 +51,6 @@ The generator reports compile-time diagnostics for empty required values, requir
 
 ## Limits
 
-Generated queue and topic triggers pass `ServiceBusMessageActions` to MiniBus and currently omit the explicit `AutoCompleteMessages = false` setting. [Microsoft's trigger guidance](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-service-bus-trigger) recommends disabling automatic completion for manual settlement. Verify the effective host configuration or use a manual wrapper with that attribute setting.
+Generated queue and subscription triggers set `AutoCompleteMessages = false` and pass `ServiceBusMessageActions` to MiniBus for [manual settlement](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-service-bus-trigger).
 
 The generator does not create queues, topics, subscriptions, filters, handlers, message contracts, routes, or saga-specific code. It only generates the same thin wrapper shape that an application can write manually.

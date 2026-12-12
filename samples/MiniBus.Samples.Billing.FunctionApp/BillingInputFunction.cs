@@ -15,7 +15,7 @@ public sealed class BillingInputFunction
 
     [Function("BillingInput")]
     public Task Run(
-        [ServiceBusTrigger(BillingTopology.InputQueue, Connection = BillingTopology.ServiceBusConnectionSetting)]
+        [ServiceBusTrigger(BillingTopology.InputQueue, Connection = BillingTopology.ServiceBusConnectionSetting, AutoCompleteMessages = false)]
         ServiceBusReceivedMessage message,
         ServiceBusMessageActions actions,
         CancellationToken cancellationToken)
