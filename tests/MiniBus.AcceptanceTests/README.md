@@ -14,6 +14,10 @@ The Service Bus emulator tests require the [Billing sample stack](../../samples/
 
 Restart the emulator after updating the Billing topology. Run `dotnet test tests/MiniBus.AcceptanceTests --filter FullyQualifiedName~DelayedRetry` to check repeated scheduling on a duplicate-detecting queue, isolation between two subscriptions and the SQL inbox after two failures. The broker tests use the dedicated `retry-test-queue` and `retry-test-events` entities.
 
+## Required local integration run
+
+Use the [local integration command](../../README.md#run-local-integration-tests) to start or reuse the Billing stack, wait for the broker topology and verify every emulator and SQL-backed acceptance case ran. Run it separately from other broker tests to avoid competing consumers.
+
 ## Running without the emulator
 
 The current xUnit setup can report `$XunitDynamicSkip$` as a failure when the emulator is unavailable. For a local run without that stack, use this filter from the repository root.

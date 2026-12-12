@@ -226,6 +226,28 @@ Primary names and aliases are case-sensitive. Choose names that remain unchanged
 
 Deploy consumers with the mappings before producers emit stable names. Keep old names as aliases until queued, scheduled, and outbox messages have drained, including during rollback. A stable name resolves the contract type; it does not transform incompatible message bodies or provide schema versioning.
 
+### Run local integration tests
+
+Start Podman and stop the Billing and Inventory Function hosts so they cannot consume test messages. On macOS use `podman machine start` if the machine is stopped. Install a Podman Compose provider, Python 3.8+ and the repository's .NET SDK.
+
+From the repository root, if you accept the Service Bus emulator and SQL Server container terms, run
+
+```bash
+ACCEPT_EULA=Y ./eng/test-integration.sh
+```
+
+The command checks the Podman API and starts the Billing Compose stack if needed. It waits for the current emulator startup to load the topology and for local ports 5672, 14333 and 10000 to respond. Set `MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS` to change the 180-second readiness timeout.
+
+It runs the emulator and SQL-backed acceptance tests, SQL persistence, SQL tooling and Azure Storage integration fixtures in sequence. It uses local Testcontainers for the standalone SQL and Azurite fixtures and ignores external test connection strings. Missing reports, missing cases, skips and failures all fail the command. Live Azure tests stay off.
+
+The stack stays running. Run `./eng/test-integration.sh` to reuse it. To stop the sample services, run
+
+```bash
+podman compose -f samples/MiniBus.Samples.Billing.FunctionApp/servicebus-emulator/compose.yaml stop
+```
+
+Run `python3 eng/test_integration_runner.py` for offline checks of the runner itself.
+
 ### SQL Integration Tests
 
 `MiniBus.Persistence.Sql.Tests` includes SQL Server-backed integration tests. They use Testcontainers by default when Podman is available, so developers do not need to provision a database manually.
@@ -242,8 +264,10 @@ On macOS, run the full solution suite against the running Podman VM from the rep
 DOCKER_HOST="unix://$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')" \
 TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock \
 TESTCONTAINERS_RYUK_DISABLED=true \
-dotnet test MiniBus.sln
+dotnet test MiniBus.sln -m:1
 ```
+
+Running one project at a time limits simultaneous SQL Server containers. This helps on smaller Podman machines when the Billing stack is also running.
 
 These settings apply only to this command. Testcontainers uses the Podman API to start SQL Server and Azurite. If the test process is interrupted, check `podman ps -a` for leftover test containers because the Ryuk cleanup service is disabled.
 

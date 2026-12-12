@@ -15,7 +15,8 @@ Prioritize [production reliability](#production-reliability) before extending th
 - [x] Verify mixed outbox batches in SQL Server. [The integration test](../tests/MiniBus.Persistence.Sql.Tests/SqlServerIntegrationTests.cs#L196) verifies failure metadata and claim release for an unknown identity alongside a successful dispatch.
 - [ ] Fix the emulator test gate so the installed xUnit runner reports an unavailable emulator as a skip. Verify both offline and running-emulator paths, including failure when a required CI dependency is down.
 - [ ] Verify a clean Release pack, installed CLI, generated Function App and packaged web assets in CI. Use locked frontend installs and invalidate cached dependencies when the lockfile changes. Record clean and incremental build times.
-- [ ] Add a test-infrastructure preflight command that checks Podman socket connectivity, SQL Server and Azurite Testcontainers readiness, and Service Bus emulator availability, then reports which integration suites are expected to run or skip without exposing credentials.
+- [x] [Run required local integration suites](../eng/test-integration.sh) with Podman readiness checks and [verified SQL Server, Azurite and emulator results](changes/run-local-integration-tests/tasks.md#verification).
+- [ ] Add a report-only preflight mode to predict which integration suites will run or skip without starting tests or exposing credentials.
 - [ ] Add an OpenSpec review checklist that asks reviewers to associate each completed task with the corresponding implementation, test, or verified artifact. Check coverage before marking tasks complete or archiving; keep the final assessment human-reviewed.
 
 ### Core and processing architecture

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+for tool in podman python3 dotnet; do
+    command -v "$tool" >/dev/null || { echo "Missing required command: $tool" >&2; exit 1; }
+done
+
+if [[ $(uname -s) == Darwin ]]; then
+    socket=$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')
+    export DOCKER_HOST="unix://$socket"
+    export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
+    export TESTCONTAINERS_RYUK_DISABLED=true
+else
+    export DOCKER_HOST="${DOCKER_HOST:-unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock}"
+fi
+
+if ! podman --url "$DOCKER_HOST" info >/dev/null 2>&1; then
+    echo "Podman API unavailable. Start the Podman machine or socket and retry." >&2
+    exit 1
+fi
+
+# Always target disposable local services, even in a shell configured for external tests.
+unset MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING MINIBUS_SQLSERVER_TEST_CONNECTION_STRING
+unset MINIBUS_AZURE_STORAGE_TEST_CONNECTION_STRING
+export MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS=false MINIBUS_BILLING_SQL_PORT=14333
+export PODMAN_COMPOSE_WARNING_LOGS=false
+exec python3 eng/run-integration.py
