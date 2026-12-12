@@ -2,6 +2,7 @@ using MiniBus.Core.Context;
 using MiniBus.AzureServiceBus.Dispatching;
 using MiniBus.AzureServiceBus.TransportMessageMapping;
 using MiniBus.Core.Persistence;
+using MiniBus.Core.Recoverability;
 
 namespace MiniBus.AzureFunctions.Processing;
 
@@ -112,18 +113,32 @@ internal sealed class MiniBusReceivedMessageContext : MiniBusContext
             return _outgoingHeaderTemplate;
         }
 
-        var outgoingHeaders = new Dictionary<string, string>(_headers, StringComparer.Ordinal)
+        // Only new operations use this template. Recovery needs the original delivery headers.
+        var outgoingHeaders = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [MiniBusHeaderNames.CorrelationId] = CorrelationId,
             [MiniBusHeaderNames.CausationId] = MessageId
         };
-        // Outgoing operations must not reuse receive-side type metadata; the transport
-        // assigns these headers from the actual outgoing message type.
-        outgoingHeaders.Remove(MiniBusHeaderNames.MessageType);
-        outgoingHeaders.Remove(MiniBusHeaderNames.EnclosedMessageTypes);
-        outgoingHeaders.Remove(MiniBusHeaderNames.ContentType);
+
+        foreach (var (name, value) in _headers)
+        {
+            if (!IsDeliveryHeader(name))
+            {
+                outgoingHeaders.TryAdd(name, value);
+            }
+        }
 
         _outgoingHeaderTemplate = outgoingHeaders;
         return outgoingHeaders;
     }
+
+    private static bool IsDeliveryHeader(string name) =>
+        name is MiniBusHeaderNames.MessageId
+            or MiniBusHeaderNames.MessageType
+            or MiniBusHeaderNames.EnclosedMessageTypes
+            or MiniBusHeaderNames.ContentType
+            or MiniBusRecoverabilityHeaderNames.OriginalMessageId
+        || name.StartsWith("MiniBus.Retry.", StringComparison.Ordinal)
+        || name.StartsWith("MiniBus.Exception.", StringComparison.Ordinal)
+        || name.StartsWith("MiniBus.ClaimCheck.", StringComparison.Ordinal);
 }

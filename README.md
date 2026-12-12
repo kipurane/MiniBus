@@ -4,7 +4,7 @@ MiniBus is a small Azure-native message-processing framework for .NET applicatio
 
 The goal is to hide repetitive messaging infrastructure concerns while keeping business handlers simple, testable, and independent from Azure SDK and Azure Functions trigger types.
 
-**Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). The [production reliability TODOs](openspec/backlog.md#production-reliability) cover known issues with inherited message IDs and Blob references, retries, handler lifetimes, saga concurrency and SQL outbox recovery.
+**Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). The [production reliability TODOs](openspec/backlog.md#production-reliability) cover known issues with settlement, retries, handler lifetimes, saga concurrency and SQL outbox recovery.
 
 ## What It Provides
 
@@ -263,7 +263,7 @@ services.AddMiniBusAzureStoragePersistence(
     .AddMiniBusAzureBlobClaimCheck(payloadThresholdBytes: 128 * 1024);
 ```
 
-The final call enables outgoing claim-check. Keep blobs available through the longest scheduling, retry and replay window. Retention metadata alone does not delete blobs. Check the [known child-message issue](docs/architecture-review.md#high-impact) before emitting new messages from a claim-checked input.
+The final call enables outgoing claim-check. Keep blobs available through the longest scheduling, retry and replay window. Retention metadata alone does not delete blobs. Each new message uses its own body or Blob reference, even when the incoming message was a claim-checked retry.
 
 Applications can also register a caller-provided `BlobContainerClient` factory when they need custom Azure SDK client ownership. With the default MiniBus registrations, that delegate is evaluated when the singleton payload store or audit writer is constructed, so the resulting `BlobContainerClient` is normally reused for the lifetime of the service provider rather than recreated on every payload or audit operation. Callers can return a new client if they need custom ownership semantics, but reusing a cached `BlobContainerClient` is usually the better choice when sharing Azure SDK configuration and connection pools across components. The payload store returns MiniBus-owned payload references containing container name, blob name, payload id, length, content type, creation timestamp, and optional expiry timestamp; handlers and message contracts do not need to reference Azure SDK types.
 

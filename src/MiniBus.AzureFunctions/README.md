@@ -79,6 +79,10 @@ services.AddMiniBusAzureFunctions(options =>
 
 Immediate retries run inside the same `MiniBusProcessor` invocation. Delayed retries use Azure Service Bus scheduled message copies and preserve MiniBus correlation, original message id, retry, and exception headers.
 
+Each `Send`, `Publish` or `Schedule` through the handler context creates a new message. It keeps the correlation ID and custom application headers and uses the received message ID as causation. Direct dispatch assigns a fresh ID. SQL outbox replay uses the same deterministic ID for every dispatch of a given operation.
+
+The adapter excludes the incoming message and original IDs, type and content metadata, and the reserved `MiniBus.Retry.*`, `MiniBus.Exception.*` and `MiniBus.ClaimCheck.*` headers from new operations. The transport prepares the outgoing type and body independently. This applies to newly created operations. Existing queued messages and stored outbox rows retain their recorded headers.
+
 **Retry caveats.** A scheduled copy currently reuses the message ID. [Broker duplicate detection](https://learn.microsoft.com/en-us/azure/service-bus-messaging/duplicate-detection) can suppress that copy inside the deduplication window. A mapped event can be retried through its publish topic and reach other matching subscriptions. Verify these paths before enabling delayed retries. Completion errors can also re-enter processing. Keep external effects idempotent.
 
 The adapter is normally paired with Azure Service Bus transport registrations:

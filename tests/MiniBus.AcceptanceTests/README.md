@@ -6,6 +6,8 @@ Tier 1 tests are always-on and infrastructure-free. They build real service prov
 
 Tier 2 tests verify the SQL-backed Billing reference workflow, including durable inbox/outbox/saga effects, duplicate inbox delivery handling, and outbox draining through the configured transport abstraction. They use the same SQL Server Testcontainers path as the SQL persistence integration tests, or `MINIBUS_SQLSERVER_TEST_CONNECTION_STRING` when an external SQL Server/Azure SQL database should be used. If neither Podman nor the external connection string is available, SQL-backed acceptance tests skip with a clear reason.
 
+The [outgoing message tests](OutgoingMessageMetadataTests.cs) exercise a claim-checked retry with inline and offloaded children. Tier 1 checks direct delivery and retry copies. Tier 2 dispatches each stored operation twice and checks the SQL inbox and received bodies. Run both with `dotnet test tests/MiniBus.AcceptanceTests --filter FullyQualifiedName~OutgoingMessageMetadata`.
+
 See the [Podman test setup](../../README.md#sql-integration-tests) for the macOS socket configuration and full-suite command.
 
 The Service Bus emulator tests require the [Billing sample stack](../../samples/MiniBus.Samples.Billing.FunctionApp/README.md). Stop the sample Function hosts before running the tests so they do not consume the same messages. The SQL-backed emulator scenario also uses the compose SQL endpoint on `localhost:14333`, applies the packaged schema scripts and drains Billing outbox work. The default emulator endpoint is `localhost:5672`. Set `MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING` for another endpoint or `MINIBUS_SERVICEBUS_EMULATOR_RECEIVE_TIMEOUT_SECONDS` to increase the default 10-second receive wait.

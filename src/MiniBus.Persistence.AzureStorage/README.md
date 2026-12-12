@@ -31,7 +31,7 @@ Messages at or below the threshold stay inline. Larger outgoing `Send`, `Publish
 
 Configure payload retention to exceed the longest expected processing window, including delayed retries, scheduled delivery and SQL outbox replay. Retention sets expiry metadata. Applications own cleanup of payloads and audit blobs, including orphaned payloads when an upload succeeds and SQL rolls back.
 
-**Known limitation.** When handling a claim-checked input, a new inline outgoing message can inherit the parent's claim-check headers. The next receiver can load the parent payload instead of the child. Verify round trips before using this combination. The issue affects both direct and outbox delivery.
+When a handler processes a claim-checked input, MiniBus evaluates each new outgoing body against the threshold independently. Inline messages carry no claim-check reference. Larger messages get their own reference. A delayed retry of the original input keeps its original reference.
 
 ## Audit blobs
 

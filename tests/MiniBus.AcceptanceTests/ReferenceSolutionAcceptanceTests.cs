@@ -144,7 +144,7 @@ public sealed class ReferenceSolutionAcceptanceTests
             properties: properties);
     }
 
-    private static ServiceBusReceivedMessage ToReceivedMessage(ServiceBusMessage message)
+    internal static ServiceBusReceivedMessage ToReceivedMessage(ServiceBusMessage message)
     {
         return ServiceBusModelFactory.ServiceBusReceivedMessage(
             body: message.Body,
@@ -275,6 +275,13 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
     public SqlBackedReferenceSolutionAcceptanceTests(SqlServerFixture fixture)
     {
         _fixture = fixture;
+    }
+
+    [SqlServerFact]
+    public async Task Tier2_OutgoingMessageMetadata_ClaimCheckedRetryPreservesSiblingIdentityOnSqlReplay()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        await OutgoingMessageMetadataTests.VerifySqlReplayAsync(database);
     }
 
     [SqlServerFact]
