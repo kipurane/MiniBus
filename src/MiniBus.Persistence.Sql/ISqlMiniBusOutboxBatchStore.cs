@@ -9,7 +9,7 @@ internal interface ISqlMiniBusOutboxBatchStore
         CancellationToken cancellationToken);
 }
 
-// Decode failures have already been recorded and released by the store.
+// Decode failures count against this batch even if a newer claim prevented recording them.
 internal sealed record SqlMiniBusOutboxClaimResult(
     IReadOnlyList<MiniBusOutboxStoredOperation> Operations,
     int FailedCount,

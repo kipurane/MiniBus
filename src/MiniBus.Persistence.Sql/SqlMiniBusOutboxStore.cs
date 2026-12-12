@@ -93,12 +93,13 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
         AddParameter(command, "@ClaimLeaseSeconds", _claimLeaseSeconds);
 
         var operations = new List<MiniBusOutboxStoredOperation>();
-        var failures = new List<(Guid Id, Exception Error)>();
+        var failures = new List<(Guid Id, int AttemptCount, Exception Error)>();
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 var id = reader.GetGuid(0);
+                var attemptCount = reader.GetInt32(7);
                 try
                 {
                     operations.Add(_operationSerializer.Deserialize(
@@ -109,18 +110,20 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
                         (byte[])reader.GetValue(4),
                         reader.GetString(5),
                         reader.IsDBNull(6) ? null : (DateTimeOffset)reader.GetValue(6),
-                        reader.GetInt32(7)));
+                        attemptCount));
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
-                    failures.Add((id, exception));
+                    failures.Add((id, attemptCount, exception));
                 }
             }
         }
 
         foreach (var failure in failures)
         {
-            await MarkFailedAsync(failure.Id, failure.Error, cancellationToken).ConfigureAwait(false);
+            // Even if another worker has reclaimed this row, decoding failed for this batch.
+            await TryMarkFailedAsync(failure.Id, failure.AttemptCount, failure.Error, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         return new SqlMiniBusOutboxClaimResult(
@@ -179,44 +182,47 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
         return deleted;
     }
 
-    public async Task MarkDispatchedAsync(
+    public Task<bool> TryMarkDispatchedAsync(
         Guid operationId,
+        int attemptCount,
         CancellationToken cancellationToken = default)
     {
-        await ExecuteStatusUpdateAsync(
-                operationId,
-                "DispatchedUtc = SYSUTCDATETIME(), ClaimedUtc = NULL, LastError = NULL, NextAttemptUtc = NULL",
-                error: null,
-                cancellationToken)
-            .ConfigureAwait(false);
+        return ExecuteStatusUpdateAsync(
+            operationId,
+            attemptCount,
+            "DispatchedUtc = SYSUTCDATETIME(), ClaimedUtc = NULL, LastError = NULL, NextAttemptUtc = NULL",
+            error: null,
+            cancellationToken);
     }
 
-    public async Task MarkFailedAsync(
+    public Task<bool> TryMarkFailedAsync(
         Guid operationId,
+        int attemptCount,
         Exception exception,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(exception);
 
-        await ExecuteStatusUpdateAsync(
-                operationId,
-                """
-                ClaimedUtc = NULL,
-                LastError = @LastError,
-                QuarantinedUtc = CASE WHEN AttemptCount >= @MaxAttempts THEN SYSUTCDATETIME() END,
-                NextAttemptUtc = CASE WHEN AttemptCount < @MaxAttempts THEN
-                    DATEADD(second, @InitialDelaySeconds * POWER(2,
-                        CASE WHEN AttemptCount > @MaxDoublings THEN @MaxDoublings ELSE AttemptCount - 1 END),
-                        SYSUTCDATETIME())
-                END
-                """,
-                exception.ToString(),
-                cancellationToken)
-            .ConfigureAwait(false);
+        return ExecuteStatusUpdateAsync(
+            operationId,
+            attemptCount,
+            """
+            ClaimedUtc = NULL,
+            LastError = @LastError,
+            QuarantinedUtc = CASE WHEN AttemptCount >= @MaxAttempts THEN SYSUTCDATETIME() END,
+            NextAttemptUtc = CASE WHEN AttemptCount < @MaxAttempts THEN
+                DATEADD(second, @InitialDelaySeconds * POWER(2,
+                    CASE WHEN AttemptCount > @MaxDoublings THEN @MaxDoublings ELSE AttemptCount - 1 END),
+                    SYSUTCDATETIME())
+            END
+            """,
+            exception.ToString(),
+            cancellationToken);
     }
 
-    private async Task ExecuteStatusUpdateAsync(
+    private async Task<bool> ExecuteStatusUpdateAsync(
         Guid operationId,
+        int attemptCount,
         string setClause,
         string? error,
         CancellationToken cancellationToken)
@@ -232,9 +238,12 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
         command.CommandText = $"""
             UPDATE {_tableNames.Outbox}
             SET {setClause}
-            WHERE Id = @Id AND DispatchedUtc IS NULL AND QuarantinedUtc IS NULL;
+            WHERE Id = @Id AND AttemptCount = @AttemptCount AND ClaimedUtc IS NOT NULL
+              AND DispatchedUtc IS NULL AND QuarantinedUtc IS NULL;
+            SELECT @@ROWCOUNT;
             """;
         AddParameter(command, "@Id", operationId);
+        AddParameter(command, "@AttemptCount", attemptCount);
 
         if (error is not null)
         {
@@ -244,7 +253,7 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
             AddParameter(command, "@MaxDoublings", MaxRetryDoublings);
         }
 
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is 1;
     }
 
     private async Task<int> ExecuteCleanupAsync(

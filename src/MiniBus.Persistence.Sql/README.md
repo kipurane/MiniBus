@@ -147,9 +147,19 @@ Hosted dispatch validates that `PollInterval`, `MaxBatchesPerCycle`, and `Failur
 
 Advanced hosts can replace `ISqlMiniBusOutboxDispatchSignal` before calling `AddMiniBusSqlHostedOutboxDispatch` when they need custom in-process wake-up coordination. Custom signal implementations must treat `Wake` as best-effort and propagate cancellation from `WaitAsync`.
 
+## Claim ownership
+
+Lease expiry lets another worker reclaim an operation. Until that happens the current worker can still finish. Each claim increments `AttemptCount` atomically. SQL accepts a status update only when the row still holds that attempt's claim. A late success, transport error or decode error cannot overwrite a newer claim or change its retry policy.
+
+If you call `ISqlMiniBusOutboxStore` directly, pass the `Id` and `AttemptCount` returned together by `ClaimPendingAsync` to `TryMarkDispatchedAsync(id, attemptCount, cancellationToken)` or `TryMarkFailedAsync(id, attemptCount, exception, cancellationToken)`. Both return `false` when the claim is gone. Stop processing that result. Never look up a newer attempt number to retry the write. Custom stores must check ownership and update state atomically.
+
+Stop old workers before deploying this change. Older versions can still write by ID alone. No new schema script is needed after 005. Preserve the attempt count during manual recovery.
+
+The dispatcher counts only confirmed updates as successful. A rejected transport result counts once toward the failed batch total and sets `minibus.sql_outbox.dispatch_outcome` to `claim_lost` on the individual operation count and duration. Check the batch duration and lease settings if this happens repeatedly. The broker may already have accepted the send.
+
 ## Retries and quarantine
 
-When decoding or sending an operation fails, SQL records the error, releases the claim and sets `NextAttemptUtc`. The first delay defaults to 30 seconds. It doubles after each subsequent failed attempt up to 64 times the initial delay (32 minutes by default). Set a positive initial delay of at most 33,554,431 seconds. MiniBus rounds fractional seconds up.
+When the current owner fails to decode or send an operation, SQL records the error, releases the claim and sets `NextAttemptUtc` below the attempt limit. The first delay defaults to 30 seconds. It doubles after each subsequent failed attempt up to 64 times the initial delay (32 minutes by default). Set a positive initial delay of at most 33,554,431 seconds. MiniBus rounds fractional seconds up.
 
 The next claim skips deferred rows and orders eligible operations by retry time or original creation time. This gives waiting work a turn even when a whole batch fails and the next poll comes after the retry time. The broker schedule in `DueTime` stays unchanged. A failed batch still ends a bounded drain and an entirely undecodable batch still throws. Continue polling after failures. Hosted `FailureBackoff` controls the worker separately.
 
@@ -169,7 +179,7 @@ Inspect `LastError` in a restricted session. Resolve the cause and check for pri
 ## Operating limits
 
 - Each claim covers the configured outbox table across endpoints. All dispatchers sharing a table need compatible routes, contracts and aliases. Use separate tables or schemas when their routing domains differ.
-- The default batch is 100 operations with a five-minute lease. Sends and status updates run sequentially. Size the lease against the slowest full batch, including transport retries. An expired worker can still update a row after another worker has reclaimed it.
+- The default batch is 100 operations with a five-minute lease. Sends and status updates run sequentially without automatic renewal. At three seconds per operation a full batch consumes the entire lease. Measure `minibus.sql_outbox.dispatch.batch_duration` under load, including transport retries. Reduce `DispatcherBatchSize` or increase `OutboxClaimLeaseDuration` if slow batches approach the lease. A longer lease delays crash recovery.
 - Alert on quarantine, oldest pending age, repeated attempts and lease expiry. A zero dispatch count alone does not establish an empty outbox.
 - Keep the default inbox setting. With `EnableInbox = false`, the processor skips reservation, but SQL commit still inserts an inbox row. A duplicate can execute business code before failing on the key constraint.
 - Schedule `ISqlMiniBusOutboxStore.CleanupAsync` explicitly. Keep inbox entries through the replay window. `FailedOutboxRetention` can delete undispatched rows based on creation time. Leave it unset when failed work must remain recoverable.

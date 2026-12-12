@@ -77,6 +77,41 @@ public sealed class SqlMiniBusOutboxDispatcherMetricsTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DispatchPendingAsync_LostClaimCountsOneFailureAndNoSuccess(bool sendFails)
+    {
+        using var metrics = new RecordingMeterListener(SqlMiniBusOutboxMetrics.MeterName);
+        var operation = CreateOperation(MiniBusOutboxOperationKind.Send) with { AttemptCount = 7 };
+        var store = new RecordingOutboxStore(new[] { operation }) { RejectStatus = true };
+        var transport = new RecordingOutboxDispatcher { FailingOperationId = sendFails ? operation.Id : null };
+        var dispatcher = new SqlMiniBusOutboxDispatcher(store, transport, new MiniBusSqlPersistenceOptions());
+
+        var result = await dispatcher.DispatchPendingBatchAsync();
+
+        Assert.Equal(new SqlMiniBusOutboxDispatchResult(1, 0, 1), result);
+        Assert.Equal(operation.AttemptCount, Assert.Single(store.StatusAttempts));
+        Assert.Equal(operation.Id, Assert.Single(sendFails ? store.Failed : store.Dispatched));
+        const string outcome = SqlMiniBusOutboxMetricTags.MiniBusSqlOutboxDispatchOutcome;
+        const string kind = SqlMiniBusOutboxMetricTags.MiniBusOutboxOperationKind;
+        var perOperation = metrics.Measurements.Where(m => m.Tags.ContainsKey(kind)).ToArray();
+        Assert.Equal(2, perOperation.Length);
+        Assert.Single(perOperation, m => m.InstrumentName == SqlMiniBusOutboxMetrics.DispatchOperationDurationInstrumentName);
+        Assert.Single(perOperation, m => m.InstrumentName == SqlMiniBusOutboxMetrics.DispatchOperationsInstrumentName
+            && Equals(m.Value, 1L));
+        Assert.All(perOperation, m =>
+        {
+            Assert.Equal(2, m.Tags.Count);
+            Assert.Equal("claim_lost", m.Tags[outcome]);
+        });
+        Assert.DoesNotContain(metrics.Measurements, m => Equals(m.Tags[outcome], "succeeded"));
+        Assert.Single(metrics.Measurements, m => m.InstrumentName == SqlMiniBusOutboxMetrics.DispatchOperationsInstrumentName
+            && Equals(m.Tags[outcome], "failed") && Equals(m.Value, 1L));
+        Assert.Single(metrics.Measurements, m => m.InstrumentName == SqlMiniBusOutboxMetrics.DispatchBatchesInstrumentName
+            && Equals(m.Tags[outcome], "failed"));
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(1)]
     public async Task DispatchPendingAsync_ClaimDecodeFailuresAppearInBatchMetrics(int validCount)
@@ -157,6 +192,10 @@ public sealed class SqlMiniBusOutboxDispatcherMetricsTests
 
         public int ClaimFailureCount { get; init; }
 
+        public bool RejectStatus { get; init; }
+
+        public List<int> StatusAttempts { get; } = new();
+
         async Task<SqlMiniBusOutboxClaimResult> ISqlMiniBusOutboxBatchStore.ClaimBatchAsync(
             int batchSize,
             CancellationToken cancellationToken)
@@ -185,21 +224,25 @@ public sealed class SqlMiniBusOutboxDispatcherMetricsTests
                     .ToArray());
         }
 
-        public Task MarkDispatchedAsync(
+        public Task<bool> TryMarkDispatchedAsync(
             Guid operationId,
+            int attemptCount,
             CancellationToken cancellationToken = default)
         {
+            StatusAttempts.Add(attemptCount);
             Dispatched.Add(operationId);
-            return Task.CompletedTask;
+            return Task.FromResult(!RejectStatus);
         }
 
-        public Task MarkFailedAsync(
+        public Task<bool> TryMarkFailedAsync(
             Guid operationId,
+            int attemptCount,
             Exception exception,
             CancellationToken cancellationToken = default)
         {
+            StatusAttempts.Add(attemptCount);
             Failed.Add(operationId);
-            return Task.CompletedTask;
+            return Task.FromResult(!RejectStatus);
         }
 
         public Task<int> CleanupAsync(CancellationToken cancellationToken = default)

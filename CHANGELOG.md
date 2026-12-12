@@ -6,6 +6,8 @@ All notable MiniBus package changes should be recorded here before release.
 
 ### Breaking Changes
 
+- SQL outbox stores and direct callers must replace `MarkDispatchedAsync` and `MarkFailedAsync` with `TryMarkDispatchedAsync` and `TryMarkFailedAsync`. Pass the claimed operation's `AttemptCount` after its ID. A `false` result means the claim is no longer current. Stop older workers before upgrading. Dispatcher entry points are unchanged. See [claim ownership](src/MiniBus.Persistence.Sql/README.md#claim-ownership).
+
 - Stop old SQL outbox dispatchers and apply all schema scripts through `005-outbox-retries.sql` before deploying new workers. Failed operations now retry with per-row backoff and enter quarantine on a recorded failure at the attempt limit. Configure `OutboxInitialRetryDelay` and `OutboxMaxAttempts` and [monitor quarantined rows](src/MiniBus.Persistence.Sql/README.md#retries-and-quarantine).
 
 - `MiniBusProcessor` now requires a provider that supports `IServiceScopeFactory` when constructed directly. The standard Functions registration already supplies one. Scoped services are shared only within a processing attempt and disposed asynchronously before the next retry or return.

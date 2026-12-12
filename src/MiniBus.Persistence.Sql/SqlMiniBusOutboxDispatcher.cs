@@ -82,24 +82,42 @@ public sealed class SqlMiniBusOutboxDispatcher
             foreach (var operation in claim.Operations)
             {
                 var operationScope = _metrics.StartOperation();
+                bool recorded;
                 try
                 {
                     await _dispatcher.DispatchAsync(operation, cancellationToken).ConfigureAwait(false);
-                    await _store.MarkDispatchedAsync(operation.Id, cancellationToken).ConfigureAwait(false);
-                    dispatched++;
-                    _metrics.RecordOperation(operation, operationScope, SqlMiniBusOutboxDispatchOutcomes.Succeeded);
+                    recorded = await _store.TryMarkDispatchedAsync(operation.Id, operation.AttemptCount, cancellationToken)
+                        .ConfigureAwait(false);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
                     failed++;
+                    var outcome = SqlMiniBusOutboxDispatchOutcomes.Failed;
                     try
                     {
-                        await _store.MarkFailedAsync(operation.Id, exception, cancellationToken).ConfigureAwait(false);
+                        if (!await _store.TryMarkFailedAsync(operation.Id, operation.AttemptCount, exception, cancellationToken)
+                                .ConfigureAwait(false))
+                        {
+                            outcome = SqlMiniBusOutboxDispatchOutcomes.ClaimLost;
+                        }
                     }
                     finally
                     {
-                        _metrics.RecordOperation(operation, operationScope, SqlMiniBusOutboxDispatchOutcomes.Failed);
+                        _metrics.RecordOperation(operation, operationScope, outcome);
                     }
+
+                    continue;
+                }
+
+                if (recorded)
+                {
+                    dispatched++;
+                    _metrics.RecordOperation(operation, operationScope, SqlMiniBusOutboxDispatchOutcomes.Succeeded);
+                }
+                else
+                {
+                    failed++;
+                    _metrics.RecordOperation(operation, operationScope, SqlMiniBusOutboxDispatchOutcomes.ClaimLost);
                 }
             }
 

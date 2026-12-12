@@ -118,20 +118,22 @@ public sealed class SqlMiniBusOutboxDrainActionTests
                     : _batches.Dequeue());
         }
 
-        public Task MarkDispatchedAsync(
+        public Task<bool> TryMarkDispatchedAsync(
             Guid operationId,
+            int attemptCount,
             CancellationToken cancellationToken = default)
         {
             MarkedDispatched.Add(operationId);
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         }
 
-        public Task MarkFailedAsync(
+        public Task<bool> TryMarkFailedAsync(
             Guid operationId,
+            int attemptCount,
             Exception exception,
             CancellationToken cancellationToken = default)
         {
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         }
 
         public Task<int> CleanupAsync(CancellationToken cancellationToken = default)
@@ -156,19 +158,21 @@ public sealed class SqlMiniBusOutboxDrainActionTests
             throw new InvalidOperationException(_message);
         }
 
-        public Task MarkDispatchedAsync(
+        public Task<bool> TryMarkDispatchedAsync(
             Guid operationId,
+            int attemptCount,
             CancellationToken cancellationToken = default)
         {
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         }
 
-        public Task MarkFailedAsync(
+        public Task<bool> TryMarkFailedAsync(
             Guid operationId,
+            int attemptCount,
             Exception exception,
             CancellationToken cancellationToken = default)
         {
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         }
 
         public Task<int> CleanupAsync(CancellationToken cancellationToken = default)

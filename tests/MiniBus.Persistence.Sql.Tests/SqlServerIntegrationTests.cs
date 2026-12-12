@@ -388,13 +388,19 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
             new[] { CreateOutboxOperation() });
 
         var store = database.CreateOutboxStore();
+        var pendingId = Guid.Parse(Assert.Single(await database.QueryStringsAsync(
+            $"SELECT CONVERT(nvarchar(36), Id) FROM {database.OutboxTableName};")));
+        Assert.False(await store.TryMarkDispatchedAsync(pendingId, 0));
+        Assert.False(await store.TryMarkFailedAsync(pendingId, 0, new InvalidOperationException("unclaimed")));
+
         var operations = await store.ClaimPendingAsync(batchSize: 10);
         var operation = Assert.Single(operations);
 
+        Assert.Equal(pendingId, operation.Id);
         Assert.Equal(1, operation.AttemptCount);
         Assert.False(string.IsNullOrWhiteSpace(operation.OutgoingMessageId));
 
-        await store.MarkDispatchedAsync(operation.Id);
+        Assert.True(await store.TryMarkDispatchedAsync(operation.Id, operation.AttemptCount));
         var dispatchedUtc = await database.QueryScalarAsync<DateTimeOffset?>(
             $"SELECT DispatchedUtc FROM {database.OutboxTableName} WHERE Id = @Id;",
             operation.Id);
@@ -415,7 +421,10 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         var store = database.CreateOutboxStore();
         var firstClaim = Assert.Single(await store.ClaimPendingAsync(batchSize: 10));
 
-        await store.MarkFailedAsync(firstClaim.Id, new InvalidOperationException("transport failed"));
+        var error = new InvalidOperationException("transport failed");
+        Assert.True(await store.TryMarkFailedAsync(firstClaim.Id, firstClaim.AttemptCount, error));
+        Assert.False(await store.TryMarkDispatchedAsync(firstClaim.Id, firstClaim.AttemptCount));
+        Assert.False(await store.TryMarkFailedAsync(firstClaim.Id, firstClaim.AttemptCount, error));
 
         Assert.Empty(await store.ClaimPendingAsync(batchSize: 10));
         await database.ExecuteNonQueryAsync($"UPDATE {database.OutboxTableName} SET NextAttemptUtc = SYSUTCDATETIME();");
@@ -425,7 +434,9 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         Assert.Equal(firstClaim.OutgoingMessageId, secondClaim.OutgoingMessageId);
         Assert.Equal(2, secondClaim.AttemptCount);
 
-        await store.MarkDispatchedAsync(secondClaim.Id);
+        Assert.True(await store.TryMarkDispatchedAsync(secondClaim.Id, secondClaim.AttemptCount));
+        Assert.False(await store.TryMarkFailedAsync(secondClaim.Id, secondClaim.AttemptCount, error));
+        Assert.False(await store.TryMarkDispatchedAsync(secondClaim.Id, secondClaim.AttemptCount));
         Assert.Equal(1, await database.QueryScalarAsync<int>($"""
             SELECT COUNT(*) FROM {database.OutboxTableName}
             WHERE Id = @Id AND DispatchedUtc IS NOT NULL AND LastError IS NULL AND ClaimedUtc IS NULL
@@ -487,7 +498,7 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
             var operation = Assert.Single(await store.ClaimPendingAsync(1));
             var claimed = await database.QueryScalarAsync<DateTimeOffset>(
                 $"SELECT ClaimedUtc FROM {database.OutboxTableName} WHERE Id = @Id;", operation.Id);
-            await store.MarkFailedAsync(operation.Id, new InvalidOperationException("offline"));
+            Assert.True(await store.TryMarkFailedAsync(operation.Id, operation.AttemptCount, new InvalidOperationException("offline")));
 
             var nextAttempt = await database.QueryScalarAsync<DateTimeOffset>($"""
                 SELECT NextAttemptUtc
@@ -521,6 +532,97 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
     }
 
     [SqlServerFact]
+    public Task Outbox_LateSuccessCannotCompleteAnotherWorkersClaim()
+        => VerifyLateResultAsync(sendFails: false);
+
+    [SqlServerFact]
+    public Task Outbox_LateFailureCannotReleaseAnotherWorkersClaim()
+        => VerifyLateResultAsync(sendFails: true);
+
+    private async Task VerifyLateResultAsync(bool sendFails)
+    {
+        await using var database = await _fixture.CreateDatabaseAsync(options => options.OutboxMaxAttempts = 2);
+        await using var session = await database.CreateSessionAsync();
+        await session.CommitAsync(database.CreateInboxMessage("overlap"),
+            new[] { CreateOutboxOperation(), CreateOutboxOperation() });
+        var secondWorker = database.CreateOutboxStore();
+        MiniBusOutboxStoredOperation? reclaimed = null;
+        var firstWorker = database.CreateOutboxDispatcher(new CallbackOutboxDispatcher(async operation =>
+        {
+            if (reclaimed is not null)
+            {
+                return;
+            }
+
+            await database.ExecuteNonQueryAsync($"""
+                UPDATE {database.OutboxTableName} SET ClaimedUtc = DATEADD(minute, -6, SYSUTCDATETIME())
+                WHERE Id = @Id;
+                """, new SqlParameter("@Id", operation.Id));
+            reclaimed = Assert.Single(await secondWorker.ClaimPendingAsync(1));
+            if (sendFails)
+            {
+                throw new InvalidOperationException("late transport failure");
+            }
+        }));
+
+        var result = await firstWorker.DispatchPendingBatchAsync();
+
+        Assert.NotNull(reclaimed);
+        Assert.Equal(2, reclaimed.AttemptCount);
+        Assert.Equal(1, await database.QueryScalarAsync<int>($"""
+            SELECT COUNT(*) FROM {database.OutboxTableName}
+            WHERE Id = @Id AND AttemptCount = 2 AND ClaimedUtc IS NOT NULL AND DispatchedUtc IS NULL
+              AND LastError IS NULL AND NextAttemptUtc IS NULL AND QuarantinedUtc IS NULL;
+            """, reclaimed.Id));
+        Assert.Empty(await database.CreateOutboxStore().ClaimPendingAsync(1));
+        Assert.Equal(new SqlMiniBusOutboxDispatchResult(2, 1, 1), result);
+        Assert.Equal(1, await database.CountDispatchedOutboxRowsAsync());
+        Assert.True(await secondWorker.TryMarkDispatchedAsync(reclaimed.Id, reclaimed.AttemptCount));
+        Assert.Equal(2, await database.CountDispatchedOutboxRowsAsync());
+    }
+
+    [SqlServerFact]
+    public async Task Outbox_LateDecodeFailurePreservesNewClaim()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        await using var session = await database.CreateSessionAsync();
+        await session.CommitAsync(database.CreateInboxMessage("decode"), new[] { CreateOutboxOperation() });
+        await database.ExecuteNonQueryAsync($"UPDATE {database.OutboxTableName} SET MessageType = 'unknown.identity';");
+
+        var connections = 0;
+        var store = new SqlMiniBusOutboxStore(new MiniBusSqlPersistenceOptions
+        {
+            SchemaName = database.SchemaName,
+            ConnectionFactory = () =>
+            {
+                // Simulate takeover between reading the bad row and writing its decode failure.
+                if (++connections == 2)
+                {
+                    using var connection = database.CreateConnection();
+                    connection.Open();
+                    using var command = connection.CreateCommand();
+                    command.CommandText = $"""
+                        UPDATE {database.OutboxTableName}
+                        SET AttemptCount = AttemptCount + 1, ClaimedUtc = SYSUTCDATETIME()
+                        WHERE AttemptCount = 1 AND ClaimedUtc IS NOT NULL;
+                        """;
+                    command.ExecuteNonQuery();
+                }
+                return database.CreateConnection();
+            }
+        }, new SqlOutboxOperationSerializer(new JsonMessageSerializer()));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => store.ClaimPendingAsync(1));
+
+        Assert.Contains("unknown.identity", error.InnerException!.Message, StringComparison.Ordinal);
+        Assert.Single(await database.QueryStringsAsync($"""
+            SELECT OutgoingMessageId FROM {database.OutboxTableName}
+            WHERE AttemptCount = 2 AND ClaimedUtc IS NOT NULL AND LastError IS NULL
+              AND NextAttemptUtc IS NULL AND QuarantinedUtc IS NULL;
+            """));
+    }
+
+    [SqlServerFact]
     public async Task OutboxStore_ReclaimsOperationAfterClaimLeaseExpires()
     {
         await using var database = await _fixture.CreateDatabaseAsync(options =>
@@ -549,6 +651,38 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
 
         var reclaimed = Assert.Single(await store.ClaimPendingAsync(batchSize: 10));
         Assert.Equal(firstClaim.Id, reclaimed.Id);
+        Assert.Equal(firstClaim.OutgoingMessageId, reclaimed.OutgoingMessageId);
+        Assert.Equal(firstClaim.AttemptCount + 1, reclaimed.AttemptCount);
+        Assert.True(await store.TryMarkDispatchedAsync(reclaimed.Id, reclaimed.AttemptCount));
+    }
+
+    [SqlServerFact]
+    public async Task OutboxStore_ExpiredClaimCanFinishOnceUntilReclaimed()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync(options => options.OutboxMaxAttempts = 1);
+        await using var session = await database.CreateSessionAsync();
+        await session.CommitAsync(database.CreateInboxMessage("expiry"), new[] { CreateOutboxOperation(), CreateOutboxOperation() });
+        var store = database.CreateOutboxStore();
+        var claims = await store.ClaimPendingAsync(2);
+        var success = claims[0];
+        var failure = claims[1];
+        var error = new InvalidOperationException("transport failed");
+        await database.ExecuteNonQueryAsync($"""
+            UPDATE {database.OutboxTableName} SET ClaimedUtc = DATEADD(minute, -6, SYSUTCDATETIME());
+            """);
+
+        Assert.True(await store.TryMarkDispatchedAsync(success.Id, success.AttemptCount));
+        Assert.True(await store.TryMarkFailedAsync(failure.Id, failure.AttemptCount, error));
+        Assert.False(await store.TryMarkDispatchedAsync(failure.Id, failure.AttemptCount));
+        Assert.False(await store.TryMarkFailedAsync(failure.Id, failure.AttemptCount, error));
+        Assert.Equal(1, await database.QueryScalarAsync<int>($"""
+            SELECT COUNT(*) FROM {database.OutboxTableName}
+            WHERE Id = @Id AND QuarantinedUtc IS NOT NULL AND DispatchedUtc IS NULL AND ClaimedUtc IS NULL;
+            """, failure.Id));
+
+        await database.ExecuteNonQueryAsync($"DELETE FROM {database.OutboxTableName};");
+        Assert.False(await store.TryMarkDispatchedAsync(success.Id, success.AttemptCount));
+        Assert.False(await store.TryMarkFailedAsync(failure.Id, failure.AttemptCount, error));
     }
 
     [SqlServerFact]
@@ -564,7 +698,7 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         var store = database.CreateOutboxStore();
         var operation = Assert.Single(await store.ClaimPendingAsync(batchSize: 10));
 
-        await store.MarkFailedAsync(operation.Id, new InvalidOperationException("transport failed"));
+        Assert.True(await store.TryMarkFailedAsync(operation.Id, operation.AttemptCount, new InvalidOperationException("transport failed")));
 
         await using var connection = database.CreateConnection();
         await connection.OpenAsync();
@@ -1163,6 +1297,12 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
     }
 
     private sealed record TestCommand(Guid Id) : ICommand;
+
+    private sealed class CallbackOutboxDispatcher(Func<MiniBusOutboxStoredOperation, Task> send) : IMiniBusOutboxDispatcher
+    {
+        public Task DispatchAsync(MiniBusOutboxStoredOperation operation, CancellationToken cancellationToken = default)
+            => send(operation);
+    }
 
     private sealed class FailingOutboxDispatcher : IMiniBusOutboxDispatcher
     {
