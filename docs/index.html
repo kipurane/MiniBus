@@ -510,10 +510,10 @@
             <td>If you build a SQL outbox, you also implement worker coordination and recovery.</td>
             <td>SQL claim tokens protect against stale worker updates. Failed rows back off independently and enter quarantine after the attempt limit.</td>
           </tr>
-          <tr>
-            <th scope="row">Multi-step workflows</th>
+          <tr class="key-benefit">
+            <th scope="row"><span class="badge">Key benefit</span> Multi-step workflows</th>
             <td>Use correlation IDs and scheduled messages to build your own workflow state and timeout handling.</td>
-            <td><a href="#sagas">Sagas</a> map messages to workflow state, request timeouts and mark completion. SQL persistence detects conflicting updates.</td>
+            <td><strong>Coordinate multi-step workflows with <a href="#sagas">sagas</a>.</strong> Correlate messages with workflow state, request timeouts and mark completion. Optional SQL persistence detects conflicting updates.</td>
           </tr>
         </tbody>
         <tbody>
