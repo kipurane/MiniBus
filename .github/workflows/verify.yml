@@ -63,3 +63,24 @@ jobs:
 
       - run: npm ci
       - run: npm run build
+
+  packages:
+    name: Release package consumers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: src/MiniBus.Tooling.Web/ClientApp/package-lock.json
+
+      - run: python3 eng/verify-release.py

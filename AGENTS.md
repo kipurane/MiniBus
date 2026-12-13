@@ -9,7 +9,7 @@
 - `dotnet restore MiniBus.sln` restores solution dependencies.
 - `dotnet build MiniBus.sln` builds the solution using the SDK selected by `global.json`.
 - For infrastructure-free tests, use the [pull request checks](README.md#pull-request-checks). For the full suite with local services, use `./eng/test-integration.sh --solution`.
-- `dotnet pack MiniBus.sln -c Release` verifies package creation for package-related changes.
+- For package, template or web build changes, run `python3 eng/verify-release.py`. See [pull request checks](README.md#pull-request-checks) for prerequisites and coverage.
 - Run `npm ci` and `npm run build` in `src/MiniBus.Tooling.Web/ClientApp/` to install locked dependencies and validate frontend changes. The .NET project builds the client during pack and publish.
 - `./eng/verify-templates.sh` verifies the project templates.
 - `ACCEPT_EULA=Y ASPIRE_CONTAINER_RUNTIME=podman dotnet run --project samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj` starts the local reference environment. See the sample README for prerequisites.

@@ -228,7 +228,7 @@ Deploy consumers with the mappings before producers emit stable names. Keep old 
 
 ### Pull request checks
 
-The [verification workflow](.github/workflows/verify.yml) runs two independent jobs on pull requests, merge groups, pushes to `main` and manual dispatch. Neither job needs service credentials, a container runtime or license acceptance.
+The [verification workflow](.github/workflows/verify.yml) runs three independent jobs on pull requests, merge groups, pushes to `main` and manual dispatch. No job needs service credentials, a container runtime or license acceptance.
 
 Run the .NET checks from the repository root with Python 3 and the repository SDK.
 
@@ -250,6 +250,16 @@ Run the client job with Node.js 24 in `src/MiniBus.Tooling.Web/ClientApp`. The b
 npm ci
 npm run build
 ```
+
+Run the Release package job from the repository root with Git, Python 3, Bash, Node.js 24 on `PATH` and a stable .NET 10 SDK. The check selects the latest installed .NET 10 feature band in its temporary copy and prints both versions.
+
+```bash
+python3 eng/verify-release.py
+```
+
+The check copies tracked working files into a temporary directory, times clean and incremental solution packs, runs the installed CLI and builds a generated Function App against the clean packages. It changes the client in that copy to verify packaged assets and published HTML. It also checks that the verifier rejects missing, extra and stale assets and that a real pack fails on a mismatched React dependency without rewriting the lockfile. Timings include restore and depend on local caches.
+
+Web pack and publish run `npm ci` before Vite, replacing any existing `ClientApp/node_modules`. CI caches npm downloads by lockfile. Ordinary .NET builds still use the checked-in assets.
 
 ### Run local integration tests
 

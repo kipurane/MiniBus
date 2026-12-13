@@ -11,6 +11,7 @@
         <Description>Read-only browser tooling for local MiniBus operational troubleshooting.</Description>
         <PackageTags>minibus;tooling;web;operations;diagnostics;messaging</PackageTags>
         <ClientAppDir>ClientApp\</ClientAppDir>
+        <BeforePack>BuildClientApp;$(BeforePack)</BeforePack>
         <DefaultItemExcludes>$(DefaultItemExcludes);ClientApp\node_modules\**;ClientApp\dist\**</DefaultItemExcludes>
     </PropertyGroup>
 
@@ -24,12 +25,20 @@
         <None Remove="ClientApp\node_modules\**" />
         <Content Remove="ClientApp\dist\**" />
         <None Remove="ClientApp\dist\**" />
-        <Content Update="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="true" PackagePath="wwwroot\%(RecursiveDir)%(Filename)%(Extension)" />
+        <Content Update="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
 
-    <Target Name="BuildClientApp" BeforeTargets="Publish;Pack" Condition="'$(SkipClientBuild)' != 'true'">
-        <Exec WorkingDirectory="$(ClientAppDir)" Command="npm install" Condition="!Exists('$(ClientAppDir)node_modules')" />
+    <Target Name="BuildClientForPublish" BeforeTargets="PrepareForBuild;ComputeFilesToPublish"
+            Condition="'$(_IsPublishing)' == 'true'" DependsOnTargets="BuildClientApp" />
+
+    <Target Name="BuildClientApp" Condition="'$(SkipClientBuild)' != 'true'">
+        <Exec WorkingDirectory="$(ClientAppDir)" Command="npm ci" />
         <Exec WorkingDirectory="$(ClientAppDir)" Command="npm run build" />
+        <!-- Vite replaces wwwroot after the SDK evaluated its default content glob. -->
+        <ItemGroup>
+            <Content Remove="wwwroot\**\*" />
+            <Content Include="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        </ItemGroup>
     </Target>
 
 </Project>

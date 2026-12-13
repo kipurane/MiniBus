@@ -18,11 +18,11 @@ export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 
 mkdir -p "$DOTNET_CLI_HOME" "$package_output"
 
-dotnet pack "$repo_root/src/MiniBus.Core/MiniBus.Core.csproj" -c Release -o "$package_output"
-dotnet pack "$repo_root/src/MiniBus.AzureServiceBus/MiniBus.AzureServiceBus.csproj" -c Release -o "$package_output"
-dotnet pack "$repo_root/src/MiniBus.AzureFunctions/MiniBus.AzureFunctions.csproj" -c Release -o "$package_output"
-dotnet pack "$repo_root/src/MiniBus.Analyzers/MiniBus.Analyzers.csproj" -c Release -o "$package_output"
-dotnet pack "$repo_root/src/MiniBus.Templates/MiniBus.Templates.csproj" -c Release -o "$package_output"
+if [[ "${1:-}" != "--no-pack" ]]; then
+  for project in MiniBus.Core MiniBus.AzureServiceBus MiniBus.AzureFunctions MiniBus.Analyzers MiniBus.Templates; do
+    dotnet pack "$repo_root/src/$project/$project.csproj" -c Release -o "$package_output"
+  done
+fi
 
 dotnet new install "$template_package" --force
 dotnet new minibus-functionapp -n TemplateVerificationApp -o "$work_root/generated"
