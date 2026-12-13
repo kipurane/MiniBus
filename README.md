@@ -242,7 +242,7 @@ From the repository root, run `python3 eng/verify.py quick` for the solution and
 
 Full requires all stage prerequisites, including the container runtime, Functions Core Tools and network access. If you accept the SQL Server and Service Bus emulator license terms, run `ACCEPT_EULA=Y python3 eng/verify.py full`. The isolated runners remove their own services. All modes disable live Azure even when the shell has live credentials. Use the [separate opt-in command](tests/MiniBus.AzureServiceBus.IntegrationTests/README.md) for a dedicated namespace.
 
-For [verification reports](#verification-reports), a single reporting stage uses the supplied path. With `MINIBUS_VERIFICATION_REPORT=artifacts/run.json`, full writes separate files such as `run-preflight.json` and `run-integration.json`. Both full and combined audit use `run-nuget.json` and `run-npm.json`. Quick uses console output only.
+Set `MINIBUS_VERIFICATION_REPORT` to collect [verification reports](#verification-reports) for any mode, including quick. Full and combined audit produce a consolidated summary.
 
 ### Pull request checks
 
@@ -267,6 +267,20 @@ The check copies tracked working files into a temporary directory, times clean a
 Web pack and publish run `npm ci` before Vite, replacing any existing `ClientApp/node_modules`. CI caches npm downloads by lockfile. Ordinary .NET builds still use the checked-in assets.
 
 ### Verification reports
+
+The shared command prints a fresh directory beside the requested JSON path on each run.
+
+```bash
+MINIBUS_VERIFICATION_REPORT=artifacts/run.json python3 eng/verify.py quick
+```
+
+Each directory contains `summary.json` and the current run’s stage files, such as `quick.json`, `integration.json`, `nuget.json` and `npm.json`. The directory name is the summary’s `runId`. Reusing the base preserves previous directories. For concurrent runs, read the printed directory because each run updates the shared path. Remove old directories when you no longer need them.
+
+The requested path receives a version 2 snapshot at startup and after each stage. For a single stage it ends with the original version 1 report plus the directory identifier when evidence is available. Full and combined audit retain the version 2 summary. Consumers of the former suffixed paths should use the run directory.
+
+Version 2 records command, run ID, outcome, reason, elapsed seconds and ordered `stages`. Each stage records its name, elapsed seconds, execution outcome and available version 1 `report`. A successful preflight can contain blocked predictions. Failure or handled cancellation leaves later stages `not_started`. A hard stop can leave a `running` snapshot. Missing evidence fails a successful stage. Quick records Python suites and build steps as checks, offline .NET totals from temporary TRX files and excluded infrastructure and live Azure checks.
+
+#### Direct runner reports
 
 Set `MINIBUS_VERIFICATION_REPORT` to a separate JSON path for each invocation of `eng/test-integration.sh` (including preflight, isolated and solution runs), `eng/verify_aspire.py`, `eng/verify-release.py` or `eng/audit_dependencies.py`.
 
@@ -364,7 +378,7 @@ The [integration workflow](.github/workflows/integration.yml) runs on pull reque
 
 The job requires no Azure credentials. If you accept the Service Bus emulator and SQL Server container terms for CI, set the GitHub Actions repository variable `MINIBUS_CI_ACCEPT_EULA` to `Y`. The job fails if acceptance is missing, a dependency is unavailable, or a required test fails, skips or goes missing.
 
-To enforce the check, first verify a successful hosted run on a pull request. Then require **SQL Server, Azurite and Service Bus emulator** from GitHub Actions in the ruleset for `main`. Publishing the workflow alone does not block merges. The [live Azure workflow](.github/workflows/live-azure-servicebus-tests.yml) runs only on manual dispatch.
+The [ruleset for `main`](https://github.com/kipurane/MiniBus/rules/29435615) requires **SQL Server, Azurite and Service Bus emulator** from GitHub Actions. Keep the required check name in sync with the workflow job name. The [live Azure workflow](.github/workflows/live-azure-servicebus-tests.yml) runs only on manual dispatch.
 
 ### SQL Integration Tests
 

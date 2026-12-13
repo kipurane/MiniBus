@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -17,12 +18,84 @@ def cancelled(error):
     return isinstance(error, KeyboardInterrupt) or isinstance(error, SystemExit) and error.code in (130, 143)
 
 
+def atomic_write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        temp = Path(directory) / "report.json"
+        temp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        temp.replace(path)
+
+
+class RunSummary:
+    """Collect only reports written in this invocation's private directory."""
+
+    def __init__(self, base, mode, names):
+        self.base = Path(base).absolute() if base else None
+        self.mode = mode
+        self.start = time.monotonic()
+        self.stages = {name: dict(name=name, outcome="not_started", durationSeconds=0) for name in names}
+        if self.base:
+            self.base.parent.mkdir(parents=True, exist_ok=True)
+            self.directory = Path(tempfile.mkdtemp(prefix="run-", dir=self.base.parent))
+            print("Verification reports:", self.directory, flush=True)
+            self.publish("running")
+
+    def publish(self, outcome, reason=None):
+        data = dict(schemaVersion=2, runId=self.directory.name, command=self.mode,
+                    outcome=outcome, reason=reason, durationSeconds=elapsed(self.start),
+                    stages=list(self.stages.values()))
+        atomic_write(self.directory / "summary.json", data)
+        if len(self.stages) == 1:
+            stage = next(iter(self.stages.values()))
+            if "report" in stage:
+                data = dict(stage["report"], runId=self.directory.name)
+        atomic_write(self.base, data)
+
+    @contextmanager
+    def stage(self, name):
+        if not self.base:
+            yield None
+            return
+        path = self.directory / (name + ".json")
+        entry = self.stages[name]
+        entry["outcome"] = "running"
+        self.publish("running")
+        start = time.monotonic()
+        try:
+            yield path
+        finally:
+            error = sys.exc_info()[1]
+            entry["durationSeconds"] = elapsed(start)
+            reason = None
+            if error is not None:
+                reason = "Cancelled" if cancelled(error) else "Stage failed"
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(data, dict) or data.get("schemaVersion") != 1:
+                    raise ValueError()
+                entry["report"] = data
+            except (OSError, ValueError):
+                reason = reason or "Stage report missing or unreadable"
+            entry.update(outcome="failed" if reason else "passed", reason=reason)
+            complete = all(row["outcome"] == "passed" for row in self.stages.values())
+            try:
+                outcome = "passed" if complete else "running"
+                self.publish("failed" if reason else outcome, reason)
+            except OSError:
+                print("Could not publish verification summary.", file=sys.stderr)
+                if error is None:
+                    raise SystemExit(1) from None
+            if reason and error is None:
+                raise SystemExit(reason)
+
+
 class Report:
     path = None
 
     @contextmanager
-    def run(self, command, planned=()):
-        target = os.environ.get("MINIBUS_VERIFICATION_REPORT")
+    def run(self, command, planned=(), target=None):
+        if target is None:
+            target = os.environ.get("MINIBUS_VERIFICATION_REPORT")
         if not target:
             yield
             return
@@ -51,7 +124,7 @@ class Report:
                 outcome, reason = "blocked", "Prerequisites unavailable"
             elif error:
                 outcome, reason = "failed", "Command failed"
-            data = dict(schemaVersion=1, command=command, outcome=outcome, reason=reason,
+            data = dict(schemaVersion=1, runId=uuid.uuid4().hex, command=command, outcome=outcome, reason=reason,
                         durationSeconds=elapsed(start), suites=list(self.suites.values()), cleanup=self.cleanup)
             try:
                 self.write(data)
@@ -63,11 +136,7 @@ class Report:
                 self.path = None
 
     def write(self, data):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=self.path.parent) as directory:
-            temp = Path(directory) / "report.json"
-            temp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-            temp.replace(self.path)
+        atomic_write(self.path, data)
 
     def record(self, name, outcome, reason=None, duration=0, counts=None):
         # Only pass repository-defined labels and reasons, never exception or TRX text.

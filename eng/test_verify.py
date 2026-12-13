@@ -2,7 +2,11 @@
 
 import contextlib
 import io
+import json
 import os
+import shutil
+import tempfile
+import time
 from pathlib import Path
 import subprocess
 import signal
@@ -20,7 +24,7 @@ class VerificationTests(unittest.TestCase):
         stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
         stack.enter_context(patch.dict(os.environ, MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS="true",
                                       MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING="secret",
-                                      MINIBUS_VERIFICATION_REPORT="result.json"))
+                                      MINIBUS_VERIFICATION_REPORT=""))
         self.stage = stack.enter_context(patch.object(verify, "run_stage"))
         self.run = stack.enter_context(patch.object(subprocess, "run"))
         self.run.return_value.stdout = "offline filter\n"
@@ -51,9 +55,6 @@ class VerificationTests(unittest.TestCase):
             (python, "eng/audit_dependencies.py", "npm"),
         ])
         stages = [call.args[1] for call in self.stage.call_args_list]
-        self.assertEqual([Path(env[verify.REPORT]).name for env in stages],
-                         [f"result-{name}.json" for name in ("preflight", "integration", "aspire",
-                                                             "release", "nuget", "npm")])
         for env in stages + [call.kwargs["env"] for call in self.run.call_args_list]:
             self.assertEqual(env["MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS"], "false")
             self.assertNotIn("MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING", env)
@@ -76,7 +77,7 @@ class VerificationTests(unittest.TestCase):
             ("./eng/test-integration.sh",),
             ("./eng/test-integration.sh", "--isolated", "--solution"),
         ])
-        self.assertEqual(self.stage.call_args.args[1][verify.REPORT], str(Path("result.json").absolute()))
+        self.assertNotIn(verify.REPORT, self.stage.call_args.args[1])
 
     def test_rejects_conflicting_options_before_execution(self):
         for args in (["quick", "client", "--check-emulator-skips"], ["audit", "npm", "--expected-rid", "x"],
@@ -100,6 +101,140 @@ class VerificationTests(unittest.TestCase):
             verify.main(["full"])
         self.assertEqual(failure.exception.code, 42)
         self.assertEqual(self.stage.call_count, 2)
+
+
+class ReportingTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.path = self.root / "result.json"
+        eng = self.root / "eng"
+        eng.mkdir()
+        for name in ("verify.py", "verification_report.py"):
+            shutil.copy(verify.ROOT / "eng" / name, eng)
+        self.env = dict(os.environ, MINIBUS_VERIFICATION_REPORT=str(self.path),
+                        PATH=str(self.root) + os.pathsep + os.environ["PATH"])
+        self.command = [verify.PYTHON, str(eng / "verify.py"), "full"]
+        self.script("eng/test-integration.sh", """
+import os, signal, sys, time
+from pathlib import Path
+from verification_report import report
+preflight = "--preflight" in sys.argv
+with report.run("preflight" if preflight else "integration"):
+    if preflight and os.getenv("FAIL"):
+        print("SECRET")
+        raise SystemExit(42)
+    if not preflight:
+        def cancel(*args):
+            raise SystemExit(143)
+        signal.signal(signal.SIGTERM, cancel)
+        try:
+            if os.getenv("WAIT"):
+                Path("ready").touch()
+                time.sleep(20)
+        finally:
+            with report.teardown():
+                Path("cleaned").touch()
+    report.record("Probe", "blocked" if preflight else "passed")
+""")
+        for name in ("verify_aspire", "verify-release", "audit_dependencies"):
+            self.script(f"eng/{name}.py", """
+from verification_report import report
+with report.run("fixture"):
+    report.record("Check", "passed")
+""")
+        for name in ("integration_runner", "verify_aspire", "verification_report", "verify"):
+            self.script(f"eng/test_{name}.py", "pass")
+        self.script("eng/run-integration.py", 'print("offline")')
+        self.script("dotnet", """
+import sys
+from pathlib import Path
+if "test" in sys.argv:
+    directory = Path(sys.argv[sys.argv.index("--results-directory") + 1])
+    (directory / "a.trx").write_text('<Results><UnitTestResult testName="SECRET" outcome="Passed"/>'
+                                     '<UnitTestResult outcome="NotExecuted"/></Results>')
+""")
+        self.script("npm", "pass")
+        (self.root / "src/MiniBus.Tooling.Web/ClientApp").mkdir(parents=True)
+
+    def script(self, name, body):
+        path = self.root / name
+        path.write_text("#!" + verify.PYTHON + "\n" + body)
+        path.chmod(0o755)
+
+    def read(self):
+        raw = self.path.read_text()
+        self.assertNotIn("SECRET", raw)
+        data = json.loads(raw)
+        saved = self.root / data["runId"] / "summary.json"
+        self.assertEqual(data, json.loads(saved.read_text()))
+        self.stages = {stage["name"]: stage for stage in data["stages"]}
+        return data
+
+    def test_second_run_fails_before_quick_without_reusing_first_results(self):
+        subprocess.run(self.command, env=self.env, check=True, capture_output=True)
+        first = self.read()
+        self.assertEqual(first["outcome"], "passed")
+        self.assertEqual(self.stages["preflight"]["report"]["outcome"], "blocked")
+        rows = self.stages["quick"]["report"]["suites"]
+        tests = next(r for r in rows if r["unit"] == "test")
+        self.assertEqual(tests["counts"], dict(passed=1, skipped=1, failed=0))
+        self.assertTrue(any(r["outcome"] == "excluded" for r in rows))
+        self.assertEqual(self.stages["integration"]["report"]["cleanup"]["outcome"], "passed")
+        self.assertEqual(list(self.stages)[-2:], ["nuget", "npm"])
+        result = subprocess.run(self.command, env=dict(self.env, FAIL="1"), capture_output=True)
+        self.assertEqual(result.returncode, 42)
+        second = self.read()
+        self.assertNotEqual(first["runId"], second["runId"])
+        self.assertEqual(second["outcome"], "failed")
+        for stage in second["stages"][1:]:
+            self.assertEqual(stage["outcome"], "not_started")
+            self.assertNotIn("report", stage)
+        self.assertEqual(json.loads((self.root / first["runId"] / "summary.json").read_text()), first)
+
+    def test_quick_preserves_partial_counts_and_suppresses_failure_text(self):
+        self.script("dotnet", """
+import sys
+from pathlib import Path
+if "test" in sys.argv:
+    directory = Path(sys.argv[sys.argv.index("--results-directory") + 1])
+    (directory / "partial.trx").write_text('<Results><UnitTestResult outcome="Failed"/></Results>')
+    (directory / "broken.trx").write_text('SECRET')
+    sys.exit(17)
+""")
+        result = subprocess.run(self.command, env=self.env, capture_output=True)
+        self.assertEqual(result.returncode, 17)
+        self.assertEqual(self.read()["outcome"], "failed")
+        rows = self.stages["quick"]["report"]["suites"]
+        self.assertEqual(next(r for r in rows if r["unit"] == "test")["counts"]["failed"], 1)
+        self.assertEqual(self.stages["integration"]["outcome"], "not_started")
+
+    def test_single_stage_keeps_version_one_and_missing_report_fails_closed(self):
+        command = [*self.command[:-1], "preflight"]
+        subprocess.run(command, env=self.env, check=True, capture_output=True)
+        first = json.loads(self.path.read_text())
+        self.assertEqual(first["schemaVersion"], 1)
+        self.assertEqual(first["outcome"], "blocked")
+        self.script("eng/test-integration.sh", "pass")
+        result = subprocess.run(command, env=self.env, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        second = self.read()
+        self.assertEqual(second["outcome"], "failed")
+        self.assertNotEqual(first["runId"], second["runId"])
+        self.assertNotIn("report", self.stages["preflight"])
+
+    def test_termination_waits_for_real_cleanup_and_prevents_later_stages(self):
+        with subprocess.Popen(self.command, env=dict(self.env, WAIT="1"), stdout=subprocess.DEVNULL) as child:
+            deadline = time.monotonic() + 10
+            while not (self.root / "ready").exists() and child.poll() is None and time.monotonic() < deadline:
+                time.sleep(.02)
+            child.terminate()
+            self.assertEqual(child.wait(timeout=5), 143)
+        self.assertTrue((self.root / "cleaned").exists())
+        self.assertEqual(self.read()["reason"], "Cancelled")
+        self.assertEqual(self.stages["integration"]["report"]["cleanup"]["outcome"], "passed")
+        self.assertEqual(self.stages["aspire"]["outcome"], "not_started")
 
 
 class RunnerTests(unittest.TestCase):

@@ -6,6 +6,11 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+from verification_report import Report, RunSummary, elapsed
 
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT = ROOT / "src/MiniBus.Tooling.Web/ClientApp"
@@ -40,26 +45,59 @@ def parse_args(argv):
     return args
 
 
-def quick_checks(env, part=None, check_emulator_skips=False):
-    def run(*command, cwd=ROOT, capture=False):
-        return subprocess.run(command, cwd=cwd, env=env, check=True, text=True,
-                              stdout=subprocess.PIPE if capture else None).stdout
+def offline_tests(run, evidence, selection):
+    command = ["dotnet", "test", "MiniBus.sln", "--no-build", "-m:1", "--filter", selection]
+    options = ["--", "RunConfiguration.TreatNoTestsAsError=true"]
+    if not evidence.path:
+        run("Offline tests", *command, *options)
+        return
+    evidence.record("LiveAzureServiceBus", "excluded", "Disabled by local runner")
+    evidence.record("Infrastructure fixtures", "excluded", "SQL Server, Azurite and emulator run in integration")
+    with tempfile.TemporaryDirectory() as directory:
+        start = time.monotonic()
+        try:
+            run("Offline tests", *command, "--logger", "trx", "--results-directory", directory, *options)
+        finally:
+            error = sys.exc_info()[1]
+            counts = dict(passed=0, failed=0, skipped=0)
+            invalid = False
+            for path in Path(directory).glob("*.trx"):
+                try:
+                    for row in ET.parse(path).findall(".//{*}UnitTestResult"):
+                        key = {"Passed": "passed", "NotExecuted": "skipped"}.get(row.get("outcome"), "failed")
+                        counts[key] += 1
+                except (OSError, ET.ParseError, LookupError):
+                    invalid = True
+            failed = invalid or not sum(counts.values()) or counts["failed"]
+            evidence.record("Offline results", "failed" if failed else "passed",
+                            "Failed or incomplete test results" if failed else None, elapsed(start), counts)
+            if failed and error is None:
+                raise SystemExit("Failed or incomplete offline test results")
 
-    if part != "client":
-        run("dotnet", "restore", "MiniBus.sln")
-        run("dotnet", "build", "MiniBus.sln", "--no-restore")
-        for suite in ("integration_runner", "verify_aspire", "verification_report", "verify"):
-            run(PYTHON, f"eng/test_{suite}.py")
-        if check_emulator_skips:
-            run(PYTHON, "eng/test_emulator_skips.py")
-        selection = run(PYTHON, "eng/run-integration.py", "--offline-filter", capture=True).strip()
-        if not selection:
-            raise SystemExit("Missing offline test filter")
-        run("dotnet", "test", "MiniBus.sln", "--no-build", "-m:1", "--filter", selection,
-            "--", "RunConfiguration.TreatNoTestsAsError=true")
-    if part != "solution":
-        run("npm", "ci", cwd=CLIENT)
-        run("npm", "run", "build", cwd=CLIENT)
+
+def quick_checks(env, part=None, check_emulator_skips=False, target=None):
+    evidence = Report()
+
+    def run(label, *command, cwd=ROOT, capture=False):
+        with evidence.stage(label):
+            return subprocess.run(command, cwd=cwd, env=env, check=True, text=True,
+                                  stdout=subprocess.PIPE if capture else None).stdout
+
+    with evidence.run("quick", target=target or ""):
+        if part != "client":
+            run("Restore", "dotnet", "restore", "MiniBus.sln")
+            run("Build", "dotnet", "build", "MiniBus.sln", "--no-restore")
+            for suite in ("integration_runner", "verify_aspire", "verification_report", "verify"):
+                run(suite, PYTHON, f"eng/test_{suite}.py")
+            if check_emulator_skips:
+                run("Emulator skips", PYTHON, "eng/test_emulator_skips.py")
+            selection = run("Selection", PYTHON, "eng/run-integration.py", "--offline-filter", capture=True).strip()
+            if not selection:
+                raise SystemExit("Missing offline test filter")
+            offline_tests(run, evidence, selection)
+        if part != "solution":
+            run("Install client", "npm", "ci", cwd=CLIENT)
+            run("Build client", "npm", "run", "build", cwd=CLIENT)
 
 
 def run_stage(command, env):
@@ -95,21 +133,26 @@ def main(argv=None):
     report = env.pop(REPORT, None)
     full = args.mode == "full"
 
+    modes = STAGES if full else (args.mode,)
+    names = [name for name in modes if name != "audit"]
+    if "audit" in modes:
+        names.extend([args.ecosystem] if args.ecosystem else ["nuget", "npm"])
+    summary = RunSummary(report, args.mode, names)
+
     def stage(name, *command):
         settings = env.copy()
-        if report:
-            path = Path(report).absolute()
-            if full or (args.mode == "audit" and not args.ecosystem):
-                path = path.with_name(f"{path.stem}-{name}{path.suffix}")
-            settings[REPORT] = str(path)
-        run_stage(command, settings)
+        with summary.stage(name) as path:
+            if path:
+                settings[REPORT] = str(path)
+            run_stage(command, settings)
 
-    for mode in STAGES if full else (args.mode,):
+    for mode in modes:
         print(f"==> {mode}", flush=True)
         if mode == "preflight":
             stage(mode, "./eng/test-integration.sh", "--preflight")
         elif mode == "quick":
-            quick_checks(env, args.part, args.check_emulator_skips)
+            with summary.stage(mode) as path:
+                quick_checks(env, args.part, args.check_emulator_skips, path)
         elif mode == "integration":
             flags = ["--isolated"] if full or args.isolated else []
             if args.solution:
@@ -128,6 +171,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    def terminate(*_):
+        raise SystemExit(143)
+
+    signal.signal(signal.SIGTERM, terminate)
     try:
         main()
     except subprocess.CalledProcessError as error:
