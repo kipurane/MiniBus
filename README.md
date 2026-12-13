@@ -261,6 +261,21 @@ The check copies tracked working files into a temporary directory, times clean a
 
 Web pack and publish run `npm ci` before Vite, replacing any existing `ClientApp/node_modules`. CI caches npm downloads by lockfile. Ordinary .NET builds still use the checked-in assets.
 
+### Dependency audits
+
+The [dependency workflow](.github/workflows/audit.yml) runs on pull requests, merge groups, manual dispatch and Mondays at 05:17 UTC. **High and critical findings fail the affected job.** Lower severities are reported for review. Check the package name, resolved version, severity and advisory links in the job log. Update the affected dependency or its parent and rerun the check. A failed advisory lookup also fails the job.
+
+Run the checks from the repository root with Python 3, the repository SDK, Node.js 24 and access to NuGet and npm.
+
+```bash
+python3 eng/audit_dependencies.py nuget
+python3 eng/audit_dependencies.py npm
+```
+
+The [NuGet audit](https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages) forces solution restore and checks direct and transitive packages. Aspire selects its Dashboard for the SDK host. CI requires the matching package on Linux x64 and macOS ARM64. To verify a specific host locally, append `--expected-rid linux-x64` or `--expected-rid osx-arm64` to the NuGet command. This checks the resolved platform without changing it.
+
+The npm check reads the tooling client's lockfile, including transitive, development and optional dependencies. It requires no install. Run `python3 eng/test_audit_dependencies.py` for offline policy tests.
+
 ### Run local integration tests
 
 Run `./eng/test-integration.sh --preflight` from the repository root to check integration and [Aspire](samples/MiniBus.Samples.AppHost/README.md) prerequisites. It inspects the local runtime, container identity, published ports, health where available, current emulator startup logs and TCP listeners. It starts no services or tests and suppresses raw probe output. A completed report exits zero even when it finds blockers.
