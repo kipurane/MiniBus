@@ -36,7 +36,7 @@ jobs:
             echo "::error::Missing CI license acceptance. See Integration CI in README.md."
             exit 1
           fi
-          ./eng/test-integration.sh
+          python3 eng/verify.py integration
 
       - name: Remove Billing containers
         if: always()

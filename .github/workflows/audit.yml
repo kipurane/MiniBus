@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-      - run: python3 eng/audit_dependencies.py nuget --expected-rid ${{ matrix.rid }}
+      - run: python3 eng/verify.py audit nuget --expected-rid ${{ matrix.rid }}
 
   npm:
     name: Tooling npm audit
@@ -44,4 +44,4 @@ jobs:
         with:
           node-version: "24"
       - run: python3 eng/test_audit_dependencies.py
-      - run: python3 eng/audit_dependencies.py npm
+      - run: python3 eng/verify.py audit npm

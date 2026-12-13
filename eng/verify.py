@@ -1,0 +1,138 @@
+"""Run MiniBus verification locally or in CI. Live Azure tests run separately."""
+
+import argparse
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+CLIENT = ROOT / "src/MiniBus.Tooling.Web/ClientApp"
+PYTHON = sys.executable
+STAGES = ("preflight", "quick", "integration", "aspire", "release", "audit")
+REPORT = "MINIBUS_VERIFICATION_REPORT"
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    modes.add_parser("preflight", help="Report local prerequisites")
+    quick = modes.add_parser("quick", help="Build and test without local services")
+    quick.add_argument("part", nargs="?", choices=("solution", "client"))
+    quick.add_argument("--check-emulator-skips", action="store_true", help="Requires an offline broker")
+    integration = modes.add_parser("integration", help="Require SQL, Azurite and emulator tests")
+    integration.add_argument("--isolated", action="store_true")
+    integration.add_argument("--solution", action="store_true")
+    modes.add_parser("aspire", help="Verify the isolated reference workflow")
+    modes.add_parser("release", help="Verify Release packages and consumers")
+    audit = modes.add_parser("audit", help="Audit dependencies")
+    audit.add_argument("ecosystem", nargs="?", choices=("nuget", "npm"))
+    audit.add_argument("--expected-rid")
+    modes.add_parser("full", help="Run all stages serially with isolated integration")
+    parser.set_defaults(part=None, check_emulator_skips=False, isolated=False, solution=False,
+                        ecosystem=None, expected_rid=None)
+    args = parser.parse_args(argv)
+    if args.mode == "quick" and args.part == "client" and args.check_emulator_skips:
+        parser.error("--check-emulator-skips requires solution checks")
+    if args.mode == "audit" and args.ecosystem == "npm" and args.expected_rid:
+        parser.error("--expected-rid requires NuGet checks")
+    return args
+
+
+def quick_checks(env, part=None, check_emulator_skips=False):
+    def run(*command, cwd=ROOT, capture=False):
+        return subprocess.run(command, cwd=cwd, env=env, check=True, text=True,
+                              stdout=subprocess.PIPE if capture else None).stdout
+
+    if part != "client":
+        run("dotnet", "restore", "MiniBus.sln")
+        run("dotnet", "build", "MiniBus.sln", "--no-restore")
+        for suite in ("integration_runner", "verify_aspire", "verification_report", "verify"):
+            run(PYTHON, f"eng/test_{suite}.py")
+        if check_emulator_skips:
+            run(PYTHON, "eng/test_emulator_skips.py")
+        selection = run(PYTHON, "eng/run-integration.py", "--offline-filter", capture=True).strip()
+        if not selection:
+            raise SystemExit("Missing offline test filter")
+        run("dotnet", "test", "MiniBus.sln", "--no-build", "-m:1", "--filter", selection,
+            "--", "RunConfiguration.TreatNoTestsAsError=true")
+    if part != "solution":
+        run("npm", "ci", cwd=CLIENT)
+        run("npm", "run", "build", cwd=CLIENT)
+
+
+def run_stage(command, env):
+    # Wait for the runner's cleanup even when only the wrapper receives SIGTERM.
+    with subprocess.Popen(command, cwd=ROOT, env=env) as child:
+        terminated = False
+
+        def terminate(*_):
+            nonlocal terminated
+            if not terminated:
+                terminated = True
+                child.terminate()
+
+        previous = signal.signal(signal.SIGTERM, terminate)
+        try:
+            try:
+                status = child.wait()
+            except KeyboardInterrupt:
+                child.wait()
+                raise
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+        if terminated:
+            raise SystemExit(143)
+        if status:
+            raise SystemExit(status if status > 0 else 128 - status)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    env = dict(os.environ, MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS="false")
+    env.pop("MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING", None)
+    report = env.pop(REPORT, None)
+    full = args.mode == "full"
+
+    def stage(name, *command):
+        settings = env.copy()
+        if report:
+            path = Path(report).absolute()
+            if full or (args.mode == "audit" and not args.ecosystem):
+                path = path.with_name(f"{path.stem}-{name}{path.suffix}")
+            settings[REPORT] = str(path)
+        run_stage(command, settings)
+
+    for mode in STAGES if full else (args.mode,):
+        print(f"==> {mode}", flush=True)
+        if mode == "preflight":
+            stage(mode, "./eng/test-integration.sh", "--preflight")
+        elif mode == "quick":
+            quick_checks(env, args.part, args.check_emulator_skips)
+        elif mode == "integration":
+            flags = ["--isolated"] if full or args.isolated else []
+            if args.solution:
+                flags.append("--solution")
+            stage(mode, "./eng/test-integration.sh", *flags)
+        elif mode == "aspire":
+            stage(mode, PYTHON, "eng/verify_aspire.py")
+        elif mode == "release":
+            stage(mode, PYTHON, "eng/verify-release.py")
+        elif mode == "audit":
+            if args.ecosystem != "npm":
+                rid = [] if not args.expected_rid else ["--expected-rid", args.expected_rid]
+                stage("nuget", PYTHON, "eng/audit_dependencies.py", "nuget", *rid)
+            if args.ecosystem != "nuget":
+                stage("npm", PYTHON, "eng/audit_dependencies.py", "npm")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)
+    except OSError as error:
+        sys.exit(f"Verification failed: {error}")
+    except KeyboardInterrupt:
+        sys.exit(130)

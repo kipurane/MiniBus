@@ -226,37 +226,40 @@ Primary names and aliases are case-sensitive. Choose names that remain unchanged
 
 Deploy consumers with the mappings before producers emit stable names. Keep old names as aliases until queued, scheduled, and outbox messages have drained, including during rollback. A stable name resolves the contract type; it does not transform incompatible message bodies or provide schema versioning.
 
+### Verification command
+
+From the repository root, run `python3 eng/verify.py quick` for the solution and client checks. Use Python 3.8+, the repository .NET SDK and Node.js 24. Run `python3 eng/verify.py --help` for all modes.
+
+| Mode | Checks |
+| --- | --- |
+| `preflight` | [Report prerequisites](#run-local-integration-tests) without starting services. A completed report can show blockers and exit zero. |
+| `quick` | Restore, build, run offline tests and build the client. Select `quick solution` or `quick client` for one job. |
+| `integration` | Require SQL Server, Azurite and emulator tests. Add [`--isolated`](#isolated-runs) alongside running consumers or `--solution` for the entire solution. Both flags can be combined. |
+| `aspire` | Run the [isolated Billing and Inventory workflow](samples/MiniBus.Samples.AppHost/README.md#automated-verification). |
+| `release` | Verify clean and incremental packages, consumers and published assets. |
+| `audit` | Run [dependency audits](#dependency-audits) for NuGet and npm. Select `audit nuget` or `audit npm` for one ecosystem. |
+| `full` | Run the preceding modes in order, using isolated integration. Stop on the first nonzero exit. |
+
+Full requires all stage prerequisites, including the container runtime, Functions Core Tools and network access. If you accept the SQL Server and Service Bus emulator license terms, run `ACCEPT_EULA=Y python3 eng/verify.py full`. The isolated runners remove their own services. All modes disable live Azure even when the shell has live credentials. Use the [separate opt-in command](tests/MiniBus.AzureServiceBus.IntegrationTests/README.md) for a dedicated namespace.
+
+For [verification reports](#verification-reports), a single reporting stage uses the supplied path. With `MINIBUS_VERIFICATION_REPORT=artifacts/run.json`, full writes separate files such as `run-preflight.json` and `run-integration.json`. Both full and combined audit use `run-nuget.json` and `run-npm.json`. Quick uses console output only.
+
 ### Pull request checks
 
 The [verification workflow](.github/workflows/verify.yml) runs three independent jobs on pull requests, merge groups, pushes to `main` and manual dispatch. No job needs service credentials, a container runtime or license acceptance.
 
-Run the .NET checks from the repository root with Python 3 and the repository SDK.
-
-```bash
-dotnet restore MiniBus.sln
-dotnet build MiniBus.sln --no-restore
-python3 eng/test_integration_runner.py
-python3 eng/test_verify_aspire.py
-python3 eng/test_verification_report.py
-filter=$(python3 eng/run-integration.py --offline-filter) &&
-dotnet test MiniBus.sln --no-build -m:1 --filter "$filter" -- RunConfiguration.TreatNoTestsAsError=true
-```
+Run `python3 eng/verify.py quick solution` for restore, build, Python runner checks and serial .NET tests with the offline filter.
 
 The filter excludes the local service fixtures in [the integration runner](eng/run-integration.py) and the `LiveAzureServiceBus` category. Unit and direct delivery tests in the same projects still run. Register new local service fixtures in `SUITES` to keep the infrastructure-free and integration runs in sync.
 
-On its clean worker, CI also runs `python3 eng/test_emulator_skips.py` after the build. This [offline check](tests/MiniBus.AcceptanceTests/README.md#running-without-the-emulator) requires port 5672 to be unavailable.
+On its clean worker, CI adds `--check-emulator-skips` after `quick solution`. This [offline check](tests/MiniBus.AcceptanceTests/README.md#running-without-the-emulator) requires port 5672 to be unavailable.
 
-Run the client job with Node.js 24 in `src/MiniBus.Tooling.Web/ClientApp`. The build type-checks TypeScript and writes the Vite bundle to `../wwwroot`.
-
-```bash
-npm ci
-npm run build
-```
+Run `python3 eng/verify.py quick client` for the locked npm install, TypeScript check and Vite build in `src/MiniBus.Tooling.Web/ClientApp`. The bundle goes to `../wwwroot` relative to the client.
 
 Run the Release package job from the repository root with Git, Python 3, Bash, Node.js 24 on `PATH` and a stable .NET 10 SDK. The check selects the latest installed .NET 10 feature band in its temporary copy and prints both versions.
 
 ```bash
-python3 eng/verify-release.py
+python3 eng/verify.py release
 ```
 
 The check copies tracked working files into a temporary directory, times clean and incremental solution packs, runs the installed CLI and builds a generated Function App against the clean packages. It changes the client in that copy to verify packaged assets and published HTML. It also checks that the verifier rejects missing, extra and stale assets and that a real pack fails on a mismatched React dependency without rewriting the lockfile. Timings include restore and depend on local caches.
@@ -288,8 +291,8 @@ The [dependency workflow](.github/workflows/audit.yml) runs on pull requests, me
 Run the checks from the repository root with Python 3, the repository SDK, Node.js 24 and access to NuGet and npm.
 
 ```bash
-python3 eng/audit_dependencies.py nuget
-python3 eng/audit_dependencies.py npm
+python3 eng/verify.py audit nuget
+python3 eng/verify.py audit npm
 ```
 
 The [NuGet audit](https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages) forces solution restore and checks direct and transitive packages. Aspire selects its Dashboard for the SDK host. CI requires the matching package on Linux x64 and macOS ARM64. To verify a specific host locally, append `--expected-rid linux-x64` or `--expected-rid osx-arm64` to the NuGet command. This checks the resolved platform without changing it.

@@ -26,33 +26,12 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Restore solution
-        run: dotnet restore MiniBus.sln
-
-      - name: Build solution
-        run: dotnet build MiniBus.sln --no-restore
-
-      - name: Check test selection and integration runner
-        run: |
-          python3 eng/test_integration_runner.py
-          python3 eng/test_verify_aspire.py
-          python3 eng/test_verification_report.py
-
-      - name: Verify emulator skips with the broker offline
-        run: python3 eng/test_emulator_skips.py
-
-      - name: Run infrastructure-free tests
-        run: |
-          filter=$(python3 eng/run-integration.py --offline-filter)
-          dotnet test MiniBus.sln --no-build -m:1 --filter "$filter" -- RunConfiguration.TreatNoTestsAsError=true
+      - run: python3 eng/verify.py quick solution --check-emulator-skips
 
   client:
     name: TypeScript and Vite build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: src/MiniBus.Tooling.Web/ClientApp
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,8 +43,7 @@ jobs:
           cache: npm
           cache-dependency-path: src/MiniBus.Tooling.Web/ClientApp/package-lock.json
 
-      - run: npm ci
-      - run: npm run build
+      - run: python3 eng/verify.py quick client
 
   packages:
     name: Release package consumers
@@ -86,4 +64,4 @@ jobs:
           cache: npm
           cache-dependency-path: src/MiniBus.Tooling.Web/ClientApp/package-lock.json
 
-      - run: python3 eng/verify-release.py
+      - run: python3 eng/verify.py release

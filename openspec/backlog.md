@@ -10,21 +10,28 @@ Prioritize [production reliability](#production-reliability) before extending th
 
 ### Development and verification improvements
 
-Start with preflight and work through these six verification improvements in order. The existing GitHub integration check can proceed independently.
+The six planned verification improvements are complete. Next, [verify and require the GitHub integration check](#verification-follow-ups). The next framework priority is [endpoint configuration validation at startup](#developer-experience).
 
 - [x] Add report-only [`./eng/test-integration.sh --preflight`](../README.md#run-local-integration-tests). [Verification](changes/integration-preflight/tasks.md#verification) covers tool and runtime checks, service readiness, port ownership, integration and Aspire predictions, recovery guidance and credential suppression.
 - [x] [Audit direct and transitive NuGet and tooling npm dependencies](../README.md#dependency-audits) on pull requests and a weekly schedule. [Verification](changes/audit-dependencies/tasks.md#verification) covers platform-specific Dashboard packages, resolved versions, advisory links and high or critical failures.
 - [x] Add [isolated verification runs](../README.md#isolated-runs) and [configurable AppHost ports](../samples/MiniBus.Samples.AppHost/README.md#port-overrides). [Verification](changes/isolate-verification/tasks.md#verification) covers readiness, scoped cleanup, failure and cancellation alongside an active developer stack.
 - [x] Automate the [isolated Aspire reference workflow](../samples/MiniBus.Samples.AppHost/README.md#automated-verification). [Verification](changes/verify-aspire-workflow/tasks.md#final-verification) covers readiness, seeded Billing and Inventory effects, bounded polling, sanitized diagnostics and cleanup.
 - [x] Produce [machine-readable verification reports](../README.md#verification-reports) with per-suite outcomes, counts, durations and cleanup results. [Verification](changes/verification-reports/tasks.md#verification) covers skipped, excluded, blocked and failed checks and sanitized reasons.
-- [ ] Provide one verification command that reuses the existing scripts locally and in CI. Support preflight, quick infrastructure-free checks, integration, Aspire, release, dependency audits and a full run. Keep live Azure checks explicitly opt-in even for full runs.
+- [x] Share [one verification command](../README.md#verification-command) locally and in CI. [Verification](changes/unify-verification/tasks.md#verification) covers preflight, quick checks, isolated integration, Aspire, release and dependency audits in a full run with live Azure disabled.
+
+#### Verification follow-ups
+
+- [ ] Verify the [integration workflow](../.github/workflows/integration.yml) on a pull request using the shared command. Record the successful run URL and revision, confirm all required SQL Server, Azurite and emulator cases ran, then require **SQL Server, Azurite and Service Bus emulator** on `main` and verify the applied rule. Keep [live Azure tests](../.github/workflows/live-azure-servicebus-tests.yml) separate.
+- [ ] Report readiness for the selected mode. With the developer stack running, flag shared broker conflicts while evaluating isolated integration and Aspire independently. Keep preflight read-only and report missing prerequisites for isolated runs.
+- [ ] Give each verification run a distinct report directory or identifier. Run twice with the same output base and fail or cancel the second run early. Verify that no earlier results are attributed to the second run.
+- [ ] Produce a consolidated machine-readable report for `full`, including `quick` results. Preserve per-stage timings, test counts, exclusions, cleanup outcomes and sanitized failure reasons. Identify stages that never ran after failure or cancellation.
+- [ ] Exercise [the verification command](../eng/verify.py) with real child processes alongside mocked tests. Verify nonzero exit propagation, cancellation during a running stage, completion of owned cleanup and prevention of later stages.
 
 #### Other verification work
 
 - [x] Resolve the [Aspire Dashboard advisory](https://github.com/advisories/GHSA-4g86-54fm-h9h8) in the [sample AppHost](../samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj). [Verification](changes/patch-aspire-dashboard/tasks.md#verification) covers Aspire 13.6.5 on macOS ARM64 and the reference environment on isolated ports.
 - [x] [Package SQL schema scripts as non-compiling content](changes/fix-sql-package-schema-content/proposal.md). The [consumer check](../eng/verify-sql-package.py) verifies the archive, restored build actions and fresh consumer builds on SDKs 10 and 11.
 - [x] [Run solution restore, build, infrastructure-free tests and the TypeScript/Vite build on pull requests without secrets](../.github/workflows/verify.yml). [Local verification](changes/verify-pull-requests/tasks.md#verification) covers the test selection, locked client build and full Podman command.
-- [ ] Verify the [integration workflow](../.github/workflows/integration.yml) on GitHub and require its check on `main`. The [shared runner](changes/require-integration-ci/tasks.md) covers SQL Server, Azurite and the emulator separately from manual live Azure tests.
 - [x] Verify mixed outbox batches in SQL Server. [The integration test](../tests/MiniBus.Persistence.Sql.Tests/SqlServerIntegrationTests.cs#L196) verifies failure metadata and claim release for an unknown identity alongside a successful dispatch.
 - [x] [Report unavailable emulator workflows as xUnit skips](changes/fix-emulator-test-skips/proposal.md). The [offline adapter check](../eng/test_emulator_skips.py) verifies all four skips and required CI rejection. [Local verification](changes/fix-emulator-test-skips/tasks.md#verification) covers selective skips, readiness failure and the running stack.
 - [x] [Verify clean and incremental Release packs in CI](../eng/verify-release.py). The [hosted job](https://github.com/kipurane/MiniBus/actions/runs/49092800542/job/151012923781) passed for the installed CLI, generated Function App, packaged assets and locked installs. See [timings and regression checks](changes/verify-release-packages/tasks.md#verification).
