@@ -374,7 +374,7 @@
     </header>
 
     <nav class="toc" aria-label="Page sections">
-      <a href="#mental-model">Mental model</a>
+      <a href="#mental-model">Why MiniBus?</a>
       <a href="#processing">Processing</a>
       <a href="#projects">Projects</a>
       <a href="#handlers">Handlers</a>
@@ -385,11 +385,16 @@
     </nav>
 
     <section id="mental-model" class="section-card card">
-      <h2>1. Mental model</h2>
+      <h2>1. Why use MiniBus with Azure Service Bus?</h2>
       <p>
-        Treat MiniBus as a small application-level bus runtime. Azure Functions and Azure Service Bus provide hosting and transport.
-        MiniBus provides the contract model, processing pipeline, handler invocation, saga invocation, routing, recoverability hooks,
-        and optional persistence.
+        For a simple queue consumer, a Service Bus trigger may be all you need. Service Bus delivers messages.
+        MiniBus gives your handlers a shared way to process them, so you can define retry policies and route
+        outgoing messages once per endpoint while keeping Azure SDK types out of business code.
+      </p>
+      <p>
+        For example, if Service Bus redelivers an invoice after Billing commits, the optional SQL inbox lets
+        MiniBus skip the handler. The SQL outbox keeps the original inventory request ready for dispatch
+        even if Billing stopped before sending it.
       </p>
 
       <div class="grid-3">
