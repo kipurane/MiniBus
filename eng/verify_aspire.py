@@ -23,8 +23,8 @@ APP = ROOT / "samples/MiniBus.Samples.AppHost"
 SEED = ROOT / "samples/MiniBus.Samples.Billing.FunctionApp/bin/Debug/net10.0/MiniBus.Samples.Billing.FunctionApp.dll"
 runner = runpy.run_path(str(ROOT / "eng/run-integration.py"))
 INFRA = {"Sql": 1433, "Amqp": 5672, "EmulatorHttp": 5300, "Blob": 10000, "Queue": 10001, "Table": 10002}
-FUNCTIONS = ("Billing", "Inventory", "Dispatcher")
-EXTRA = (*FUNCTIONS, "Tooling", "Dashboard", "Otlp", "Resources")
+FUNCTIONS = runner["ASPIRE_FUNCTIONS"]
+EXTRA = runner["ASPIRE_EXTRA"]
 
 
 def environment(name, ports):

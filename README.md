@@ -307,7 +307,16 @@ Run `./eng/test-integration.sh --preflight` from the repository root to check in
 - **Blocked** means a prerequisite is missing or a port is unavailable. The integration command requires Billing before any fixture runs. Check unidentified listeners before stopping anything. Billing Compose and Aspire need the same six infrastructure ports, and ports 7071 and 7072 can indicate competing message consumers.
 - **Skipped** applies to live Azure tests, which this runner always disables.
 
-Preflight uses Podman by default. Set `MINIBUS_CONTAINER_RUNTIME=docker` for Docker. It checks the default Aspire HTTPS launch profile. Recheck after switching stacks.
+Preflight uses Podman by default. Set `MINIBUS_CONTAINER_RUNTIME=docker` for Docker. Read the results for the command you plan to run. The overall JSON outcome can be blocked even when your mode is ready.
+
+| Command | Preflight result |
+| --- | --- |
+| `integration` | Shared Billing suite results. Active sample consumers can take messages from these tests. |
+| Manual AppHost launch | **Aspire launch** checks the default HTTPS profile and fixed ports. |
+| `integration --isolated` | **Isolated integration** checks the runtime API, Compose and a positive Billing readiness timeout. |
+| `aspire` | **Isolated Aspire** checks the runtime CLI and Functions Core Tools. |
+
+Both isolated modes used by `full` require Python, the selected .NET SDK and `ACCEPT_EULA=Y` if you accept the container terms. Preflight briefly binds and releases each mode’s loopback ports. Existing default-port listeners can stay running. Recheck before startup because port availability can change.
 
 Install Python 3.8+, the repository's .NET SDK and a Compose provider. Start your container runtime. On macOS use `podman machine start` if the machine is stopped.
 

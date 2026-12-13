@@ -72,6 +72,8 @@ SERVICES = {
     EMULATOR + "-sql": ("mssql/server", {14333: 1433}),
     "minibus-billing-functions-storage": ("azure-storage/azurite", {p: p for p in (10000, 10001, 10002)}),
 }
+ASPIRE_FUNCTIONS = ("Billing", "Inventory", "Dispatcher")
+ASPIRE_EXTRA = (*ASPIRE_FUNCTIONS, "Tooling", "Dashboard", "Otlp", "Resources")
 APP_PORTS = {7071: "Billing", 7072: "Inventory", 7073: "Dispatcher",
              17210: "Dashboard HTTPS", 15089: "Dashboard HTTP", 21011: "OTLP", 22135: "Resource service"}
 
@@ -158,23 +160,29 @@ def check_ports(running_names, output):
                 billing_count += 1
             other = "Aspire" if owner == "Billing" else "Billing"
             blocked.add(other)
-            print(image, summary, f"- reusable by {owner}. Stop {owner} services before starting {other}.")
+            print(image, summary, f"- reusable by {owner}. Stop {owner} services before starting {other} on default ports.")
         else:
             blocked.update(owners)
             reason = "unverified listener" if not active else "/".join(active) + " unready or wrong mapping"
             print(image, summary, "-", reason, "- check container health, topology and port owners before retrying.")
 
+    consumer_ports = []
     for port, label in APP_PORTS.items():
         state = port_state(port)
         print(label, port, state)
         if state != "free":
             blocked.add("Aspire")
-            print(f"Free port {port} before launching Aspire.")
+            print(f"Free port {port} before launching Aspire on default ports.")
             if port in (7071, 7072):
                 blocked.add("Billing")
-                print("Stop sample consumers before running broker tests.")
+                consumer_ports.append(str(port))
 
-    return blocked, billing_count
+    conflict = None
+    if consumer_ports:
+        conflict = "Check for competing consumers on " + ", ".join(consumer_ports)
+        print(conflict + ". Stop sample consumers before running shared broker tests.")
+
+    return blocked, billing_count, conflict
 
 
 def readiness_timeout():
@@ -183,6 +191,17 @@ def readiness_timeout():
         return int(value) if value.isdecimal() else 0
     except ValueError:
         return 0
+
+
+def isolated_readiness(label, checks, extra=()):
+    missing = [requirement for requirement, available in checks if not available]
+    try:
+        allocate_ports(extra)
+    except OSError:
+        missing.append("loopback ports unavailable")
+    reason = ", ".join(missing) or None
+    evidence.record(label, "blocked" if missing else "passed", reason)
+    print(label, "blocked - " + reason if missing else "ready")
 
 
 def preflight():
@@ -195,10 +214,11 @@ def preflight():
     sdk = bool(probe("dotnet", "--version"))
     python = sys.version_info >= (3, 8)
     functions = bool(shutil.which("func"))
-    names = output("ps", "--format", "{{.Names}}") if output("info") is not None else None
+    api = output("info") is not None
+    names = output("ps", "--format", "{{.Names}}") if api else None
     runtime = names is not None
     running_names = set((names or "").splitlines())
-    compose = runtime and probe(RUNTIME, "compose", "version") is not None
+    compose = probe(RUNTIME, "compose", "version") is not None
     for label, ok, fix in (
         ("Python", python, "Install Python 3.8+."),
         (".NET SDK", sdk, "Install an SDK matching global.json."),
@@ -209,7 +229,7 @@ def preflight():
         evidence.record(label, "passed" if ok else "blocked", None if ok else fix)
         print(label, "ready" if ok else "blocked - " + fix)
 
-    blocked, billing_count = check_ports(running_names, output)
+    blocked, billing_count, conflict = check_ports(running_names, output)
     # The Docker entry point always checks Compose, even when reusing Billing.
     if RUNTIME == "docker" and not compose:
         blocked.add("Billing")
@@ -221,13 +241,14 @@ def preflight():
         blocked.add("Billing")
         print("Set MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS to a positive integer.")
     integration = python and sdk and runtime and "Billing" not in blocked
-    print("Local integration (shared Billing prerequisite)")
+    reason = conflict or "Check Billing tools, ports, readiness and startup settings"
+    print("Local integration (shared Billing prerequisite)", "ready" if integration else "blocked")
     if sdk and runtime:
         print("  SQL Server and Azurite Testcontainers prerequisites ready (image pulls unchecked)")
     for suites in SUITES.values():
         for suite in suites:
             evidence.record(suite, "passed" if integration else "blocked",
-                            None if integration else "Check Billing tools, ports, readiness and startup settings")
+                            None if integration else reason)
             print(" ", suite, "ready" if integration else "blocked")
     evidence.record("LiveAzureServiceBus", "excluded", "Disabled by local runner")
     print("Live Azure Service Bus skipped (disabled by the local runner)")
@@ -236,6 +257,25 @@ def preflight():
                     None if aspire else "Check Aspire tools and port ownership")
     print("Aspire launch", "ready" if aspire else "blocked",
           "- use ACCEPT_EULA=Y only if you accept the container terms.")
+
+    common = [
+        ("ACCEPT_EULA=Y only if you accept the container terms", os.environ.get("ACCEPT_EULA") == "Y"),
+        ("Python 3.8+", python),
+        (".NET SDK", sdk),
+    ]
+    isolated_readiness("Isolated integration", [
+        *common,
+        (f"{RUNTIME} API", api),
+        ("Compose", compose),
+        ("MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS must be positive", readiness_timeout()),
+    ])
+    # Aspire uses the default CLI connection, independent of the Podman API socket.
+    cli = api if RUNTIME == "docker" else probe(RUNTIME, "info") is not None
+    isolated_readiness("Isolated Aspire", [
+        *common,
+        (f"{RUNTIME} CLI", cli),
+        ("Functions Core Tools", functions),
+    ], ASPIRE_EXTRA)
 
 
 def ensure_stack():

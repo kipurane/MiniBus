@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 runner = runpy.run_path(str(Path(__file__).with_name("run-integration.py")))
 
@@ -47,7 +47,8 @@ class PreflightTests(unittest.TestCase):
             self.assertIn("Aspire launch blocked", report.getvalue())
             self.assertIn("SqlServerIntegrationTests blocked", report.getvalue())
 
-    def report(self, owner=None, busy=(), accept="N", healthy=True, topology=True, wrong_port=False, compose=True):
+    def report(self, owner=None, busy=(), accept="N", healthy=True, topology=True, wrong_port=False,
+               compose=True, functions=True, timeout="180", port_errors=(None, None)):
         preflight = runner["preflight"]
         names = {}
         listening = set(busy)
@@ -76,14 +77,60 @@ class PreflightTests(unittest.TestCase):
                 return "User defined entities created for SB Emulator\nEmulator Service is Successfully Up!" if topology else ""
             self.fail("Unexpected command")
 
-        with patch.dict(preflight.__globals__, RUNTIME="docker", probe=probe,
+        allocate = Mock(side_effect=port_errors)
+        with patch.dict(preflight.__globals__, RUNTIME="docker", probe=probe, allocate_ports=allocate,
                         port_state=lambda p: "listening" if p in listening else "free"), \
-             patch.dict(os.environ, ACCEPT_EULA=accept, MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS="180"), \
-             patch("shutil.which", return_value="installed"), patch("subprocess.run") as run, \
+             patch.dict(os.environ, ACCEPT_EULA=accept, MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS=timeout), \
+             patch("shutil.which", side_effect=lambda tool: functions or tool != "func"), \
+             patch("subprocess.run") as run, \
              patch("sys.stdout", new_callable=io.StringIO) as report:
             preflight()
+            self.assertEqual(allocate.call_args_list, [call(()), call(runner["ASPIRE_EXTRA"])])
             run.assert_not_called()
             return report.getvalue()
+
+    def test_active_consumers_block_shared_tests_but_allow_isolation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "preflight.json")
+            with patch.dict(os.environ, MINIBUS_VERIFICATION_REPORT=str(path)), runner["evidence"].run("preflight"):
+                report = self.report("Billing", busy=[7071, 7072, 7073], accept="Y")
+            entries = {entry["name"]: entry for entry in json.loads(path.read_text())["suites"]}
+        outcomes = {name: entry["outcome"] for name, entry in entries.items()}
+        self.assertIn("competing consumers on 7071, 7072", entries["ServiceBusEmulatorBillingWorkflowTests"]["reason"])
+        self.assertIn("Stop sample consumers", report)
+        self.assertIn("Isolated integration ready", report)
+        self.assertIn("Isolated Aspire ready", report)
+        self.assertEqual(outcomes["ServiceBusEmulatorBillingWorkflowTests"], "blocked")
+        self.assertEqual(outcomes["Aspire"], "blocked")
+        self.assertEqual(outcomes["Isolated integration"], "passed")
+        self.assertEqual(outcomes["Isolated Aspire"], "passed")
+
+    def test_aspire_can_use_podman_cli_without_integration_socket(self):
+        preflight = runner["preflight"]
+        probes = {("dotnet", "--version"): "10", ("podman", "info"): "ok", ("podman", "compose", "version"): "ok"}
+        with patch.dict(preflight.__globals__, RUNTIME="podman", runtime_client=lambda: None,
+                        probe=lambda *args: probes[args], port_state=lambda port: "free", allocate_ports=Mock()), \
+             patch.dict(os.environ, ACCEPT_EULA="Y", MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS="180"), \
+             patch("shutil.which", return_value="installed"), patch("sys.stdout", new_callable=io.StringIO) as report:
+            preflight()
+        self.assertIn("Isolated integration blocked - podman API", report.getvalue())
+        self.assertIn("Isolated Aspire ready", report.getvalue())
+
+    def test_isolated_modes_explain_only_their_own_blockers(self):
+        report = self.report("Billing")
+        for mode in ("Isolated integration", "Isolated Aspire"):
+            self.assertIn(mode + " blocked - ACCEPT_EULA=Y", report)
+        for settings, reason in ((dict(compose=False), "Compose"), (dict(timeout="0"), "MINIBUS_BILLING")):
+            report = self.report(accept="Y", **settings)
+            self.assertIn("Isolated integration blocked - " + reason, report)
+            self.assertIn("Isolated Aspire ready", report)
+        report = self.report(accept="Y", functions=False)
+        self.assertIn("Isolated integration ready", report)
+        self.assertIn("Isolated Aspire blocked - Functions", report)
+        report = self.report(accept="Y", port_errors=(None, OSError("private-value")))
+        self.assertIn("Isolated integration ready", report)
+        self.assertIn("Isolated Aspire blocked - loopback ports", report)
+        self.assertNotIn("private-value", report)
 
     def test_free_ports_allow_startup_only_with_acceptance_for_billing(self):
         self.assertIn("SqlServerIntegrationTests blocked", self.report())
