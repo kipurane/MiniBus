@@ -13,7 +13,7 @@
 
 - [x] 3.1 Run the package job locally with .NET 10 and Node 24 and verify that a different Node major fails early.
 - [x] 3.2 Automate missing, extra and stale archive cases and a real pack with inconsistent npm inputs.
-- [ ] 3.3 Verify the hosted Release package consumers job for the revision containing the changes and record its run link.
+- [x] 3.3 Verify the hosted Release package consumers job for the revision containing the changes and record its run link.
 
 ## Verification
 
@@ -23,7 +23,4 @@
 - `CI=true python3 eng/verify-release.py` passed locally on macOS with SDK 11.0.101 and Node 26.13.1. Clean Release pack took 46.74 s and incremental pack took 9.41 s including restore. Both produced the expected 14 packages and matched fresh Vite output. The changed lockfile and publish probes both removed the stale dependency marker. Published HTML contained the publish-specific title.
 - The installed CLI returned help. The generated app built and all four restored MiniBus archives matched the clean solution packages byte for byte. Standalone `./eng/verify-templates.sh` also passed. Restore reported existing sample dependency advisories including NU1904 for Aspire.Dashboard.Sdk.osx-arm64.
 - After toolchain alignment, `CI=true python3 eng/verify-release.py` passed locally on macOS with .NET 10.0.405 and standalone Node 24.24.0. Clean pack took 26.93 s and incremental pack took 3.66 s. The CLI, generated Function App, asset comparisons, publish and dependency replacement passed. The automated probes rejected all three corrupted archives and a mismatched React manifest without rewriting the lockfile. Node 26.13.1 stopped before pack with the expected version diagnostic.
-
-## Workflow follow-up
-
-[The main run for 95ac759](https://github.com/kipurane/MiniBus/actions/runs/49041580104) ran the solution and client jobs only. Task 3.3 stays open until a hosted Ubuntu run includes the new package job and passes. No workflow was pushed during local verification.
+- The [hosted Release package consumers job](https://github.com/kipurane/MiniBus/actions/runs/49092800542/job/151012923781) passed on Ubuntu for commit `117354a` on `main`.
