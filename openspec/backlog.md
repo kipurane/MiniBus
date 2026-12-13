@@ -21,11 +21,13 @@ The six planned verification improvements are complete. Next, [verify and requir
 
 #### Verification follow-ups
 
+See [run isolation, summary and cancellation evidence](changes/consolidate-verification-runs/tasks.md#local-verification).
+
 - [ ] Verify the [integration workflow](../.github/workflows/integration.yml) on a pull request using the shared command. Record the successful run URL and revision, confirm all required SQL Server, Azurite and emulator cases ran, then require **SQL Server, Azurite and Service Bus emulator** on `main` and verify the applied rule. Keep [live Azure tests](../.github/workflows/live-azure-servicebus-tests.yml) separate.
 - [x] [Report readiness for the selected mode](changes/report-mode-readiness/tasks.md#verification). With the developer stack running, flag shared broker conflicts while evaluating isolated integration and Aspire independently. Keep preflight read-only and report missing prerequisites for isolated runs.
-- [ ] Give each verification run a distinct report directory or identifier. Run twice with the same output base and fail or cancel the second run early. Verify that no earlier results are attributed to the second run.
-- [ ] Produce a consolidated machine-readable report for `full`, including `quick` results. Preserve per-stage timings, test counts, exclusions, cleanup outcomes and sanitized failure reasons. Identify stages that never ran after failure or cancellation.
-- [ ] Exercise [the verification command](../eng/verify.py) with real child processes alongside mocked tests. Verify nonzero exit propagation, cancellation during a running stage, completion of owned cleanup and prevention of later stages.
+- [x] Give each verification run a distinct report directory or identifier. Run twice with the same output base and fail or cancel the second run early. Verify that no earlier results are attributed to the second run.
+- [x] Produce a consolidated machine-readable report for `full`, including `quick` results. Preserve per-stage timings, test counts, exclusions, cleanup outcomes and sanitized failure reasons. Identify stages that never ran after failure or cancellation.
+- [x] Exercise [the verification command](../eng/verify.py) with real child processes alongside mocked tests. Verify nonzero exit propagation, cancellation during a running stage, completion of owned cleanup and prevention of later stages.
 
 #### Other verification work
 
