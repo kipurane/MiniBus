@@ -87,6 +87,29 @@ The adapter excludes the incoming message and original IDs, type and content met
 
 The retry's broker ID and `MiniBus.MessageId` change with each delayed attempt. Repeating the same schedule on the same queue reuses that attempt's ID. The inbox and recovery diagnostics use the first nonblank value among `MiniBus.OriginalMessageId`, `MiniBus.MessageId` and the broker ID. The scheduler stores that key in `MiniBus.OriginalMessageId` for later attempts.
 
+### Validate endpoint configuration at startup
+
+Call `AddMiniBusEndpointValidation` once alongside `AddMiniBusAzureFunctions`. Declare the contracts this endpoint receives, including saga-only messages. Keep outgoing-only contracts out of the list. The [Billing host](../../samples/MiniBus.Samples.Billing.FunctionApp/Program.cs) uses this pattern.
+
+```csharp
+services.AddMiniBusEndpointValidation(endpoint =>
+{
+    endpoint.IncludeTriggersFrom<BillingInputFunction>();
+    endpoint.IncludeTriggersFrom<BillingEventsFunction>();
+    endpoint.Queue<CreateInvoice>("billing-queue", "billing.create-invoice");
+    endpoint.Subscription<InvoiceCreated>("domain-events", "billing", "billing.invoice-created");
+    endpoint.RetryQueue<InvoiceCreated>("billing-queue");
+});
+```
+
+The generic host checks the final registrations before hosted services start. Building a service provider alone does not run validation. The check constructs the processor and resolves scoped handlers without invoking them. Keep constructors free of business effects. Commands need a handler or an enabled, mapped saga. Call `endpoint.AllowUnhandledEvent<TEvent>()` for a declared event that may have no consumer. Existing consumers still run.
+
+- Supply the expected primary identity to catch missing or renamed mappings. Omitting it allows the CLR fallback. Both paths check that the identity resolves back to the contract.
+- Include all relevant function classes to compare declarations with literal Service Bus trigger attributes. The check does not expand settings expressions or query the broker. Omit the class list for declarations alone.
+- With a transport route table, declare matching command queues, scheduled destinations and event topics. Receive-only endpoints without delayed retries can omit the table. Delayed retries must target a declared local queue for the contract. Declare a separate retry destination with `RetryQueue<TMessage>`.
+- Durable outbox processing needs one owner. SQL hosted dispatch registers one automatically. For a timer or manual drain, set `endpoint.ExternalOutboxOwner` to its name instead. The check cannot establish whether an external process is running. Direct delivery needs no owner.
+- SQL session factories open a connection and issue zero-row reads against the configured inbox and enabled outbox and saga tables. Apply all SQL scripts in filename order before startup. The check verifies required columns through script 005. It does not inspect indexes, apply migrations or verify data. Custom session factories can implement `IMiniBusSchemaValidator`.
+
 ### Permanent failures and retry limits
 
 A committed inbox duplicate skips processing even if its contract has since been retired. For new deliveries, MiniBus checks the message type, retry counters and claim-check metadata before reading a payload or invoking handlers. If opening the inbox fails, MiniBus still checks the envelope before deciding whether to retry. An unknown or missing type, invalid claim-check flag or malformed enabled reference, or invalid attempt or limit header ends processing immediately. Omitted counters start at zero. Supply decimal digits in the range 0 through 2147483647. The local policy sets the limits.

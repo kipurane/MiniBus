@@ -4,6 +4,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using MiniBus.AzureFunctions.Processing;
 using MiniBus.AzureFunctions.Settlement;
 using MiniBus.AzureServiceBus.Dispatching;
@@ -25,6 +26,29 @@ namespace MiniBus.AcceptanceTests;
 
 public sealed class ReferenceSolutionAcceptanceTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SampleHosts_ValidateConfiguredTriggersAndConsumers(bool billing)
+    {
+        using var host = new HostBuilder().ConfigureServices(services =>
+        {
+            if (billing)
+            {
+                Samples.Billing.FunctionApp.Program.ConfigureServices(services, CreateBillingConfiguration());
+                services.RemoveAll<IAzureServiceBusSender>();
+                services.AddSingleton<IAzureServiceBusSender>(new RecordingServiceBusSender());
+            }
+            else
+            {
+                Samples.Inventory.FunctionApp.Program.ConfigureServices(services, CreateInventoryConfiguration());
+            }
+        }).Build();
+
+        await host.StartAsync();
+        await host.StopAsync();
+    }
+
     [Theory]
     [InlineData("seed")]
     [InlineData("--seed")]

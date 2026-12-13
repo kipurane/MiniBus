@@ -2,6 +2,8 @@ using Microsoft.Azure.Functions.Worker.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using MiniBus.AzureFunctions.DependencyInjection;
+using MiniBus.Samples.Contracts.Billing;
 
 namespace MiniBus.Samples.Billing.FunctionApp;
 
@@ -55,6 +57,18 @@ public static class Program
         IServiceCollection services,
         IConfiguration configuration)
     {
-        return services.AddBillingMiniBus(configuration);
+        return services.AddBillingMiniBus(configuration)
+            .AddMiniBusEndpointValidation(endpoint =>
+            {
+                endpoint.IncludeTriggersFrom<BillingInputFunction>();
+                endpoint.IncludeTriggersFrom<BillingEventsFunction>();
+                endpoint.Queue<CreateInvoice>(BillingTopology.InputQueue, "billing.create-invoice");
+                endpoint.Subscription<InvoiceCreated>(BillingTopology.EventsTopic, BillingTopology.BillingSubscription, "billing.invoice-created");
+                endpoint.RetryQueue<InvoiceCreated>(BillingTopology.InputQueue);
+                if (BillingSampleSqlPersistence.IsEnabled(configuration))
+                {
+                    endpoint.ExternalOutboxOwner = "Billing timer or manual drain";
+                }
+            });
     }
 }

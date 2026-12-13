@@ -10,7 +10,7 @@ Prioritize [production reliability](#production-reliability) before extending th
 
 ### Development and verification improvements
 
-The six planned verification improvements and [verification follow-ups](#verification-follow-ups) are complete. The next framework priority is [endpoint configuration validation at startup](#developer-experience).
+The six planned verification improvements and [verification follow-ups](#verification-follow-ups) are complete. [Endpoint configuration validation at startup](#developer-experience) is also complete.
 
 - [x] Add report-only [`./eng/test-integration.sh --preflight`](../README.md#run-local-integration-tests). [Verification](changes/integration-preflight/tasks.md#verification) covers tool and runtime checks, service readiness, port ownership, integration and Aspire predictions, recovery guidance and credential suppression.
 - [x] [Audit direct and transitive NuGet and tooling npm dependencies](../README.md#dependency-audits) on pull requests and a weekly schedule. [Verification](changes/audit-dependencies/tasks.md#verification) covers platform-specific Dashboard packages, resolved versions, advisory links and high or critical failures.
@@ -102,7 +102,7 @@ Basic saga contracts, correlation, invocation, in-memory persistence, SQL persis
 
 ### Developer experience
 
-- [ ] Validate endpoint configuration at startup. Check serializer, handler and saga registrations, trigger and retry routes, schema version, identity mappings and dispatcher ownership. Offer diagnostics for commands with no consumer while preserving intentional saga-only and ignored-event paths.
+- [x] [Validate endpoint configuration at startup](changes/validate-endpoints/tasks.md#local-verification). Check serializer, handler and saga registrations, trigger and retry routes, schema version, identity mappings and dispatcher ownership. Offer diagnostics for commands with no consumer while preserving intentional saga-only and ignored-event paths.
 - [ ] Check that dispatchers sharing an outbox table can resolve and route every row, or support endpoint-specific claims. Cover two endpoints with different routes and a shared schema.
 - [ ] Add a processor test harness with a controllable clock, recording transport and settlement, duplicate delivery, fault injection and ordered saga scenarios. Exercise the same interfaces as the Functions adapter.
 - [ ] Add compatibility fixtures for earlier JSON contracts, queued aliases, stored outbox rows and saga data. Document rollout, rollback and payload migration when an alias alone is insufficient.

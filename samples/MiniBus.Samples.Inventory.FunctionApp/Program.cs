@@ -2,6 +2,8 @@ using Microsoft.Azure.Functions.Worker.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using MiniBus.AzureFunctions.DependencyInjection;
+using MiniBus.Samples.Contracts.Inventory;
 
 namespace MiniBus.Samples.Inventory.FunctionApp;
 
@@ -20,6 +22,11 @@ public static class Program
         IServiceCollection services,
         IConfiguration configuration)
     {
-        return services.AddInventoryMiniBus(configuration);
+        return services.AddInventoryMiniBus(configuration)
+            .AddMiniBusEndpointValidation(endpoint =>
+            {
+                endpoint.IncludeTriggersFrom<InventoryInputFunction>();
+                endpoint.Queue<ReserveInventory>(InventoryTopology.InputQueue, "inventory.reserve");
+            });
     }
 }

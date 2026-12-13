@@ -19,7 +19,7 @@ Two medium-impact issues also have fixes. The processor validates [inbox and out
 
 **Before deploying**, stop old dispatchers and apply the [SQL upgrade scripts](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md#retries-and-quarantine) in order. Monitor quarantined rows and size leases for slow batches. A crash after broker acceptance can still cause duplicate delivery. Test idempotency, settlement failure and subscriber isolation in your own topology. The [live Azure suite](https://github.com/kipurane/MiniBus/blob/main/tests/MiniBus.AzureServiceBus.IntegrationTests/README.md) requires explicit opt-in.
 
-**Still open.** Rapid view changes can leave stale SQL results in the browser. Confirm uncertain results with the [CLI](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md). Startup configuration validation and better dispatcher health reporting remain [backlog items](https://github.com/kipurane/MiniBus/blob/main/openspec/backlog.md).
+**Still open.** Rapid view changes can leave stale SQL results in the browser. Confirm uncertain results with the [CLI](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md). [Startup validation](../src/MiniBus.AzureFunctions/README.md#validate-endpoint-configuration-at-startup) is available. Better dispatcher health reporting remains on the [backlog](../openspec/backlog.md).
 
 ## Original findings from 12 December 2026
 
@@ -110,7 +110,7 @@ First establish an application latency and recovery target. At steady load and a
 ### Development
 
 - **Feedback time.** Run `python3 eng/verify.py quick` for the [offline checks](https://github.com/kipurane/MiniBus/blob/main/.github/workflows/verify.yml). The [integration workflow](https://github.com/kipurane/MiniBus/blob/main/.github/workflows/integration.yml) exercises local services separately. [Live Azure tests](https://github.com/kipurane/MiniBus/blob/main/.github/workflows/live-azure-servicebus-tests.yml) require manual dispatch.
-- **Configuration drift.** [Analyzers](https://github.com/kipurane/MiniBus/blob/00cabd39064f67ad7e3790fb7c21044ec9ac4164/src/MiniBus.Analyzers/MiniBusDiagnosticDescriptors.cs) check visible code. Verify routes, manual settlement and schema with the [isolated Aspire workflow](https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.AppHost/README.md#automated-verification). Startup checks for missing handlers and dispatcher ownership remain useful.
+- **Configuration drift.** [Analyzers](https://github.com/kipurane/MiniBus/blob/00cabd39064f67ad7e3790fb7c21044ec9ac4164/src/MiniBus.Analyzers/MiniBusDiagnosticDescriptors.cs) check visible code. Verify routes, manual settlement and schema with the [isolated Aspire workflow](https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.AppHost/README.md#automated-verification). Enable [startup checks](../src/MiniBus.AzureFunctions/README.md#validate-endpoint-configuration-at-startup) for missing handlers and dispatcher ownership.
 - **Packaging.** Run `python3 eng/verify.py release` to check clean and incremental packages, locked client installs, packaged assets and fresh consumers. See the [verification guide](https://github.com/kipurane/MiniBus/blob/main/README.md#verification-command) for prerequisites and reporting.
 
 ## Original Service Bus inspection review
