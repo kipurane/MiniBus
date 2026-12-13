@@ -818,15 +818,69 @@
     </section>
 
     <section id="sagas" class="section-card card">
-      <h2>5. Developing sagas</h2>
-      <p>
-        Sagas model long-running workflows. MiniBus saga support is explicit: define saga data, inherit from
-        <code>MiniBusSaga&lt;TData&gt;</code>, implement <code>IHandleSagaMessages&lt;TMessage&gt;</code>, configure correlation rules, and register saga mappings at startup.
-      </p>
+      <h2>5. One payment timeout, two implementations</h2>
+      <p>When <code>InvoiceCreated</code> arrives, start tracking the invoice and schedule
+        <code>InvoicePaymentTimeout</code> for seven days later. When the timeout arrives, find the invoice
+        by ID and mark it timed out. Ignore timeouts for unknown or completed invoices.</p>
+      <p>Both examples start after the trigger deserializes the message. They show the timeout path only.
+        The host sends scheduled messages to <code>billing-timeouts</code> and needs a trigger to receive them.</p>
 
       <div class="grid-2">
         <div>
-          <h3>Saga shape</h3>
+          <h3>Azure Service Bus SDK only</h3>
+          <p>Service Bus schedules delivery. The application owns the state lookup and decides which transitions are valid.
+            This single-process example shares one dictionary across invocations.</p>
+          <pre><code>public enum PaymentState { Waiting, TimedOut }
+
+public sealed class SdkBillingWorkflow(
+    ServiceBusSender timeouts,
+    ConcurrentDictionary&lt;string, PaymentState&gt; states)
+{
+    public async Task Handle(
+        InvoiceCreated message,
+        CancellationToken ct)
+    {
+        var id = message.InvoiceId;
+        var state = states.GetOrAdd(
+            id, PaymentState.Waiting);
+
+        if (state == PaymentState.TimedOut)
+            return;
+
+        var timeout = new InvoicePaymentTimeout(id);
+        var body = BinaryData.FromObjectAsJson(timeout);
+        var scheduled = new ServiceBusMessage(body)
+        {
+            Subject = nameof(InvoicePaymentTimeout),
+            ContentType = "application/json",
+            CorrelationId = id
+        };
+
+        await timeouts.ScheduleMessageAsync(
+            scheduled,
+            DateTimeOffset.UtcNow.AddDays(7),
+            ct);
+    }
+
+    public Task Handle(
+        InvoicePaymentTimeout message,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        states.TryUpdate(
+            message.InvoiceId,
+            PaymentState.TimedOut,
+            PaymentState.Waiting);
+
+        return Task.CompletedTask;
+    }
+}</code></pre>
+        </div>
+
+        <div>
+          <h3>MiniBus saga on Azure Service Bus</h3>
+          <p>Declare which message starts the saga and how to find it again. MiniBus loads and saves state through the registered store.
+            It ignores timeouts for missing or completed sagas.</p>
           <pre><code>public sealed class BillingSagaData : ISagaData
 {
     public Guid Id { get; set; }
@@ -873,7 +927,14 @@ public sealed class BillingSaga :
     }
 }</code></pre>
         </div>
+      </div>
 
+      <p class="callout"><strong>What survives a restart?</strong> The broker keeps the scheduled timeout, but a dictionary
+        or in-memory saga store loses the invoice state. For a durable SDK implementation, use shared storage and
+        coordinate state changes with scheduling. With MiniBus SQL persistence and the outbox enabled, the saga state
+        and timeout request commit together. A dispatcher schedules the timeout after commit.</p>
+
+      <div class="grid-2">
         <div>
           <h3>Saga lifecycle</h3>
           <div class="flow" tabindex="0" role="img" aria-label="Saga lifecycle diagram">
@@ -905,7 +966,12 @@ public sealed class BillingSaga :
             </svg>
           </div>
 
-          <h3>Registration</h3>
+          <p><code>StartsWith</code> lets an invoice event create a workflow. <code>Correlate</code> uses
+            the invoice ID to find it. <code>MarkAsComplete</code> prevents later timeouts from running the handler again.</p>
+        </div>
+
+        <div>
+          <h3>MiniBus registration</h3>
           <pre><code>services.AddMiniBusAzureFunctions(options =&gt;
 {
     options.EndpointName = "Billing";
@@ -922,7 +988,7 @@ services.AddMiniBusSqlPersistence(connectionString);</code></pre>
 
           <div class="callout">
             SQL registers saga persistence with optimistic concurrency. For an in-memory sample or test, replace the SQL registration with
-            <code>services.AddSingleton&lt;ISagaPersistence, InMemorySagaPersistence&gt;();</code> Choose one store.
+            <code>services.AddSingleton&lt;ISagaPersistence, InMemorySagaPersistence&gt;();</code> Choose one store. See the <a href="#startup">startup example</a> for the timeout route.
           </div>
         </div>
       </div>
