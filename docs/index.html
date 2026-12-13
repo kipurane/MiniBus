@@ -208,6 +208,14 @@
     .comparison td:last-child, .comparison thead th:last-child { background: rgba(167,243,208,.06); }
     .comparison thead th:last-child { color: var(--accent-2); }
 
+    .comparison .key-benefit td:last-child {
+      background: rgba(167,243,208,.13);
+      box-shadow: inset 3px 0 var(--accent-2);
+      color: var(--text);
+    }
+    .comparison .key-benefit strong { color: var(--accent-2); }
+    .comparison .badge { display: block; width: fit-content; margin-bottom: 5px; }
+
     @media screen and (max-width: 760px) {
       .comparison, .comparison tbody, .comparison tr, .comparison th, .comparison td { display: block; }
       .comparison thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -360,6 +368,8 @@
       pre { background: #f7f7f7; color: #111; border-color: #ddd; white-space: pre-wrap; }
       .flow svg, .grid-2 .flow svg { min-width: 0; }
       .comparison tr { break-inside: avoid; }
+      .comparison .key-benefit strong, .comparison .badge { color: #111; }
+      .comparison .key-benefit td:last-child { box-shadow: none; }
       .comparison th, .comparison td { color: #111 !important; background: white !important; }
       .toc { display: none; }
     }
@@ -442,10 +452,10 @@
         </thead>
         <tbody>
           <tr><th scope="rowgroup" colspan="3">Writing handlers</th></tr>
-          <tr>
-            <th scope="row">Business logic</th>
+          <tr class="key-benefit">
+            <th scope="row"><span class="badge">Key benefit</span> Business logic</th>
             <td>A Function can bind a typed input. You decide how to separate business logic from trigger and SDK types.</td>
-            <td>Handlers receive typed contracts and a shared context. A thin Function wrapper passes messages to the processor.</td>
+            <td><strong>Keep Azure SDK types out of business logic.</strong> Handlers receive typed contracts and a shared context.</td>
           </tr>
           <tr>
             <th scope="row">Handler lifetimes</th>
@@ -470,10 +480,10 @@
         </tbody>
         <tbody>
           <tr><th scope="rowgroup" colspan="3">Handling failures and long-running work</th></tr>
-          <tr>
-            <th scope="row">Processing retries</th>
+          <tr class="key-benefit">
+            <th scope="row"><span class="badge">Key benefit</span> Processing retries</th>
             <td>The SDK retries transient broker operations. The broker can redeliver unsettled messages.</td>
-            <td>Configure bounded immediate and delayed handler retries. Route a failed event back to its own endpoint without republishing to healthy subscribers.</td>
+            <td><strong>Define handler retries once per endpoint.</strong> Set immediate and delayed retry limits. Retry a failed event without republishing it to healthy subscribers.</td>
           </tr>
           <tr>
             <th scope="row">Permanent failures</th>
@@ -485,15 +495,15 @@
             <td>The host or your code completes the message. A lost acknowledgement can lead to redelivery.</td>
             <td>When MiniBus owns settlement, a completion error reaches the host without rerunning the handler in that invocation.</td>
           </tr>
-          <tr>
-            <th scope="row">Duplicate processing</th>
+          <tr class="key-benefit">
+            <th scope="row"><span class="badge">Key benefit</span> Duplicate processing</th>
             <td><a href="https://learn.microsoft.com/en-us/azure/service-bus-messaging/duplicate-detection">Broker duplicate detection</a> filters repeated sends within a configured window. An accepted message can still be redelivered.</td>
-            <td>The optional SQL inbox skips work already committed for the same endpoint and logical message ID while that record is retained.</td>
+            <td><strong>Skip completed work on redelivery.</strong> The optional SQL inbox checks the endpoint and logical message ID while the committed record is retained.</td>
           </tr>
-          <tr>
-            <th scope="row">Reliable outgoing work</th>
+          <tr class="key-benefit">
+            <th scope="row"><span class="badge">Key benefit</span> Reliable outgoing work</th>
             <td><a href="https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-transactions">Service Bus transactions</a> group broker operations. Coordinating those with SQL writes takes application code.</td>
-            <td>The optional SQL outbox commits outgoing operations with the inbox and SQL saga changes. A dispatcher reuses stable message IDs on replay.</td>
+            <td><strong>Recover pending sends after a crash.</strong> The optional SQL outbox commits outgoing operations with the inbox and SQL saga changes. A dispatcher reuses stable message IDs on replay.</td>
           </tr>
           <tr>
             <th scope="row">Dispatch recovery</th>
@@ -528,10 +538,10 @@
             <td>Inspect broker entities and dead letters with Azure tools. Connect those findings to your own application records.</td>
             <td>The <a href="#operations">CLI and web UI</a> show SQL inbox, outbox and saga records by correlation ID. The CLI also lists entities and peeks at dead-letter metadata.</td>
           </tr>
-          <tr>
-            <th scope="row">Unit tests</th>
+          <tr class="key-benefit">
+            <th scope="row"><span class="badge">Key benefit</span> Unit tests</th>
             <td>Design test doubles or isolate business logic from bindings and SDK clients.</td>
-            <td><code>TestableMiniBusContext</code> captures sent, published and scheduled messages for direct handler and saga tests without a broker.</td>
+            <td><strong>Test handlers and sagas without a broker.</strong> <code>TestableMiniBusContext</code> captures sent, published and scheduled messages for assertions.</td>
           </tr>
           <tr>
             <th scope="row">Project setup</th>
