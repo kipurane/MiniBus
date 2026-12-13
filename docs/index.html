@@ -394,7 +394,7 @@
       <p>
         For example, if Service Bus redelivers an invoice after Billing commits, the optional SQL inbox lets
         MiniBus skip the handler. The SQL outbox keeps the original inventory request ready for dispatch
-        even if Billing stopped before sending it.
+        even if Billing stopped before sending it. <a href="#handlers">Compare the two handlers side by side.</a>
       </p>
 
       <div class="grid-3">
@@ -569,55 +569,91 @@
     </section>
 
     <section id="handlers" class="section-card card">
-      <h2>4. Developing handlers</h2>
-      <p>
-        A handler is deliberately small: it receives a deserialized contract, <code>MiniBusContext</code>, and a cancellation token.
-        The context exposes outgoing message operations, so the handler does not need Service Bus sender clients or Function trigger artifacts.
-      </p>
+      <h2>4. One invoice handler, two implementations</h2>
+      <p>Both examples start with a deserialized <code>CreateInvoice</code> command. Each publishes
+        <code>InvoiceCreated</code> to the <code>domain-events</code> topic and sends
+        <code>ReserveInventory</code> to the <code>inventory-queue</code> queue.
+        The trigger and incoming message settlement are outside the handler.</p>
 
       <div class="grid-2">
         <div>
-          <h3>Handler shape</h3>
-          <pre><code>public sealed record CreateInvoice(
-    string InvoiceId,
-    string CustomerId,
-    decimal Amount) : ICommand;
+          <h3>Azure Service Bus SDK only</h3>
+          <p>The host supplies two reusable senders, one for each destination. The handler builds the JSON messages and calls each sender.</p>
+          <pre><code>public sealed class SdkInvoiceHandler(
+    ServiceBusSender events,
+    ServiceBusSender inventory)
+{
+    public async Task Handle(
+        CreateInvoice invoice,
+        CancellationToken ct)
+    {
+        var created = new InvoiceCreated(
+            invoice.InvoiceId,
+            invoice.CustomerId,
+            invoice.Amount);
 
-public sealed class CreateInvoiceHandler
+        var reserve = new ReserveInventory(
+            invoice.InvoiceId,
+            invoice.CustomerId,
+            "sample-sku", 1);
+
+        await events.SendMessageAsync(
+            ToMessage(created), ct);
+        await inventory.SendMessageAsync(
+            ToMessage(reserve), ct);
+    }
+
+    private static ServiceBusMessage ToMessage&lt;T&gt;(
+        T value) =&gt;
+        new(BinaryData.FromObjectAsJson(value))
+        {
+            ContentType = "application/json",
+            Subject = typeof(T).Name
+        };
+}</code></pre>
+        </div>
+        <div>
+          <h3>MiniBus on Azure Service Bus</h3>
+          <p>The handler publishes an event and sends a command. MiniBus handles serialization and selects destinations from the <a href="#startup">startup routes</a>.</p>
+          <pre><code>public sealed class CreateInvoiceHandler
     : IHandleMessages&lt;CreateInvoice&gt;
 {
     public async Task Handle(
-        CreateInvoice message,
+        CreateInvoice invoice,
         MiniBusContext context,
-        CancellationToken cancellationToken)
+        CancellationToken ct)
     {
-        await context.Publish(
-            new InvoiceCreated(
-                message.InvoiceId,
-                message.CustomerId,
-                message.Amount),
-            cancellationToken);
+        var created = new InvoiceCreated(
+            invoice.InvoiceId,
+            invoice.CustomerId,
+            invoice.Amount);
 
-        await context.Send(
-            new ReserveInventory(
-                message.InvoiceId,
-                message.CustomerId,
-                "sample-sku",
-                1),
-            cancellationToken);
+        var reserve = new ReserveInventory(
+            invoice.InvoiceId,
+            invoice.CustomerId,
+            "sample-sku", 1);
+
+        await context.Publish(created, ct);
+        await context.Send(reserve, ct);
     }
 }</code></pre>
         </div>
+      </div>
 
-        <div class="tight">
-          <h3>Handler rules</h3>
-          <div class="matrix">
-            <div class="matrix-row"><strong>Use contracts</strong><span>Define messages as <code>ICommand</code>, <code>IEvent</code>, or <code>IMessage</code>.</span></div>
-            <div class="matrix-row"><strong>Use DI</strong><span>Register each handler explicitly. Handlers and registered sagas share scoped services within one attempt. Each immediate retry gets a fresh scope.</span></div>
-            <div class="matrix-row"><strong>Use MiniBusContext</strong><span>Call <code>Send</code>, <code>Publish</code>, and <code>Schedule</code> from context instead of constructing broker messages.</span></div>
-            <div class="matrix-row"><strong>Keep idempotency</strong><span>Outbox dispatch is at-least-once. Downstream handlers should tolerate duplicates; SQL inbox helps with receive-side deduplication.</span></div>
-            <div class="matrix-row"><strong>Test directly</strong><span>Unit test handler logic without Azure Functions host, Service Bus emulator, or Azure SDK objects unless infrastructure behavior is under test.</span></div>
-          </div>
+      <p class="callout"><strong>What if the second send fails?</strong>
+        In the SDK example, the event may already be on the topic. Retrying the handler can publish it again.
+        MiniBus direct sends have the same risk. With the <a href="#operations">SQL inbox and outbox</a> enabled,
+        MiniBus commits both outgoing operations with the inbox record. A dispatcher retries failed deliveries separately.
+        Consumers still need to tolerate duplicates.</p>
+
+      <div class="tight">
+        <h3>Handler rules</h3>
+        <div class="matrix">
+          <div class="matrix-row"><strong>Use contracts</strong><span>Define messages as <code>ICommand</code>, <code>IEvent</code>, or <code>IMessage</code>.</span></div>
+          <div class="matrix-row"><strong>Use DI</strong><span>Register each handler explicitly. Handlers and registered sagas share scoped services within one attempt. Each immediate retry gets a fresh scope.</span></div>
+          <div class="matrix-row"><strong>Use MiniBusContext</strong><span>Call <code>Send</code>, <code>Publish</code>, and <code>Schedule</code> from context instead of constructing broker messages.</span></div>
+          <div class="matrix-row"><strong>Keep idempotency</strong><span>Outbox dispatch is at-least-once. Downstream handlers should tolerate duplicates; SQL inbox helps with receive-side deduplication.</span></div>
+          <div class="matrix-row"><strong>Test directly</strong><span>Unit test handler logic without Azure Functions host, Service Bus emulator, or Azure SDK objects unless infrastructure behavior is under test.</span></div>
         </div>
       </div>
     </section>
