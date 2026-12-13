@@ -2,8 +2,8 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-if (( $# > 1 )) || [[ $# == 1 && $1 != --solution ]]; then
-    echo "Usage: $0 [--solution]" >&2
+if (( $# > 1 )) || [[ $# == 1 && $1 != --solution && $1 != --preflight ]]; then
+    echo "Usage: $0 [--solution | --preflight]" >&2
     exit 2
 fi
 
@@ -12,6 +12,11 @@ case "$MINIBUS_CONTAINER_RUNTIME" in
     podman|docker) ;;
     *) echo "MINIBUS_CONTAINER_RUNTIME must be podman or docker." >&2; exit 1 ;;
 esac
+
+if [[ ${1:-} == --preflight ]]; then
+    command -v python3 >/dev/null || { echo "Install Python 3.8+ to run preflight." >&2; exit 1; }
+    exec python3 eng/run-integration.py --preflight
+fi
 
 for tool in "$MINIBUS_CONTAINER_RUNTIME" python3 dotnet; do
     command -v "$tool" >/dev/null || { echo "Missing required command: $tool" >&2; exit 1; }

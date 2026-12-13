@@ -13,6 +13,8 @@ The AppHost composes the existing Billing Function App, Inventory Function App, 
 
 ## Run
 
+From the repository root, run [`./eng/test-integration.sh --preflight`](../../README.md#run-local-integration-tests) to check the default Dashboard, telemetry, resource service, Functions and infrastructure ports before launching. The report identifies reusable Aspire containers and conflicting Billing services.
+
 Stop any manually started compose stack first so the AppHost can own the local emulator and SQL ports:
 
 ```bash

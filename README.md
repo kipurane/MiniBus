@@ -263,6 +263,14 @@ Web pack and publish run `npm ci` before Vite, replacing any existing `ClientApp
 
 ### Run local integration tests
 
+Run `./eng/test-integration.sh --preflight` from the repository root to check integration and [Aspire](samples/MiniBus.Samples.AppHost/README.md) prerequisites. It inspects the local runtime, container identity, published ports, health where available, current emulator startup logs and TCP listeners. It starts no services or tests and suppresses raw probe output. A completed report exits zero even when it finds blockers.
+
+- **Ready** means the command can attempt startup or reuse the indicated services. Image pulls, database queries and application behavior remain unverified.
+- **Blocked** means a prerequisite is missing or a port is unavailable. The integration command requires Billing before any fixture runs. Check unidentified listeners before stopping anything. Billing Compose and Aspire need the same six infrastructure ports, and ports 7071 and 7072 can indicate competing message consumers.
+- **Skipped** applies to live Azure tests, which this runner always disables.
+
+Preflight uses Podman by default. Set `MINIBUS_CONTAINER_RUNTIME=docker` for Docker. It checks the default Aspire HTTPS launch profile. Recheck after switching stacks.
+
 Start Podman and stop the Billing and Inventory Function hosts so they cannot consume test messages. On macOS use `podman machine start` if the machine is stopped. Install a Podman Compose provider, Python 3.8+ and the repository's .NET SDK.
 
 From the repository root, if you accept the Service Bus emulator and SQL Server container terms, run
