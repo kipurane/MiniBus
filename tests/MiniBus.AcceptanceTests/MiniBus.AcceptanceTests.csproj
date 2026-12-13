@@ -32,6 +32,7 @@
 
     <ItemGroup>
         <Using Include="Xunit" />
+        <Compile Include="../../samples/MiniBus.Samples.AppHost/LocalPorts.cs" Link="LocalPorts.cs" />
         <Compile Include="../MiniBus.AzureServiceBus.IntegrationTests/DelayedRetryScenario.cs" Link="DelayedRetryScenario.cs" />
         <Compile Include="../MiniBus.AzureServiceBus.IntegrationTests/ReceiverMessageActions.cs" Link="ReceiverMessageActions.cs" />
     </ItemGroup>

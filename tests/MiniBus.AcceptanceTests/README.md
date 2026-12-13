@@ -10,13 +10,15 @@ The [outgoing message tests](OutgoingMessageMetadataTests.cs) exercise a claim-c
 
 See the [local integration setup](../../README.md#run-local-integration-tests) for the full suite with automatic Podman discovery, or the [pull request checks](../../README.md#pull-request-checks) to run Tier 1 without local services.
 
-The Service Bus emulator tests require the [Billing sample stack](../../samples/MiniBus.Samples.Billing.FunctionApp/README.md). Stop the sample Function hosts before running the tests so they do not consume the same messages. The SQL-backed emulator scenario also uses the compose SQL endpoint on `localhost:14333`, applies the packaged schema scripts and drains Billing outbox work. The default emulator endpoint is `localhost:5672`. Set `MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING` for another endpoint or `MINIBUS_SERVICEBUS_EMULATOR_RECEIVE_TIMEOUT_SECONDS` to increase the default 10-second receive wait.
+To keep sample Functions running, use [isolated verification](../../README.md#isolated-runs). It routes the broker, schema applier, Billing processor and outbox queries to disposable services.
+
+For shared runs, the Service Bus emulator tests require the [Billing sample stack](../../samples/MiniBus.Samples.Billing.FunctionApp/README.md). Stop the sample Function hosts before running the tests so they do not consume the same messages. The SQL-backed emulator scenario also uses the compose SQL endpoint on `localhost:14333`, applies the packaged schema scripts and drains Billing outbox work. The default emulator endpoint is `localhost:5672`. Set `MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING` for another endpoint or `MINIBUS_SERVICEBUS_EMULATOR_RECEIVE_TIMEOUT_SECONDS` to increase the default 10-second receive wait.
 
 Restart the emulator after updating the Billing topology. Run `dotnet test tests/MiniBus.AcceptanceTests --filter FullyQualifiedName~DelayedRetry` to check repeated scheduling on a duplicate-detecting queue, isolation between two subscriptions and the SQL inbox after two failures. The broker tests use the dedicated `retry-test-queue` and `retry-test-events` entities.
 
 ## Required local integration run
 
-Use the [local integration command](../../README.md#run-local-integration-tests) to start or reuse the Billing stack, wait for the broker topology and verify every emulator and SQL-backed acceptance case ran. Run it separately from other broker tests to avoid competing consumers.
+Use the [local integration command](../../README.md#run-local-integration-tests) to start or reuse the Billing stack, wait for the broker topology and verify every emulator and SQL-backed acceptance case ran. Run shared verification separately from other broker tests to avoid competing consumers.
 
 ## Running without the emulator
 

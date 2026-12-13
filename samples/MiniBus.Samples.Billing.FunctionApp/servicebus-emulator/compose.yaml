@@ -2,14 +2,14 @@ name: minibus-billing-servicebus-emulator
 
 services:
   emulator:
-    container_name: minibus-billing-servicebus-emulator
+    container_name: ${MINIBUS_ISOLATED_NAME:-minibus-billing}-servicebus-emulator
     image: mcr.microsoft.com/azure-messaging/servicebus-emulator:latest
     pull_policy: always
     volumes:
       - "./Config.json:/ServiceBus_Emulator/ConfigFiles/Config.json"
     ports:
-      - "5672:5672"
-      - "5300:5300"
+      - "${MINIBUS_PORT_5672:-5672}:5672"
+      - "${MINIBUS_PORT_5300:-5300}:5300"
     environment:
       ACCEPT_EULA: "${ACCEPT_EULA:-N}"
       EMULATOR_HTTP_PORT: 5300
@@ -25,7 +25,7 @@ services:
           - "servicebus-emulator"
 
   mssql:
-    container_name: minibus-billing-servicebus-emulator-sql
+    container_name: ${MINIBUS_ISOLATED_NAME:-minibus-billing}-servicebus-emulator-sql
     image: mcr.microsoft.com/mssql/server:2022-latest
     platform: linux/amd64
     ports:
@@ -49,12 +49,12 @@ services:
           - "mssql"
 
   azurite:
-    container_name: minibus-billing-functions-storage
+    container_name: ${MINIBUS_ISOLATED_NAME:-minibus-billing}-functions-storage
     image: mcr.microsoft.com/azure-storage/azurite:3.35.0
     ports:
-      - "10000:10000"
-      - "10001:10001"
-      - "10002:10002"
+      - "${MINIBUS_PORT_10000:-10000}:10000"
+      - "${MINIBUS_PORT_10001:-10001}:10001"
+      - "${MINIBUS_PORT_10002:-10002}:10002"
 
 networks:
   sb-emulator:

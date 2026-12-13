@@ -204,7 +204,7 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
         await SkipWhenSampleFunctionHostsAreRunningAsync();
 
         await BillingSampleSqlSchemaApplier.ApplyAsync(
-            BillingSampleSqlPersistence.LocalConnectionString);
+            BillingSqlConnection);
 
         await using var provider = BuildSqlBackedProvider(connectionString);
         var processor = provider.GetRequiredService<MiniBusProcessor>();
@@ -315,7 +315,7 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
         services.AddLogging();
         services.AddBillingMiniBus(ReferenceSolutionAcceptanceTests.CreateBillingConfiguration(
             connectionString,
-            BillingSampleSqlPersistence.LocalConnectionString));
+            BillingSqlConnection));
 
         return services.BuildServiceProvider(new ServiceProviderOptions
         {
@@ -501,6 +501,9 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
                    && string.Equals(headerCorrelationId, correlationId, StringComparison.Ordinal));
     }
 
+    private static string BillingSqlConnection =>
+        Environment.GetEnvironmentVariable("MINIBUS_ISOLATED_SQL") ?? BillingSampleSqlPersistence.LocalConnectionString;
+
     private static string GetConnectionString()
     {
         return Environment.GetEnvironmentVariable(ConnectionStringEnvironmentVariable)
@@ -533,7 +536,8 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
 
     private static async Task SkipWhenSqlServerIsUnavailableAsync()
     {
-        if (await TcpPortIsReachableAsync("localhost", 14333))
+        if (Environment.GetEnvironmentVariable("MINIBUS_ISOLATED_SQL") is not null
+            || await TcpPortIsReachableAsync("localhost", 14333))
         {
             return;
         }
@@ -571,6 +575,13 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
 
     private static async Task SkipWhenSampleFunctionHostsAreRunningAsync()
     {
+        // The isolated runner verifies a private broker before launching this process.
+        if (Environment.GetEnvironmentVariable("MINIBUS_ISOLATED_SQL") is not null
+            && ServiceBusConnectionStringProperties.Parse(GetConnectionString()).Endpoint.Port is > 0 and not 5672)
+        {
+            return;
+        }
+
         Skip.If(await SampleFunctionHostsAreRunningAsync().ConfigureAwait(false),
             "A local Billing or Inventory Function App is running and can consume messages from the emulator queues. " +
             "Stop the local Function Apps before running ServiceBusEmulatorBillingWorkflowTests.");
@@ -695,7 +706,7 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
 
     private static async Task<int> CountOutboxRowsAsync(string incomingMessageId, bool dispatched)
     {
-        await using var connection = new SqlConnection(BillingSampleSqlPersistence.LocalConnectionString);
+        await using var connection = new SqlConnection(BillingSqlConnection);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = $"""

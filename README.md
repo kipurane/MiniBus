@@ -286,7 +286,25 @@ Run `./eng/test-integration.sh --preflight` from the repository root to check in
 
 Preflight uses Podman by default. Set `MINIBUS_CONTAINER_RUNTIME=docker` for Docker. It checks the default Aspire HTTPS launch profile. Recheck after switching stacks.
 
-Start Podman and stop the Billing and Inventory Function hosts so they cannot consume test messages. On macOS use `podman machine start` if the machine is stopped. Install a Podman Compose provider, Python 3.8+ and the repository's .NET SDK.
+Install Python 3.8+, the repository's .NET SDK and a Compose provider. Start your container runtime. On macOS use `podman machine start` if the machine is stopped.
+
+#### Isolated runs
+
+To keep a developer stack and its Functions consumers running, use a fresh Compose project. If you accept the Service Bus emulator and SQL Server terms, run
+
+```bash
+ACCEPT_EULA=Y ./eng/test-integration.sh --isolated
+```
+
+Add `--solution` to run the full solution serially. The runner allocates six loopback ports, verifies container mappings, health and emulator topology, then directs every local integration fixture to the project's SQL Server, Azurite and emulator. It ignores external test settings and disables live Azure. Default port conflicts in preflight do not block this mode.
+
+The runner removes its project on success, failure, Ctrl+C or SIGTERM. If cleanup fails or the process is forcibly killed, inspect the printed `minibus-test-…` project name and remove only its containers and networks. See [AppHost port settings](samples/MiniBus.Samples.AppHost/README.md#port-overrides) for manual Aspire launches.
+
+For the running reference workflow, use [isolated Aspire verification](samples/MiniBus.Samples.AppHost/README.md#automated-verification). It builds the AppHost, seeds one invoice and checks SQL state and Inventory handling.
+
+#### Shared runs
+
+Stop the Billing and Inventory Function hosts so they cannot consume test messages.
 
 From the repository root, if you accept the Service Bus emulator and SQL Server container terms, run
 

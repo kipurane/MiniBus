@@ -24,6 +24,8 @@ Consult `openspec/project.md` and the relevant capability specs in `openspec/spe
 
 ## Testing
 
+Before implementation, trace configuration from launch through each consumer, including readiness probes, skip conditions and cleanup ownership. Review the completed implementation before final verification. Serialize builds and tests that share output directories. If code changes after a run, rerun affected checks and distinguish final results from earlier evidence. For verification changes, exercise isolation alongside existing services and confirm cleanup.
+
 Tests use xUnit and are organized by package. Name test classes after the component and test methods after the behavior and expected outcome, such as `Resolve_RejectsUnknownIdentity`. Add focused regression tests for changed behavior. Run a single project with `dotnet test tests/MiniBus.Core.Tests/MiniBus.Core.Tests.csproj`; run the solution suite for cross-package changes. Live Azure Service Bus tests require explicit opt-in and a dedicated namespace. See the test READMEs for infrastructure configuration.
 
 SQL and Azure Storage integration tests can use external services through `MINIBUS_SQLSERVER_TEST_CONNECTION_STRING` and `MINIBUS_AZURE_STORAGE_TEST_CONNECTION_STRING`. Live Azure Service Bus tests require `MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS=true` and `MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING`. Infrastructure-dependent tests may skip when their prerequisites are unavailable; report those skips with test results.

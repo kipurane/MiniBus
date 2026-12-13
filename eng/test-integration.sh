@@ -2,10 +2,10 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-if (( $# > 1 )) || [[ $# == 1 && $1 != --solution && $1 != --preflight ]]; then
-    echo "Usage: $0 [--solution | --preflight]" >&2
-    exit 2
-fi
+case "$*" in
+    ""|--solution|--preflight|--isolated|"--isolated --solution"|"--solution --isolated") ;;
+    *) echo "Usage: $0 [--solution] [--isolated] | --preflight" >&2; exit 2 ;;
+esac
 
 export MINIBUS_CONTAINER_RUNTIME="${MINIBUS_CONTAINER_RUNTIME:-podman}"
 case "$MINIBUS_CONTAINER_RUNTIME" in
@@ -45,5 +45,7 @@ fi
 unset MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING MINIBUS_SQLSERVER_TEST_CONNECTION_STRING
 unset MINIBUS_AZURE_STORAGE_TEST_CONNECTION_STRING MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING
 export MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS=false MINIBUS_BILLING_SQL_PORT=14333
+unset MINIBUS_ISOLATED_NAME MINIBUS_ISOLATED_SQL
+unset MINIBUS_PORT_5672 MINIBUS_PORT_5300 MINIBUS_PORT_10000 MINIBUS_PORT_10001 MINIBUS_PORT_10002
 export PODMAN_COMPOSE_WARNING_LOGS=false
 exec python3 eng/run-integration.py "$@"

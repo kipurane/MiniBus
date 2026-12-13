@@ -4,13 +4,17 @@ import argparse
 import json
 import os
 import re
+import secrets
 import shutil
+import signal
 import socket
-import sys
 import subprocess
+import sys
 import tempfile
 import time
+import uuid
 import xml.etree.ElementTree as ET
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 
 RUNTIME = "docker" if os.environ.get("MINIBUS_CONTAINER_RUNTIME") == "docker" else "podman"
@@ -133,7 +137,7 @@ def service_ready(name, image, ports, states, output):
                 return False
     except (AttributeError, KeyError, TypeError, ValueError):
         return False
-    return 5672 not in ports or topology_ready(name, output)
+    return 5672 not in ports.values() or topology_ready(name, output)
 
 
 def check_ports(running_names, output):
@@ -278,12 +282,123 @@ def require_cases(project, suites, passed):
         print(f"Verified {len(expected)} tests in {suite}.", flush=True)
 
 
-def main(solution=False):
-    ensure_stack()
-    with tempfile.TemporaryDirectory(prefix="minibus-integration-") as directory:
+def allocate_ports(extra=()):
+    # Keep every reservation until the full set is distinct.
+    ports = {}
+    with ExitStack() as reservations:
+        targets = [target for _, mappings in SERVICES.values() for target in mappings.values()]
+        for target in [*targets, *extra]:
+            sock = reservations.enter_context(socket.socket())
+            sock.bind(("127.0.0.1", 0))
+            ports[target] = sock.getsockname()[1]
+    return ports
+
+
+def isolated_settings(ports, password):
+    # Azurite's public development account, with explicit non-default endpoints.
+    storage = ("DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;"
+               "AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;")
+    for service, target in (("Blob", 10000), ("Queue", 10001), ("Table", 10002)):
+        storage += f"{service}Endpoint=http://127.0.0.1:{ports[target]}/devstoreaccount1;"
+    sql = (f"Server=127.0.0.1,{ports[1433]};Database=master;User Id=sa;"
+           f"Password={password};TrustServerCertificate=True;Encrypt=False")
+    return {
+        "MINIBUS_ISOLATED_SQL": sql,
+        "MINIBUS_SQLSERVER_TEST_CONNECTION_STRING": sql,
+        "MINIBUS_AZURE_STORAGE_TEST_CONNECTION_STRING": storage,
+        "MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING": (
+            f"Endpoint=sb://localhost:{ports[5672]};SharedAccessKeyName=RootManageSharedAccessKey;"
+            "SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;"),
+    }
+
+
+def isolated_ready(project, ports):
+    states = {port: port_state(port) for port in ports.values()}
+    for service, (image, targets) in SERVICES.items():
+        name = service.replace("minibus-billing", project)
+        mappings = {ports[target]: target for target in targets.values()}
+        if not service_ready(name, image, mappings, states, container_output):
+            return False
+    return True
+
+
+def run_command(command, env, timeout=None):
+    if env is None:
+        subprocess.run(command, check=True)
+        return
+
+    # Podman Compose and dotnet spawn children. Stop their whole group before teardown.
+    with subprocess.Popen(command, env=env, start_new_session=True) as process:
+        try:
+            code = process.wait(timeout=timeout)
+        except BaseException:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            raise
+        if code:
+            raise subprocess.CalledProcessError(code, command)
+
+
+@contextmanager
+def isolated_stack():
+    if os.environ.get("ACCEPT_EULA") != "Y":
+        raise SystemExit("Isolated startup requires ACCEPT_EULA=Y for SQL Server and the Service Bus emulator.")
+    timeout = readiness_timeout()
+    if not timeout:
+        raise SystemExit("Set MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS to a positive integer.")
+    project = "minibus-test-" + uuid.uuid4().hex
+    ports = allocate_ports()
+    password = "Mb1!" + secrets.token_hex(16)
+    env = dict(os.environ, MINIBUS_ISOLATED_NAME=project, MSSQL_SA_PASSWORD=password)
+    for target, port in ports.items():
+        key = "MINIBUS_BILLING_SQL_PORT" if target == 1433 else f"MINIBUS_PORT_{target}"
+        env[key] = f"127.0.0.1:{port}"
+    compose = [RUNTIME, "compose", "-p", project, "-f", COMPOSE]
+    print(f"Starting {project} on host ports {ports}", flush=True)
+
+    def cancel(signum, frame):
+        raise SystemExit(128 + signum)
+
+    previous = {sig: signal.signal(sig, cancel) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        run_command([*compose, "up", "-d", "--pull", "missing"], env, timeout=300)
+        deadline = time.monotonic() + timeout
+        while not isolated_ready(project, ports):
+            if time.monotonic() >= deadline:
+                raise SystemExit(f"Isolated readiness timed out for {project}.")
+            time.sleep(2)
+        print("Isolated Billing stack ready.", flush=True)
+        tests = dict(os.environ, MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS="false", **isolated_settings(ports, password))
+        tests.pop("MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING", None)
+        yield tests
+    finally:
+        failed = sys.exc_info()[0] is not None
+        for sig in previous:
+            signal.signal(sig, signal.SIG_IGN)
+        try:
+            subprocess.run([*compose, "down", "--volumes"], env=env, check=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            print(f"Cleanup failed for {project}. Check its containers and networks.", file=sys.stderr)
+            if not failed:
+                raise
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+
+
+def main(solution=False, isolated=False):
+    if not isolated:
+        ensure_stack()
+    stack = isolated_stack() if isolated else nullcontext()
+    with stack as env, tempfile.TemporaryDirectory(prefix="minibus-integration-") as directory:
         if solution:
-            subprocess.run(["dotnet", "test", "MiniBus.sln", "-m:1",
-                            "--results-directory", directory, "--logger", "trx"], check=True)
+            run_command(["dotnet", "test", "MiniBus.sln", "-m:1",
+                         "--results-directory", directory, "--logger", "trx"], env)
             # The full run includes opt-in Azure skips. Require every local fixture to pass.
             passed = {result.get("testName") for report in Path(directory).glob("*.trx")
                       for result in ET.parse(report).findall(".//{*}UnitTestResult")
@@ -296,9 +411,8 @@ def main(solution=False):
             project = Path("tests") / name
             selection = "|".join(f"FullyQualifiedName~{suite}" for suite in suites)
             report = Path(directory) / f"{name}.trx"
-            subprocess.run(["dotnet", "test", str(project), "--filter", selection,
-                            "--results-directory", directory, "--logger", f"trx;LogFileName={report.name}"],
-                           check=True)
+            run_command(["dotnet", "test", str(project), "--filter", selection,
+                         "--results-directory", directory, "--logger", f"trx;LogFileName={report.name}"], env)
             verify(project, suites, report)
 
 
@@ -308,13 +422,16 @@ if __name__ == "__main__":
     mode.add_argument("--offline-filter", action="store_true", help="Print the VSTest filter without starting services")
     mode.add_argument("--preflight", action="store_true", help="Report local prerequisites without starting anything")
     mode.add_argument("--solution", action="store_true", help="Run the full solution after checking local services")
+    parser.add_argument("--isolated", action="store_true", help="Use a disposable local stack on free ports")
     args = parser.parse_args()
+    if args.isolated and (args.preflight or args.offline_filter):
+        parser.error("--isolated requires a test run")
     try:
         if args.preflight:
             preflight()
         elif args.offline_filter:
             print(offline_filter())
         else:
-            main(solution=args.solution)
+            main(solution=args.solution, isolated=args.isolated)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         raise SystemExit(str(error)) from None

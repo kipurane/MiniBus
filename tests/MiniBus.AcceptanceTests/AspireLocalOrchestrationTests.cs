@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
@@ -20,6 +21,36 @@ public sealed class AspireLocalOrchestrationTests
         Assert.Equal(version, (string?)hosting.Attribute("Version"));
         // GHSA-4g86-54fm-h9h8 affects Dashboard releases before 13.6.5.
         Assert.True(Version.Parse(version) >= new Version(13, 6, 5), $"Affected Aspire version {version}");
+    }
+
+    [Fact]
+    public void LocalPorts_PreserveDefaultsAndRouteOverridesToSharedParameters()
+    {
+        var settings = new ConfigurationBuilder()
+            .AddJsonFile(Path.Combine(RepositoryRoot, "samples/MiniBus.Samples.AppHost/appsettings.json"))
+            .Build();
+        var defaults = new LocalPorts(settings);
+        defaults.ConfigureConnections();
+        Assert.Equal((14333, 5672, 5300), (defaults.Sql, defaults.Amqp, defaults.EmulatorHttp));
+        Assert.Equal((7071, 7072, 7073), (defaults.Billing, defaults.Inventory, defaults.Dispatcher));
+        Assert.Equal("UseDevelopmentStorage=true", settings["Parameters:functions-storage-connection-string"]);
+
+        settings["Ports:Sql"] = "21433";
+        settings["Ports:Amqp"] = "25672";
+        settings["Ports:Blob"] = "20000";
+        settings["Ports:Inventory"] = "27072";
+        var ports = new LocalPorts(settings);
+        ports.ConfigureConnections();
+        Assert.Equal(27072, ports.Inventory);
+        Assert.Contains("localhost,21433", settings["Parameters:billing-sql"]);
+        Assert.Contains("sb://localhost:25672", settings["Parameters:servicebus-connection-string"]);
+        var storage = settings["Parameters:functions-storage-connection-string"];
+        Assert.Contains("BlobEndpoint=http://127.0.0.1:20000/", storage);
+        Assert.Contains("QueueEndpoint=http://127.0.0.1:10001/", storage);
+        Assert.Contains("TableEndpoint=http://127.0.0.1:10002/", storage);
+
+        settings["Ports:Sql"] = "65536";
+        Assert.Throws<InvalidOperationException>(() => new LocalPorts(settings));
     }
 
     [Fact]
@@ -52,9 +83,9 @@ public sealed class AspireLocalOrchestrationTests
         Assert.Contains("mcr.microsoft.com/azure-messaging/servicebus-emulator", program, StringComparison.Ordinal);
         Assert.Contains("minibus-aspire-billing-servicebus-emulator", program, StringComparison.Ordinal);
         Assert.Contains("isProxied: false", program, StringComparison.Ordinal);
-        Assert.Contains(@".WithArgs(""--port"", ""7071"")", program, StringComparison.Ordinal);
-        Assert.Contains(@".WithArgs(""--port"", ""7072"")", program, StringComparison.Ordinal);
-        Assert.Contains(@".WithArgs(""--port"", ""7073"")", program, StringComparison.Ordinal);
+        Assert.Contains(@".WithArgs(""--port"", ports.Billing.ToString())", program, StringComparison.Ordinal);
+        Assert.Contains(@".WithArgs(""--port"", ports.Inventory.ToString())", program, StringComparison.Ordinal);
+        Assert.Contains(@".WithArgs(""--port"", ports.Dispatcher.ToString())", program, StringComparison.Ordinal);
         Assert.Contains("--apply-sql-schema", program, StringComparison.Ordinal);
         Assert.Contains("WaitForCompletion(billingSqlSchemaApplier)", program, StringComparison.Ordinal);
         Assert.Contains("Config.json", program, StringComparison.Ordinal);

@@ -1,0 +1,236 @@
+"""Build and verify the isolated Aspire Billing workflow on the local container runtime."""
+
+import http.client
+import json
+import os
+import re
+import runpy
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "samples/MiniBus.Samples.AppHost"
+SEED = ROOT / "samples/MiniBus.Samples.Billing.FunctionApp/bin/Debug/net10.0/MiniBus.Samples.Billing.FunctionApp.dll"
+runner = runpy.run_path(str(ROOT / "eng/run-integration.py"))
+INFRA = {"Sql": 1433, "Amqp": 5672, "EmulatorHttp": 5300, "Blob": 10000, "Queue": 10001, "Table": 10002}
+FUNCTIONS = ("Billing", "Inventory", "Dispatcher")
+EXTRA = (*FUNCTIONS, "Tooling", "Dashboard", "Otlp", "Resources")
+
+
+def environment(name, ports):
+    password = "Mb1!" + secrets.token_hex(16)
+    settings = runner["isolated_settings"](ports, password)
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(
+        ("ASPIRE_", "APPHOST__", "ASPNETCORE_", "PARAMETERS__", "MINIBUS_", "AZUREWEBJOBS", "BILLING", "SERVICEBUS"))}
+    env.update(MiniBusVerification=name, ASPIRE_CONTAINER_RUNTIME=runner["RUNTIME"],
+               ASPIRE_ALLOW_UNSECURED_TRANSPORT="true", DOTNET_ENVIRONMENT="Development",
+               ASPNETCORE_URLS=f'http://localhost:{ports["Dashboard"]}',
+               ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL=f'http://localhost:{ports["Otlp"]}',
+               ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL=f'http://localhost:{ports["Resources"]}')
+    env.update({f"Ports__{key}": str(ports[target]) for key, target in INFRA.items()})
+    env.update({f"Ports__{key}": str(ports[key]) for key in (*FUNCTIONS, "Tooling")})
+    env.update({"Parameters__mssql-sa-password": password,
+                "Parameters__billing-sql": settings["MINIBUS_ISOLATED_SQL"],
+                "Parameters__servicebus-connection-string": settings["MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING"],
+                "Parameters__billing-sql-schema": "MiniBus",
+                "Parameters__billing-outbox-dispatch-schedule": "*/5 * * * * *"})
+    return env
+
+
+def request(port, path="/"):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        connection.request("GET", path)
+        response = connection.getresponse()
+        if path == "/":
+            return response.status == 200 or (response.status in (302, 307) and
+                                              "login" in response.getheader("Location", "").lower())
+        if response.status == 200:
+            rows = json.loads(response.read())
+            if isinstance(rows, list) and all(isinstance(row, dict) for row in rows):
+                return rows
+    except (OSError, http.client.HTTPException, ValueError):
+        pass
+    finally:
+        connection.close()
+    return None
+
+
+def records(ports):
+    return [request(ports["Tooling"], "/api/tooling/" + table) for table in ("inbox", "outbox", "sagas")]
+
+
+def missing_effects(rows, invoice, message, reservations):
+    inbox, outbox, sagas = rows
+    if None in rows:
+        return ["SQL tooling"]
+    received = {row.get("messageId") for row in inbox}
+    sent = {row.get("messageType"): row.get("outgoingMessageId") for row in outbox
+            if row.get("incomingMessageId") == message and row.get("dispatchedUtc")}
+    event = sent.get("billing.invoice-created")
+    checks = {
+        "Billing inbox": message in received,
+        "event delivery": bool(event) and event in received,
+        "receipt dispatch": sent.get("billing.send-invoice-receipt"),
+        "Inventory dispatch": sent.get("inventory.reserve"),
+        "active saga": any(row.get("correlationId") == invoice and row.get("isCompleted") is False for row in sagas),
+        "timeout dispatch": event and any(row.get("incomingMessageId") == event and row.get("dispatchedUtc")
+                                         and row.get("messageType") == "billing.invoice-payment-timeout"
+                                         and row.get("dueTime") for row in outbox),
+        "Inventory reservation": invoice in reservations,
+    }
+    return [key for key, ok in checks.items() if not ok]
+
+
+def wait_for(process, stage, pending, seconds):
+    deadline = time.monotonic() + seconds
+    previous = None
+    while True:
+        if process.poll() is not None:
+            raise SystemExit(f"AppHost exited during {stage} (exit {process.returncode}).")
+        missing = pending()
+        if not missing:
+            print(stage, "passed", flush=True)
+            return
+        if missing != previous:
+            print("Waiting for", ", ".join(missing), flush=True)
+            previous = missing
+        if time.monotonic() >= deadline:
+            raise SystemExit(f"{stage} timed out waiting for " + ", ".join(missing))
+        time.sleep(2)
+
+
+def observe(stream, reservations):
+    # Discard dashboard tokens, customer data and raw child logs.
+    for line in stream:
+        if line.strip() == "MINIBUS_TOPOLOGY":
+            print("Emulator topology ready for schema application.", flush=True)
+        match = re.fullmatch(r"MINIBUS_RESERVED (invoice-[a-f0-9]{32})", line.strip())
+        if match:
+            reservations.add(match[1])
+
+
+def verify(process, name, ports, env):
+    reservations = set()
+    threading.Thread(target=observe, args=(process.stdout, reservations), daemon=True).start()
+    infra = {target: ports[target] for target in INFRA.values()}
+
+    def startup():
+        missing = [key for key in ("Dashboard", *FUNCTIONS) if not request(ports[key])]
+        if None in records(ports):
+            missing.append("schema and SQL tooling")
+        if not runner["isolated_ready"](name, infra):
+            missing.append("SQL, storage and emulator topology")
+        return missing
+
+    wait_for(process, "Aspire readiness", startup, 240)
+    seed = subprocess.run(["dotnet", str(SEED), "--seed"], capture_output=True, text=True, timeout=40,
+                          env=dict(env, ServiceBus=env["Parameters__servicebus-connection-string"]))
+    match = re.search(r"Seeded CreateInvoice '(invoice-[a-f0-9]{32})'.*Service Bus message '([a-f0-9-]+)'", seed.stdout)
+    if seed.returncode or not match:
+        raise SystemExit("Billing seed failed or did not return invoice and message identifiers.")
+    print("Billing seeded once.", flush=True)
+    wait_for(process, "Billing workflow",
+             lambda: missing_effects(records(ports), *match.groups(), reservations), 150)
+
+
+def stop(process, name):
+    runtime = runner["RUNTIME"]
+    # Only track networks attached to this run. Aspire owns their removal.
+    networks = set()
+    owned = {service.replace("minibus-billing", name) for service in runner["SERVICES"]}
+    for container in owned:
+        data = runner["probe"](runtime, "inspect", "--format", "{{json .NetworkSettings.Networks}}", container)
+        if data:
+            try:
+                mappings = json.loads(data)
+            except ValueError:
+                mappings = None
+            if isinstance(mappings, dict):
+                networks.update(key for key in mappings if key.startswith("aspire-session-network-"))
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=45)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+    for attempt in range(20):
+        names = runner["probe"](runtime, "ps", "-a", "--format", "{{.Names}}")
+        if names is not None and not owned.intersection(names.splitlines()):
+            active = runner["probe"](runtime, "network", "ls", "--format", "{{.Name}}")
+            if active is not None and not networks.intersection(active.splitlines()):
+                print("Stopped", name, flush=True)
+                return
+        if attempt == 8 and names is not None:
+            for container in owned.intersection(names.splitlines()):
+                runner["probe"](runtime, "rm", "-f", container)
+        time.sleep(1)
+    raise SystemExit(f"Could not verify cleanup for {name}.")
+
+
+def main():
+    os.chdir(ROOT)
+    if os.environ.get("ACCEPT_EULA") != "Y":
+        raise SystemExit("Aspire verification requires ACCEPT_EULA=Y for SQL Server and the Service Bus emulator.")
+    for tool in ("dotnet", "func", runner["RUNTIME"]):
+        if not shutil.which(tool):
+            raise SystemExit("Missing prerequisite " + tool)
+    if runner["probe"](runner["RUNTIME"], "info") is None:
+        raise SystemExit("Local container runtime unavailable.")
+    print("Building the AppHost...", flush=True)
+    build = subprocess.run(["dotnet", "build", str(APP), "-m:1"], capture_output=True, timeout=300)
+    if build.returncode:
+        codes = sorted(set(re.findall(rb"error ((?:CS|MSB|NU|NETSDK)[0-9]+)", build.stdout)))
+        detail = ", ".join(code.decode() for code in codes) or f"exit {build.returncode}"
+        raise SystemExit(f"AppHost build failed ({detail}). Run dotnet build samples/MiniBus.Samples.AppHost -m:1.")
+    name = "minibus-check-" + uuid.uuid4().hex[:16]
+    ports = runner["allocate_ports"](EXTRA)
+    env = environment(name, ports)
+    # A distinct AppHost path keeps Aspire's project cleanup separate from manual launches.
+    with tempfile.TemporaryDirectory(prefix=name) as directory:
+        shutil.copy(APP / "MiniBus.Samples.AppHost.csproj", directory)
+        shutil.copyfile(APP / "appsettings.json", Path(directory) / "appsettings.json")
+        env["MiniBusVerificationDirectory"] = directory
+        run_host(name, ports, env)
+
+
+def run_host(name, ports, env):
+    print("Starting", name, flush=True)
+    process = subprocess.Popen(["dotnet", "run", "--project", str(APP), "--no-build", "--no-launch-profile"],
+                               cwd=APP, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                               errors="replace", start_new_session=True)
+    try:
+        verify(process, name, ports, env)
+    finally:
+        failed = sys.exc_info()[0] is not None
+        previous = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGINT, signal.SIGTERM)}
+        try:
+            stop(process, name)
+        except (SystemExit, OSError, subprocess.SubprocessError):
+            print(f"Cleanup incomplete for {name}. Check its containers and network.", file=sys.stderr)
+            if not failed:
+                raise
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+
+
+if __name__ == "__main__":
+    def cancel(sig, frame):
+        raise SystemExit(128 + sig)
+
+    signal.signal(signal.SIGTERM, cancel)
+    signal.signal(signal.SIGINT, cancel)
+    try:
+        main()
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SystemExit(f"Aspire verification failed ({type(error).__name__}). Check the last stage above.") from None

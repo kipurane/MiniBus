@@ -1,0 +1,130 @@
+"""Offline checks for isolated Aspire verification."""
+
+import io
+import os
+import unittest
+from unittest.mock import Mock, patch
+
+import verify_aspire as aspire
+
+
+class AspireTests(unittest.TestCase):
+    def test_connections_match_allocated_ports_without_inherited_targets(self):
+        ports = {key: i for i, key in enumerate([*aspire.INFRA.values(), *aspire.EXTRA], 31000)}
+        with patch.dict(os.environ, ServiceBus="external", BillingSql="external",
+                        AzureWebJobsStorage="external", MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS="true"):
+            env = aspire.environment("private", ports)
+        self.assertNotIn("ServiceBus", env)
+        self.assertNotIn("BillingSql", env)
+        self.assertNotIn("AzureWebJobsStorage", env)
+        self.assertNotIn("MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS", env)
+        self.assertIn(f"localhost:{ports[5672]}", env["Parameters__servicebus-connection-string"])
+        self.assertIn(f",{ports[1433]}", env["Parameters__billing-sql"])
+        for name, target in aspire.INFRA.items():
+            self.assertEqual(env["Ports__" + name], str(ports[target]))
+
+    def test_only_dispatched_operations_for_the_seed_and_matching_reservation_pass(self):
+        invoice = "invoice-" + "a" * 32
+        inbox = [{"messageId": "seed"}, {"messageId": "event"}]
+        outbox = [{"messageType": kind, "incomingMessageId": "seed", "outgoingMessageId": key,
+                   "dispatchedUtc": "now"} for kind, key in (
+                       ("billing.invoice-created", "event"), ("billing.send-invoice-receipt", "receipt"),
+                       ("inventory.reserve", "inventory"))]
+        outbox.append({"messageType": "billing.invoice-payment-timeout", "incomingMessageId": "event",
+                       "dueTime": "later", "dispatchedUtc": "now"})
+        saga = [{"correlationId": invoice, "isCompleted": False}]
+        rows = [inbox, outbox, saga]
+        reservations = set()
+
+        def missing():
+            return aspire.missing_effects(rows, invoice, "seed", reservations)
+
+        aspire.observe(io.StringIO("MINIBUS_RESERVED invoice-" + "b" * 32 + "\n"), reservations)
+        self.assertEqual(missing(), ["Inventory reservation"])
+        aspire.observe(io.StringIO("MINIBUS_RESERVED " + invoice + "\n"), reservations)
+        self.assertEqual(missing(), [])
+        for row in outbox:
+            row["dispatchedUtc"] = None
+            self.assertTrue(missing())
+            row["dispatchedUtc"] = "now"
+        outbox[-1]["incomingMessageId"] = "other"
+        self.assertIn("timeout dispatch", missing())
+        saga[0]["correlationId"] = "other"
+        self.assertIn("active saga", missing())
+        inbox.clear()
+        self.assertIn("Billing inbox", missing())
+
+    def test_missing_acceptance_prevents_build_or_start(self):
+        with patch.dict(os.environ, ACCEPT_EULA="N"), patch("subprocess.Popen") as launch:
+            with self.assertRaisesRegex(SystemExit, "ACCEPT_EULA"):
+                aspire.main()
+            launch.assert_not_called()
+
+    def test_timeout_and_process_exit_stop_polling(self):
+        process = Mock(returncode=1)
+        process.poll.return_value = None
+        with self.assertRaisesRegex(SystemExit, "timed out waiting for Billing"):
+            aspire.wait_for(process, "startup", lambda: ["Billing"], 0)
+        process.poll.return_value = 1
+        with self.assertRaisesRegex(SystemExit, "AppHost exited"):
+            aspire.wait_for(process, "startup", lambda: [], 1)
+
+    def test_unready_tooling_blocks_the_seed(self):
+        process = Mock(stdout=io.StringIO(""))
+        ports = dict.fromkeys([*aspire.INFRA.values(), *aspire.EXTRA], 1)
+
+        def check_startup(process, stage, pending, seconds):
+            self.assertEqual(pending(), ["schema and SQL tooling"])
+            raise SystemExit("blocked")
+
+        with patch.object(aspire, "wait_for", side_effect=check_startup), \
+             patch.object(aspire, "request", return_value=True), \
+             patch.object(aspire, "records", return_value=[[], None, []]), \
+             patch.dict(aspire.runner, isolated_ready=lambda *_: True), patch("subprocess.run") as seed:
+            with self.assertRaisesRegex(SystemExit, "blocked"):
+                aspire.verify(process, "private", ports, {})
+            seed.assert_not_called()
+
+    def test_cleanup_waits_for_network_and_only_removes_owned_containers(self):
+        calls = []
+        owned = "private-servicebus-emulator"
+        shared = "minibus-billing-servicebus-emulator"
+        networks = iter(["aspire-session-network-run", "other"])
+
+        def probe(runtime, command, *args):
+            calls.append((command, args))
+            if command == "inspect":
+                return '{"aspire-session-network-run":{}}'
+            if command == "ps":
+                return shared if any(call[0] == "rm" for call in calls) else shared + "\n" + owned
+            if command == "network":
+                return next(networks)
+            return ""
+
+        with patch.dict(aspire.runner, probe=probe), patch("time.sleep"):
+            aspire.stop(Mock(), "private")
+        self.assertEqual([args for cmd, args in calls if cmd == "rm"], [("-f", owned)])
+        self.assertEqual(sum(cmd == "network" for cmd, _ in calls), 2)
+
+    def test_cleanup_error_preserves_cancellation(self):
+        with patch("subprocess.Popen"), patch.object(aspire, "verify", side_effect=SystemExit(143)), \
+             patch.object(aspire, "stop", side_effect=SystemExit("failed")), \
+             patch("sys.stderr", new_callable=io.StringIO) as errors:
+            with self.assertRaises(SystemExit) as result:
+                aspire.run_host("private", {}, {})
+            self.assertEqual(result.exception.code, 143)
+            self.assertIn("Cleanup incomplete", errors.getvalue())
+
+    def test_seed_failure_suppresses_child_output(self):
+        process = Mock(stdout=io.StringIO("login token secret\n"), returncode=None)
+        process.poll.return_value = None
+        ports = dict.fromkeys([*aspire.INFRA.values(), *aspire.EXTRA], 1)
+        with patch.object(aspire, "wait_for"), patch("subprocess.run", return_value=Mock(
+                stdout="private secret", returncode=1)), patch("sys.stdout", new_callable=io.StringIO) as log:
+            with self.assertRaises(SystemExit) as failure:
+                aspire.verify(process, "name", ports, {"Parameters__servicebus-connection-string": "secret"})
+            self.assertNotIn("secret", str(failure.exception) + log.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

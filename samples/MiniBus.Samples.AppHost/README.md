@@ -11,11 +11,25 @@ The AppHost composes the existing Billing Function App, Inventory Function App, 
 - .NET SDK from `global.json`
 - Explicit EULA acceptance when starting the local SQL Server and Azure Service Bus emulator containers
 
+## Automated verification
+
+With the prerequisites above and Python 3.8+, run this from the repository root if you accept the SQL Server and Service Bus emulator terms.
+
+```bash
+ACCEPT_EULA=Y python3 eng/verify_aspire.py
+```
+
+The command builds the AppHost serially and starts it using temporary project settings, session containers and free ports. You can leave the Billing Compose stack and its Functions running. Podman is the default. Set `MINIBUS_CONTAINER_RUNTIME=docker` for Docker.
+
+The verifier waits up to four minutes for the Dashboard, SQL Server, Azurite, emulator topology, schema application, all three Functions hosts and read-only tooling queries. It then uses the built Billing seed command once and polls for up to 150 seconds. Success requires the seed and event inbox records, the dispatched event, receipt and Inventory command, the active invoice saga, its dispatched scheduled timeout and the matching Inventory reservation. The seven-day timeout does not need to fire.
+
+Failures identify the pending checks without printing credentials, raw service logs or customer data. Interrupting the verifier triggers shutdown. If cleanup cannot be verified, inspect the printed run name before removing resources. Run `python3 eng/test_verify_aspire.py` for offline regression checks.
+
 ## Run
 
 From the repository root, run [`./eng/test-integration.sh --preflight`](../../README.md#run-local-integration-tests) to check the default Dashboard, telemetry, resource service, Functions and infrastructure ports before launching. The report identifies reusable Aspire containers and conflicting Billing services.
 
-Stop any manually started compose stack first so the AppHost can own the local emulator and SQL ports:
+For default ports, stop any manually started compose stack first so the AppHost can own the local emulator and SQL ports. Alternatively, use [port overrides](#port-overrides) to leave Billing running.
 
 ```bash
 cd samples/MiniBus.Samples.Billing.FunctionApp/servicebus-emulator
@@ -85,3 +99,19 @@ Override values through normal Aspire configuration, user secrets, or environmen
 ## Manual Fallback
 
 The AppHost is the preferred full-stack local entry point, but not a replacement for the manual scripts. The documented `run-local.sh`, `seed-local.sh`, `apply-sql-schema-local.sh`, and `drain-outbox-local.sh` paths remain supported for focused troubleshooting and acceptance-test setup.
+
+## Port overrides
+
+For a manual launch alongside Billing, choose unused ports. If you accept the local container terms, run this example from the repository root.
+
+```bash
+ACCEPT_EULA=Y ASPIRE_CONTAINER_RUNTIME=podman \
+  Ports__Sql=21433 Ports__Amqp=25672 Ports__EmulatorHttp=25300 \
+  Ports__Blob=20000 Ports__Queue=20001 Ports__Table=20002 \
+  Ports__Billing=27071 Ports__Inventory=27072 Ports__Dispatcher=27073 \
+  dotnet run --project samples/MiniBus.Samples.AppHost
+```
+
+Each omitted port retains its default. Infrastructure overrides update the shared local SQL, Service Bus and Azurite settings for schema setup, Functions and tooling. Use the same endpoints for separately launched clients such as the seed command. Dashboard, OTLP and resource service URLs come from the launch profile. To override them, use `--no-launch-profile` with `ASPNETCORE_URLS`, `ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL` and `ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL`.
+
+Aspire keeps its persistent container names. For disposable integration services, use [isolated runs](../../README.md#isolated-runs).

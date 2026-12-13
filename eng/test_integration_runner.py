@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import runpy
 import subprocess
 import sys
@@ -119,6 +120,112 @@ class PreflightTests(unittest.TestCase):
             expected = "blocked" if port in (7071, 7072) else "ready"
             self.assertIn("SqlServerIntegrationTests " + expected, report)
             self.assertIn("Aspire launch blocked", self.report(busy=[port]))
+
+
+class IsolatedRunnerTests(unittest.TestCase):
+    ports = {target: 30000 + target for _, mappings in runner["SERVICES"].values()
+             for target in mappings.values()}
+
+    def setUp(self):
+        main = runner["main"]
+        self.main = main
+        self.stack = runner["isolated_stack"]
+        for context in (
+            patch.dict(os.environ, ACCEPT_EULA="Y", MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS="10"),
+            patch.dict(main.__globals__, allocate_ports=lambda: self.ports, isolated_ready=lambda *_: True,
+                       run_command=lambda command, env, **kw: subprocess.run(command, env=env, **kw)),
+            patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            context.start()
+            self.addCleanup(context.stop)
+
+    def test_scoped_settings_and_cleanup(self):
+        with patch("subprocess.run") as run:
+            with self.stack() as env:
+                self.assertEqual(env["MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS"], "false")
+                self.assertNotIn("MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING", env)
+                self.assertIn(run.call_args.kwargs["env"]["MSSQL_SA_PASSWORD"], env["MINIBUS_ISOLATED_SQL"])
+                self.assertEqual(env["MINIBUS_ISOLATED_SQL"], env["MINIBUS_SQLSERVER_TEST_CONNECTION_STRING"])
+                self.assertIn("127.0.0.1,31433", env["MINIBUS_ISOLATED_SQL"])
+                self.assertIn("localhost:35672", env["MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING"])
+                for port in (40000, 40001, 40002):
+                    self.assertIn(f":{port}/", env["MINIBUS_AZURE_STORAGE_TEST_CONNECTION_STRING"])
+            up, down = run.call_args_list
+            project = up.kwargs["env"]["MINIBUS_ISOLATED_NAME"]
+            self.assertTrue(project.startswith("minibus-test-"))
+            self.assertEqual(up.args[0][2:4], ["-p", project])
+            self.assertEqual(up.args[0][:6], down.args[0][:6])
+            self.assertEqual(down.args[0][-2:], ["down", "--volumes"])
+            self.assertEqual(up.kwargs["env"], down.kwargs["env"])
+            for port in self.ports.values():
+                self.assertIn(f"127.0.0.1:{port}", up.kwargs["env"].values())
+
+    def test_overlapping_projects_teardown_in_their_own_scope(self):
+        with patch("subprocess.run") as run:
+            with self.stack(), self.stack():
+                pass
+            projects = [call.args[0][3] for call in run.call_args_list]
+            self.assertNotEqual(projects[0], projects[1])
+            self.assertEqual(projects, [projects[0], projects[1], projects[1], projects[0]])
+
+    def test_startup_failure_and_test_failure_both_cleanup(self):
+        for step in (0, 1):
+            failure = subprocess.CalledProcessError(42, "failed")
+            with patch("subprocess.run", side_effect=[None] * step + [failure, None]) as run:
+                with self.assertRaises(subprocess.CalledProcessError) as raised:
+                    self.main(isolated=True, solution=True)
+                self.assertIs(raised.exception, failure)
+                self.assertEqual(run.call_args.args[0][-2:], ["down", "--volumes"])
+
+    def test_cancellation_cleans_up_and_restores_handlers(self):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous = signal.getsignal(sig)
+            with patch("subprocess.run") as run, self.assertRaises(SystemExit) as raised:
+                with self.stack():
+                    os.kill(os.getpid(), sig)
+            self.assertEqual(raised.exception.code, 128 + sig)
+            self.assertEqual(signal.getsignal(sig), previous)
+            self.assertEqual(run.call_args.args[0][-2:], ["down", "--volumes"])
+
+    def test_missing_acceptance_and_timeout_prevent_tests(self):
+        with patch("subprocess.run") as run:
+            with patch.dict(os.environ, ACCEPT_EULA="N"), self.assertRaisesRegex(SystemExit, "ACCEPT_EULA"):
+                self.main(isolated=True)
+            run.assert_not_called()
+            with patch.dict(self.main.__globals__, isolated_ready=lambda *_: False), \
+                 patch("time.monotonic", side_effect=[0, 11]), self.assertRaisesRegex(SystemExit, "timed out"):
+                self.main(isolated=True)
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args.args[0][-2:], ["down", "--volumes"])
+
+    def test_cleanup_failure_is_reported_without_hiding_test_failure(self):
+        for fail_test in (True, False):
+            with patch("subprocess.run", side_effect=[None, subprocess.CalledProcessError(1, "down")]), \
+                 patch("sys.stderr", new_callable=io.StringIO) as errors:
+                expected = ValueError if fail_test else subprocess.CalledProcessError
+                with self.assertRaises(expected):
+                    with self.stack():
+                        if fail_test:
+                            raise ValueError("test failed")
+                self.assertIn("Cleanup failed", errors.getvalue())
+
+    def test_interrupted_child_group_is_stopped(self):
+        with patch("subprocess.Popen") as popen, patch("os.killpg") as kill:
+            child = popen.return_value.__enter__.return_value
+            child.wait.side_effect = [SystemExit(143), 0]
+            with self.assertRaises(SystemExit):
+                runner["run_command"](["dotnet", "test"], {})
+            kill.assert_called_once_with(child.pid, signal.SIGTERM)
+
+    def test_remapped_amqp_still_requires_topology(self):
+        def output(*args):
+            if args[0] == "inspect" and "Config.Image" in args[2]:
+                return ('mcr.microsoft.com/azure-messaging/servicebus-emulator:latest true '
+                        '{"5672/tcp":[{"HostIp":"127.0.0.1","HostPort":"35672"}]}')
+            return ""
+
+        self.assertFalse(runner["service_ready"]("private", "azure-messaging/servicebus-emulator",
+                                                 {35672: 5672}, {35672: "listening"}, output))
 
 
 class IntegrationRunnerTests(unittest.TestCase):
