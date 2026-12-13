@@ -61,6 +61,11 @@
       box-shadow: 0 20px 50px var(--shadow);
     }
 
+    .hero > *, .grid-2 > *, .grid-3 > *, .grid-4 > *, .step > *, .matrix-row > * {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
     .hero-main {
       padding: 38px;
       position: relative;
@@ -116,6 +121,8 @@
       white-space: nowrap;
     }
 
+    a.chip { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+
     .hero-side {
       padding: 24px;
       display: grid;
@@ -133,7 +140,7 @@
 
     .toc {
       display: grid;
-      grid-template-columns: repeat(6, 1fr);
+      grid-template-columns: repeat(4, 1fr);
       gap: 10px;
       margin-bottom: 28px;
     }
@@ -223,13 +230,15 @@
 
     .flow {
       width: 100%;
-      min-height: 360px;
+      overflow-x: auto;
       margin-top: 18px;
       border-radius: 16px;
       background: rgba(0,0,0,.16);
       border: 1px solid rgba(255,255,255,.08);
-      overflow: hidden;
     }
+
+    .flow svg { display: block; min-width: 960px; height: auto; }
+    .grid-2 .flow svg { min-width: 480px; }
 
     svg text {
       font-family: var(--sans);
@@ -309,12 +318,19 @@
       .matrix-row { grid-template-columns: 1fr; }
     }
 
+    @media (max-width: 540px) {
+      .shell { width: calc(100vw - 24px); padding-top: 12px; }
+      .section-card, .hero-main, .hero-side { padding: 16px; }
+      .step { gap: 8px; padding: 10px; }
+    }
+
     @media print {
       body { background: #fff; color: #111; }
       .card, .mini-card, .toc a, .step, .matrix-row { box-shadow: none; border-color: #ddd; background: #fff; }
       p, .muted, .stat span, .step span, .matrix-row span { color: #333; }
       h1, h2, h3, .stat strong { color: #111; }
       pre { background: #f7f7f7; color: #111; border-color: #ddd; white-space: pre-wrap; }
+      .flow svg, .grid-2 .flow svg { min-width: 0; }
       .toc { display: none; }
     }
   </style>
@@ -323,15 +339,16 @@
   <main class="shell">
     <header class="hero">
       <div class="hero-main card">
-        <div class="eyebrow">MiniBus architecture primer</div>
-        <h1>Azure-native messaging without handler pollution.</h1>
+        <div class="eyebrow">MiniBus · .NET preview</div>
+        <h1>Reliable messaging for Azure Functions and Azure Service Bus.</h1>
         <p class="lead">
           MiniBus is a compact .NET message-processing framework for Azure Functions and Azure Service Bus.
           It keeps Azure Functions triggers and Azure SDK types at the edge, while business code works with
           message contracts, handlers, sagas, and <code>MiniBusContext</code>.
         </p>
         <div class="chips">
-          <span class="chip">.NET / C#</span>
+          <a class="chip" href="https://github.com/kipurane/MiniBus">GitHub repository</a>
+          <a class="chip" href="https://github.com/kipurane/MiniBus/blob/main/README.md#projects">Package guides</a>
           <span class="chip">Azure Functions isolated worker</span>
           <span class="chip">Azure Service Bus</span>
           <span class="chip">Handlers + sagas</span>
@@ -362,7 +379,9 @@
       <a href="#projects">Projects</a>
       <a href="#handlers">Handlers</a>
       <a href="#sagas">Sagas</a>
-      <a href="#start">Start dev</a>
+      <a href="#start">Get started</a>
+      <a href="#startup">Startup code</a>
+      <a href="#operations">Operations</a>
     </nav>
 
     <section id="mental-model" class="section-card card">
@@ -391,7 +410,7 @@
         </div>
       </div>
 
-      <div class="flow" role="img" aria-label="MiniBus processing pipeline diagram">
+      <div class="flow" tabindex="0" role="img" aria-label="MiniBus processing pipeline diagram">
         <svg viewBox="0 0 1160 360" width="100%" height="100%">
           <defs>
             <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
@@ -480,7 +499,7 @@
 
           <h3>Before production</h3>
           <p>Verify child message IDs and payloads, settlement failures and SQL claim recovery.
-            The <a href="architecture-review.md">architecture review</a> includes reproducible examples,
+            The <a href="architecture-review.html">architecture review</a> includes reproducible examples,
             local dispatch timings and a comparison with NServiceBus and MassTransit.</p>
         </div>
       </div>
@@ -493,17 +512,17 @@
       </p>
 
       <div class="grid-4">
-        <div class="mini-card"><h3>MiniBus.Core</h3><p>Contracts, handlers, context, serialization, recoverability, saga abstractions and persistence abstractions.</p></div>
-        <div class="mini-card"><h3>MiniBus.AzureFunctions</h3><p>Isolated worker adapter and <code>MiniBusProcessor</code> integration for Service Bus triggers.</p></div>
-        <div class="mini-card"><h3>MiniBus.AzureServiceBus</h3><p>Routes, message factory, transport dispatch, scheduling, header mapping and delayed retry scheduling.</p></div>
-        <div class="mini-card"><h3>MiniBus.Persistence.Sql</h3><p>SQL inbox, outbox, saga persistence, schema scripts, transaction escape hatches and dispatcher.</p></div>
-        <div class="mini-card"><h3>MiniBus.Persistence.AzureStorage</h3><p>Blob-backed payload storage, claim-check/DataBus behavior and audit blobs.</p></div>
-        <div class="mini-card"><h3>MiniBus.Testing</h3><p>Direct handler and saga handler unit-test helpers.</p></div>
-        <div class="mini-card"><h3>SourceGenerators + Analyzers</h3><p>Optional generated Azure Function wrappers and compile-time guidance for common mistakes.</p></div>
-        <div class="mini-card"><h3>Templates + Tooling</h3><p><code>dotnet new</code> starters and SQL-first local troubleshooting commands.</p></div>
+        <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Core/README.md">MiniBus.Core</a></h3><p>Contracts, handlers, context, serialization, recoverability, saga abstractions and persistence abstractions.</p></div>
+        <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.AzureFunctions/README.md">MiniBus.AzureFunctions</a></h3><p>Isolated worker adapter and <code>MiniBusProcessor</code> integration for Service Bus triggers.</p></div>
+        <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.AzureServiceBus/README.md">MiniBus.AzureServiceBus</a></h3><p>Routes, message factory, transport dispatch, scheduling, header mapping and delayed retry scheduling.</p></div>
+        <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md">MiniBus.Persistence.Sql</a></h3><p>SQL inbox, outbox, saga persistence, schema scripts, transaction escape hatches and dispatcher.</p></div>
+        <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.AzureStorage/README.md">MiniBus.Persistence.AzureStorage</a></h3><p>Blob-backed payload storage, claim-check/DataBus behavior and audit blobs.</p></div>
+        <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Testing/README.md">MiniBus.Testing</a></h3><p>Direct handler and saga handler unit-test helpers.</p></div>
+        <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.AzureFunctions.SourceGenerators/README.md">SourceGenerators</a> + <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Analyzers/README.md">Analyzers</a></h3><p>Optional generated Azure Function wrappers and compile-time guidance for common mistakes.</p></div>
+        <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Templates/README.md">Templates</a> + <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md">Tooling</a></h3><p><code>dotnet new</code> starters and SQL-first local troubleshooting commands.</p></div>
       </div>
 
-      <div class="flow" role="img" aria-label="Runtime and testing package references">
+      <div class="flow" tabindex="0" role="img" aria-label="Runtime and testing package references">
         <svg viewBox="0 0 1160 275" width="100%" height="100%">
           <defs>
             <marker id="arrow2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
@@ -657,7 +676,7 @@ public sealed class BillingSaga :
 
         <div>
           <h3>Saga lifecycle</h3>
-          <div class="flow" style="min-height: 320px" role="img" aria-label="Saga lifecycle diagram">
+          <div class="flow" tabindex="0" role="img" aria-label="Saga lifecycle diagram">
             <svg viewBox="0 0 540 320" width="100%" height="100%">
               <defs>
                 <marker id="arrow3" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
@@ -699,14 +718,11 @@ sagaRegistry.Register&lt;BillingSaga, BillingSagaData&gt;();
 services.AddSingleton(sagaRegistry);
 services.AddSingleton&lt;SagaInvoker&gt;();
 
-// samples/tests:
-services.AddSingleton&lt;ISagaPersistence, InMemorySagaPersistence&gt;();
-
-// production reliability path:
 services.AddMiniBusSqlPersistence(connectionString);</code></pre>
 
           <div class="callout">
-            <strong>Production note:</strong> in-memory saga persistence is for samples and tests. SQL persistence provides production saga persistence with optimistic concurrency.
+            SQL registers saga persistence with optimistic concurrency. For an in-memory sample or test, replace the SQL registration with
+            <code>services.AddSingleton&lt;ISagaPersistence, InMemorySagaPersistence&gt;();</code> Choose one store.
           </div>
         </div>
       </div>
@@ -716,28 +732,36 @@ services.AddMiniBusSqlPersistence(connectionString);</code></pre>
       <h2>6. Starting development</h2>
       <div class="grid-2">
         <div>
-          <h3>Fastest path: template</h3>
-          <pre><code>dotnet new install MiniBus.Templates
-dotnet new minibus-functionapp -n Contoso.Orders.FunctionApp</code></pre>
+          <h3>Run Billing and Inventory locally</h3>
+          <p>From the repository root, check the <a href="https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.AppHost/README.md#prerequisites">Aspire prerequisites</a>
+            and review any blockers in the preflight output. Run the second command only if you accept the SQL Server and Service Bus emulator license terms.</p>
+          <pre><code>python3 eng/verify.py preflight
+ACCEPT_EULA=Y python3 eng/verify.py aspire</code></pre>
+          <p>The isolated run starts the services and submits one invoice. It checks Billing’s inbox, outgoing event and receipt,
+            the saga and its scheduled timeout, and the Inventory reservation before cleaning up.</p>
+          <p>To explore the records yourself, <a href="https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.AppHost/README.md">start the interactive AppHost</a>.
+            Once the hosts are ready, run <code>./samples/MiniBus.Samples.Billing.FunctionApp/seed-local.sh</code>
+            and open MiniBus.Tooling.Web from the Aspire dashboard.</p>
 
-          <h3>Manual package set</h3>
-          <pre><code>dotnet add package MiniBus.Core
-dotnet add package MiniBus.AzureServiceBus
-dotnet add package MiniBus.AzureFunctions
-dotnet add package MiniBus.Persistence.Sql
-dotnet add package MiniBus.Persistence.AzureStorage
-dotnet add package MiniBus.Testing
+          <h3>Create a project from local preview packages</h3>
+          <p>Publishing is a separate step. To use the preview without a published MiniBus feed, pack the solution at the repository root.
+            Generate the app outside the checkout and restore its dependencies from the local packages and NuGet.org.</p>
+          <pre><code>dotnet pack MiniBus.sln -c Release
+dotnet new install artifacts/packages/MiniBus.Templates.0.1.0-preview.1.nupkg
+dotnet new minibus-functionapp -n Contoso.Orders.FunctionApp -o ../Contoso.Orders.FunctionApp
+dotnet restore ../Contoso.Orders.FunctionApp \
+  --source "$PWD/artifacts/packages" \
+  --source https://api.nuget.org/v3/index.json</code></pre>
+          <p>If your feed already hosts this preview, install the template with
+            <code>dotnet new install MiniBus.Templates@0.1.0-preview.1</code> and generate the app as above.
+            For manual setup, start with <a href="https://github.com/kipurane/MiniBus/blob/main/README.md#golden-path">the package list</a>.</p>
 
-# optional
-dotnet add package MiniBus.AzureFunctions.SourceGenerators
-dotnet add package MiniBus.Analyzers</code></pre>
-
-          <h3>Local repository workflow</h3>
-          <pre><code>dotnet test --no-restore
-dotnet pack MiniBus.sln -c Release
-./eng/verify-templates.sh
-openspec status
-openspec list</code></pre>
+          <h3>Verify a checkout</h3>
+          <p>Run infrastructure-free checks first. Use isolated integration tests for local services and release checks for packages and templates.
+            See the <a href="https://github.com/kipurane/MiniBus/blob/main/README.md#verification-command">verification guide</a> for prerequisites, license terms and reports.</p>
+          <pre><code>python3 eng/verify.py quick
+ACCEPT_EULA=Y python3 eng/verify.py integration --solution --isolated
+python3 eng/verify.py release</code></pre>
         </div>
 
         <div>
@@ -756,7 +780,7 @@ openspec list</code></pre>
       </div>
     </section>
 
-    <section class="section-card card">
+    <section id="startup" class="section-card card">
       <h2>7. Reference startup composition</h2>
       <p>
         A typical Azure Functions endpoint composes the adapter, serializer, handlers, routes, transport dispatcher, Service Bus client,
@@ -800,12 +824,14 @@ services.AddSingleton&lt;SagaInvoker&gt;();
 services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
     </section>
 
-    <section class="section-card card">
+    <section id="operations" class="section-card card">
       <h2>8. Operational decisions</h2>
       <div class="grid-3">
         <div class="mini-card">
           <h3>Outbox dispatch</h3>
-          <p>Handler execution and outbox dispatch are intentionally separate. Dispatch can run from an owned timer, worker, hosted dispatcher or separate app.</p>
+          <p>Run a dispatcher after commit. Failed rows back off independently and enter
+            <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md#retries-and-quarantine">quarantine</a> after ten attempts by default.
+            A claim token prevents stale updates after another worker takes over. A send can still repeat, so keep consumers idempotent.</p>
         </div>
         <div class="mini-card">
           <h3>Delayed retries</h3>
@@ -813,7 +839,7 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         </div>
         <div class="mini-card">
           <h3>SQL schema</h3>
-          <p>MiniBus ships explicit SQL scripts. Applications should apply them through normal database deployment flow before enabling SQL persistence.</p>
+          <p>MiniBus ships explicit SQL scripts. Stop old dispatchers before upgrading. Apply all scripts in filename order through <code>005-outbox-retries.sql</code> before starting the new version.</p>
         </div>
         <div class="mini-card">
           <h3>Claim-check</h3>
@@ -824,15 +850,42 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
           <p>Audit writing is opt-in and fail-closed. If audit is enabled and writing fails, the message is not silently completed as if audit succeeded.</p>
         </div>
         <div class="mini-card">
-          <h3>Tooling</h3>
-          <p>The CLI and browser inspect SQL inbox, outbox and saga records. The CLI also lists broker entities and peeks at dead-letter metadata.</p>
+          <h3>Permanent failures</h3>
+          <p>Unknown contracts, invalid retry counters and exceptions marked
+            <code>IMiniBusPermanentFailure</code> skip both retry tiers. With message actions and dead-lettering enabled,
+            MiniBus dead-letters after any configured audit succeeds. Otherwise the error propagates.
+            Review <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.AzureFunctions/README.md#permanent-failures-and-retry-limits">retry limits</a>
+            and <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.AzureFunctions/README.md#sensitive-data">diagnostic settings</a>.</p>
         </div>
       </div>
+
+      <h3>Choose a persistence mode</h3>
+      <p>Set <code>EnableInbox</code> and <code>EnableOutbox</code> under <code>options.Persistence</code>.
+        With a registered SQL session factory, the following modes are available.</p>
+      <div class="matrix">
+        <div class="matrix-row"><strong>Inbox and outbox (default)</strong><span>Skip committed duplicates and commit outgoing operations with inbox and saga changes.</span></div>
+        <div class="matrix-row"><strong>Inbox only</strong><span>Skip committed duplicates. Direct sends can repeat if processing later rolls back.</span></div>
+        <div class="matrix-row"><strong>Both disabled</strong><span>Bypass the processing session and send directly on every delivery.</span></div>
+      </div>
+      <p>Outbox alone fails configuration validation. Without a session factory, every valid mode uses direct sends without inbox deduplication.</p>
+
+      <h3>Trace a missing invoice</h3>
+      <p>In <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md">MiniBus.Tooling.Web</a>, open the Billing inbox record, copy its correlation ID into the search field and choose <strong>Timeline</strong>.
+        Check whether the Inventory command was dispatched and whether the saga has a scheduled timeout.
+        A missing timeline source can leave the view incomplete.</p>
+      <p>With the <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md">CLI</a> installed, set <code>MINIBUS_SQL</code> to the local SQL connection string
+        and <code>CORRELATION_ID</code> to the value from the inbox record.</p>
+      <pre><code>minibus --connection-string "$MINIBUS_SQL" inbox list --endpoint Billing
+minibus --connection-string "$MINIBUS_SQL" show correlation --correlation-id "$CORRELATION_ID" --format json</code></pre>
+      <p>For broker diagnostics, configure the separate <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md#azure-service-bus-inspection">management and listen connections</a>.
+        Peek reads metadata and leaves dead-lettered messages in place.</p>
+      <pre><code>minibus broker queues
+minibus broker dlq peek --queue billing-queue --limit 10</code></pre>
     </section>
 
     <footer class="footer">
       <p>
-        See the <a href="../README.md">setup guide</a> and <a href="../openspec/backlog.md#remaining-feature-backlog">feature and reliability backlog</a>.
+        See the <a href="https://github.com/kipurane/MiniBus/blob/main/README.md">setup guide</a> and <a href="https://github.com/kipurane/MiniBus/blob/main/openspec/backlog.md#remaining-feature-backlog">feature and reliability backlog</a>.
       </p>
     </footer>
   </main>
