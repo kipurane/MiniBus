@@ -236,6 +236,8 @@ Run the .NET checks from the repository root with Python 3 and the repository SD
 dotnet restore MiniBus.sln
 dotnet build MiniBus.sln --no-restore
 python3 eng/test_integration_runner.py
+python3 eng/test_verify_aspire.py
+python3 eng/test_verification_report.py
 filter=$(python3 eng/run-integration.py --offline-filter) &&
 dotnet test MiniBus.sln --no-build -m:1 --filter "$filter" -- RunConfiguration.TreatNoTestsAsError=true
 ```
@@ -260,6 +262,24 @@ python3 eng/verify-release.py
 The check copies tracked working files into a temporary directory, times clean and incremental solution packs, runs the installed CLI and builds a generated Function App against the clean packages. It changes the client in that copy to verify packaged assets and published HTML. It also checks that the verifier rejects missing, extra and stale assets and that a real pack fails on a mismatched React dependency without rewriting the lockfile. Timings include restore and depend on local caches.
 
 Web pack and publish run `npm ci` before Vite, replacing any existing `ClientApp/node_modules`. CI caches npm downloads by lockfile. Ordinary .NET builds still use the checked-in assets.
+
+### Verification reports
+
+Set `MINIBUS_VERIFICATION_REPORT` to a separate JSON path for each invocation of `eng/test-integration.sh` (including preflight, isolated and solution runs), `eng/verify_aspire.py`, `eng/verify-release.py` or `eng/audit_dependencies.py`.
+
+```bash
+MINIBUS_VERIFICATION_REPORT=artifacts/reports/preflight.json ./eng/test-integration.sh --preflight
+MINIBUS_VERIFICATION_REPORT=artifacts/reports/npm.json python3 eng/audit_dependencies.py npm
+```
+
+The command creates parent directories and replaces the file atomically at exit. Use a fresh path to avoid reading stale evidence after a forced stop or missing Python. A write failure fails an otherwise successful command. Preflight still exits zero when it completes with blockers. Raw command output, exception messages, test names and connection settings stay out of JSON.
+
+Version 1 has `schemaVersion`, `command`, `outcome`, `reason`, `durationSeconds`, `suites` and `cleanup`. Each suite has a stable `name`, an outcome and reason, duration, `unit` and `counts` for passed, failed and skipped results.
+
+- Sum rows with `unit` equal to `test` for observed TRX totals. Local fixtures are separate, with remaining solution results grouped by live Azure, test project or unmatched tests. Case durations are summed and can overlap. A missing required case can fail a suite without adding a failed test.
+- Rows with `unit` equal to `check` cover individual stages and command validation. Durations use elapsed seconds. Predictions, exclusions, untimed observations and unstarted checks use zero.
+- `skipped` means the adapter reported a skip. A required skip fails the enclosing command. `excluded` means deliberately outside the selection. `blocked` means prerequisites or an earlier failure prevented execution. `failed` includes handled cancellation. A successful check reports `passed`.
+- `cleanup` records `passed`, `failed` or `not_required` and duration for disposable Compose resources, Aspire shutdown or the release workspace. Shared services and external CI cleanup remain outside the command's ownership.
 
 ### Dependency audits
 

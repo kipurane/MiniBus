@@ -16,6 +16,8 @@ import time
 import uuid
 from pathlib import Path
 
+from verification_report import report
+
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "samples/MiniBus.Samples.AppHost"
 SEED = ROOT / "samples/MiniBus.Samples.Billing.FunctionApp/bin/Debug/net10.0/MiniBus.Samples.Billing.FunctionApp.dll"
@@ -131,15 +133,18 @@ def verify(process, name, ports, env):
             missing.append("SQL, storage and emulator topology")
         return missing
 
-    wait_for(process, "Aspire readiness", startup, 240)
-    seed = subprocess.run(["dotnet", str(SEED), "--seed"], capture_output=True, text=True, timeout=40,
-                          env=dict(env, ServiceBus=env["Parameters__servicebus-connection-string"]))
-    match = re.search(r"Seeded CreateInvoice '(invoice-[a-f0-9]{32})'.*Service Bus message '([a-f0-9-]+)'", seed.stdout)
-    if seed.returncode or not match:
-        raise SystemExit("Billing seed failed or did not return invoice and message identifiers.")
-    print("Billing seeded once.", flush=True)
-    wait_for(process, "Billing workflow",
-             lambda: missing_effects(records(ports), *match.groups(), reservations), 150)
+    with report.stage("Readiness", reason="Aspire services did not become ready"):
+        wait_for(process, "Aspire readiness", startup, 240)
+    with report.stage("Seed", reason="Billing seed failed"):
+        seed = subprocess.run(["dotnet", str(SEED), "--seed"], capture_output=True, text=True, timeout=40,
+                              env=dict(env, ServiceBus=env["Parameters__servicebus-connection-string"]))
+        match = re.search(r"Seeded CreateInvoice '(invoice-[a-f0-9]{32})'.*Service Bus message '([a-f0-9-]+)'", seed.stdout)
+        if seed.returncode or not match:
+            raise SystemExit("Billing seed failed or did not return invoice and message identifiers.")
+        print("Billing seeded once.", flush=True)
+    with report.stage("Workflow", reason="Required workflow effects not confirmed"):
+        wait_for(process, "Billing workflow",
+                 lambda: missing_effects(records(ports), *match.groups(), reservations), 150)
 
 
 def stop(process, name):
@@ -179,19 +184,21 @@ def stop(process, name):
 
 def main():
     os.chdir(ROOT)
-    if os.environ.get("ACCEPT_EULA") != "Y":
-        raise SystemExit("Aspire verification requires ACCEPT_EULA=Y for SQL Server and the Service Bus emulator.")
-    for tool in ("dotnet", "func", runner["RUNTIME"]):
-        if not shutil.which(tool):
-            raise SystemExit("Missing prerequisite " + tool)
-    if runner["probe"](runner["RUNTIME"], "info") is None:
-        raise SystemExit("Local container runtime unavailable.")
-    print("Building the AppHost...", flush=True)
-    build = subprocess.run(["dotnet", "build", str(APP), "-m:1"], capture_output=True, timeout=300)
-    if build.returncode:
-        codes = sorted(set(re.findall(rb"error ((?:CS|MSB|NU|NETSDK)[0-9]+)", build.stdout)))
-        detail = ", ".join(code.decode() for code in codes) or f"exit {build.returncode}"
-        raise SystemExit(f"AppHost build failed ({detail}). Run dotnet build samples/MiniBus.Samples.AppHost -m:1.")
+    with report.stage("Prerequisites", "blocked", "Check license acceptance, tools and runtime"):
+        if os.environ.get("ACCEPT_EULA") != "Y":
+            raise SystemExit("Aspire verification requires ACCEPT_EULA=Y for SQL Server and the Service Bus emulator.")
+        for tool in ("dotnet", "func", runner["RUNTIME"]):
+            if not shutil.which(tool):
+                raise SystemExit("Missing prerequisite " + tool)
+        if runner["probe"](runner["RUNTIME"], "info") is None:
+            raise SystemExit("Local container runtime unavailable.")
+    with report.stage("Build", reason="AppHost build failed"):
+        print("Building the AppHost...", flush=True)
+        build = subprocess.run(["dotnet", "build", str(APP), "-m:1"], capture_output=True, timeout=300)
+        if build.returncode:
+            codes = sorted(set(re.findall(rb"error ((?:CS|MSB|NU|NETSDK)[0-9]+)", build.stdout)))
+            detail = ", ".join(code.decode() for code in codes) or f"exit {build.returncode}"
+            raise SystemExit(f"AppHost build failed ({detail}). Run dotnet build samples/MiniBus.Samples.AppHost -m:1.")
     name = "minibus-check-" + uuid.uuid4().hex[:16]
     ports = runner["allocate_ports"](EXTRA)
     env = environment(name, ports)
@@ -205,16 +212,18 @@ def main():
 
 def run_host(name, ports, env):
     print("Starting", name, flush=True)
-    process = subprocess.Popen(["dotnet", "run", "--project", str(APP), "--no-build", "--no-launch-profile"],
-                               cwd=APP, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                               errors="replace", start_new_session=True)
+    with report.stage("Launch", reason="AppHost launch failed"):
+        process = subprocess.Popen(["dotnet", "run", "--project", str(APP), "--no-build", "--no-launch-profile"],
+                                   cwd=APP, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                   errors="replace", start_new_session=True)
     try:
         verify(process, name, ports, env)
     finally:
         failed = sys.exc_info()[0] is not None
         previous = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGINT, signal.SIGTERM)}
         try:
-            stop(process, name)
+            with report.teardown():
+                stop(process, name)
         except (SystemExit, OSError, subprocess.SubprocessError):
             print(f"Cleanup incomplete for {name}. Check its containers and network.", file=sys.stderr)
             if not failed:
@@ -231,6 +240,7 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, cancel)
     signal.signal(signal.SIGINT, cancel)
     try:
-        main()
+        with report.run("aspire", ["Prerequisites", "Build", "Launch", "Readiness", "Seed", "Workflow"]):
+            main()
     except (OSError, subprocess.SubprocessError) as error:
         raise SystemExit(f"Aspire verification failed ({type(error).__name__}). Check the last stage above.") from None

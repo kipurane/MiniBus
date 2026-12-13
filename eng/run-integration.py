@@ -14,8 +14,10 @@ import tempfile
 import time
 import uuid
 import xml.etree.ElementTree as ET
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+
+from verification_report import report as evidence
 
 RUNTIME = "docker" if os.environ.get("MINIBUS_CONTAINER_RUNTIME") == "docker" else "podman"
 COMPOSE = "samples/MiniBus.Samples.Billing.FunctionApp/servicebus-emulator/compose.yaml"
@@ -204,6 +206,7 @@ def preflight():
         ("Compose", compose, f"Check {RUNTIME} compose version and install a Compose provider."),
         ("Functions", functions, "Install Azure Functions Core Tools for Aspire."),
     ):
+        evidence.record(label, "passed" if ok else "blocked", None if ok else fix)
         print(label, "ready" if ok else "blocked - " + fix)
 
     blocked, billing_count = check_ports(running_names, output)
@@ -223,9 +226,14 @@ def preflight():
         print("  SQL Server and Azurite Testcontainers prerequisites ready (image pulls unchecked)")
     for suites in SUITES.values():
         for suite in suites:
+            evidence.record(suite, "passed" if integration else "blocked",
+                            None if integration else "Check Billing tools, ports, readiness and startup settings")
             print(" ", suite, "ready" if integration else "blocked")
+    evidence.record("LiveAzureServiceBus", "excluded", "Disabled by local runner")
     print("Live Azure Service Bus skipped (disabled by the local runner)")
     aspire = sdk and runtime and functions and "Aspire" not in blocked
+    evidence.record("Aspire", "passed" if aspire else "blocked",
+                    None if aspire else "Check Aspire tools and port ownership")
     print("Aspire launch", "ready" if aspire else "blocked",
           "- use ACCEPT_EULA=Y only if you accept the container terms.")
 
@@ -260,7 +268,10 @@ def offline_filter():
 def verify(project, suites, report):
     if not report.is_file():
         raise SystemExit(f"Missing test report for {project.name}")
-    results = ET.parse(report).findall(".//{*}UnitTestResult")
+    verify_results(project, suites, ET.parse(report).findall(".//{*}UnitTestResult"))
+
+
+def verify_results(project, suites, results):
     passed = set()
     for result in results:
         name = result.get("testName")
@@ -270,13 +281,17 @@ def verify(project, suites, report):
     require_cases(project, suites, passed)
 
 
+def expected_cases(project, suite, source):
+    # These fixtures use parameterless infrastructure facts. Check names so a
+    # new passing case cannot conceal a missing or undiscovered case.
+    methods = re.findall(r"\[(?:SqlServer|AzureStorage|(?:SqlBacked)?ServiceBusEmulator)Fact\]\s+public (?:async )?Task (\w+)\(",
+                         (project / source).read_text())
+    return {f"{project.name}.{suite}.{method}" for method in methods}
+
+
 def require_cases(project, suites, passed):
     for suite, source in suites.items():
-        # These fixtures use parameterless infrastructure facts. Check names so a
-        # new passing case cannot conceal a missing or undiscovered case.
-        methods = re.findall(r"\[(?:SqlServer|AzureStorage|(?:SqlBacked)?ServiceBusEmulator)Fact\]\s+public (?:async )?Task (\w+)\(",
-                             (project / source).read_text())
-        expected = {f"{project.name}.{suite}.{method}" for method in methods}
+        expected = expected_cases(project, suite, source)
         if not expected or expected - passed:
             raise SystemExit(f"Missing required tests for {suite}: {sorted(expected - passed)}")
         print(f"Verified {len(expected)} tests in {suite}.", flush=True)
@@ -381,7 +396,8 @@ def isolated_stack():
         for sig in previous:
             signal.signal(sig, signal.SIG_IGN)
         try:
-            subprocess.run([*compose, "down", "--volumes"], env=env, check=True, timeout=120)
+            with evidence.teardown():
+                subprocess.run([*compose, "down", "--volumes"], env=env, check=True, timeout=120)
         except (OSError, subprocess.SubprocessError):
             print(f"Cleanup failed for {project}. Check its containers and networks.", file=sys.stderr)
             if not failed:
@@ -391,29 +407,117 @@ def isolated_stack():
                 signal.signal(sig, handler)
 
 
-def main(solution=False, isolated=False):
-    if not isolated:
-        ensure_stack()
-    stack = isolated_stack() if isolated else nullcontext()
-    with stack as env, tempfile.TemporaryDirectory(prefix="minibus-integration-") as directory:
-        if solution:
-            run_command(["dotnet", "test", "MiniBus.sln", "-m:1",
-                         "--results-directory", directory, "--logger", "trx"], env)
-            # The full run includes opt-in Azure skips. Require every local fixture to pass.
-            passed = {result.get("testName") for report in Path(directory).glob("*.trx")
-                      for result in ET.parse(report).findall(".//{*}UnitTestResult")
-                      if result.get("outcome") == "Passed"}
-            for name, suites in SUITES.items():
-                require_cases(Path("tests") / name, suites, passed)
-            return
+def record_results(projects, results, solution):
+    groups = {f"{Path(project).name}.{suite}.": suite for project, suites in projects.items() for suite in suites}
+    required = {suite: expected_cases(Path("tests") / project, suite, source)
+                for project, suites in projects.items() for suite, source in suites.items()}
+    cases = {suite: [] for suite in groups.values()}
+    if solution:
+        for path in Path("tests/MiniBus.AzureServiceBus.IntegrationTests").glob("*Tests.cs"):
+            if "[LiveServiceBusFact]" in path.read_text():
+                groups[f"{path.parent.name}.{path.stem}."] = "LiveAzureServiceBus"
+        # Match specific fixtures first. Only emit repository project names, never TRX labels.
+        for project in sorted(Path("tests").glob("MiniBus.*/*.csproj")):
+            groups[project.stem + "."] = project.stem
+    for result in results:
+        name = result.get("testName", "")
+        suite = next((label for prefix, label in groups.items() if name.startswith(prefix)), "Other tests")
+        cases.setdefault(suite, []).append(result)
 
-        for name, suites in SUITES.items():
-            project = Path("tests") / name
-            selection = "|".join(f"FullyQualifiedName~{suite}" for suite in suites)
-            report = Path(directory) / f"{name}.trx"
-            run_command(["dotnet", "test", str(project), "--filter", selection,
-                         "--results-directory", directory, "--logger", f"trx;LogFileName={report.name}"], env)
-            verify(project, suites, report)
+    for suite, rows in cases.items():
+        counts = dict(passed=0, failed=0, skipped=0)
+        seconds = 0
+        for row in rows:
+            key = {"Passed": "passed", "NotExecuted": "skipped"}.get(row.get("outcome"), "failed")
+            counts[key] += 1
+            duration = row.get("duration", "")
+            match = re.fullmatch(r"(?:(\d+)\.)?(\d+):(\d+):(\d+(?:\.\d+)?)", duration)
+            if match:
+                days, hours, minutes, fraction = match.groups()
+                seconds += int(days or 0) * 86400 + int(hours) * 3600 + int(minutes) * 60 + float(fraction)
+        outcome, reason = "passed", None
+        if not rows:
+            outcome, reason = "failed", "No test results"
+        elif counts["failed"]:
+            outcome, reason = "failed", "Test failure"
+        elif suite in required and (not required[suite] or required[suite] - {row.get("testName") for row in rows}):
+            outcome, reason = "failed", "Required cases missing"
+        elif counts["skipped"]:
+            reason = "Test runner reported skipped cases"
+            if counts["skipped"] == len(rows):
+                outcome = "skipped"
+            elif not solution or suite in required:
+                outcome = "failed"
+                reason = "Required cases skipped"
+        evidence.record(suite, outcome, reason, round(seconds, 6), counts)
+
+
+def test_projects(projects, directory, env, solution):
+    command = ["dotnet", "test"]
+    if solution:
+        command.extend(["MiniBus.sln", "-m:1"])
+        logger = "trx"
+    else:
+        name, suites = next(iter(projects.items()))
+        selection = "|".join(f"FullyQualifiedName~{suite}" for suite in suites)
+        command.extend([str(Path("tests") / name), "--filter", selection])
+        logger = f"trx;LogFileName={name}.trx"
+
+    results = []
+    try:
+        run_command([*command, "--results-directory", directory, "--logger", logger], env)
+    finally:
+        # A nonzero dotnet exit can still leave useful partial results.
+        failed = sys.exc_info()[0] is not None
+        paths = Path(directory).glob("*.trx") if solution else [Path(directory) / f"{name}.trx"]
+        if not solution and not failed and not paths[0].is_file():
+            raise SystemExit(f"Missing test report for {name}")
+        for path in paths:
+            try:
+                results.extend(ET.parse(path).findall(".//{*}UnitTestResult"))
+            except (OSError, ET.ParseError, LookupError):
+                if not failed:
+                    raise
+                evidence.record("TRX", "failed", "Unreadable test results")
+        if evidence.path:
+            try:
+                record_results(projects, results, solution)
+            except (OSError, ValueError, OverflowError):
+                if not failed:
+                    raise
+                evidence.record("TRX", "failed", "Could not summarize test results")
+
+    if not solution:
+        verify_results(Path("tests") / name, suites, results)
+        return
+    passed = {result.get("testName") for result in results if result.get("outcome") == "Passed"}
+    for name, suites in projects.items():
+        require_cases(Path("tests") / name, suites, passed)
+
+
+def main(solution=False, isolated=False):
+    for suites in SUITES.values():
+        for suite in suites:
+            evidence.record(suite, "blocked", "Prerequisites or earlier tests did not complete",
+                            counts=dict(passed=0, failed=0, skipped=0))
+    if not solution:
+        evidence.record("Other tests", "excluded", "Focused integration selection",
+                        counts=dict(passed=0, failed=0, skipped=0))
+        evidence.record("LiveAzureServiceBus", "excluded", "Disabled by local runner",
+                        counts=dict(passed=0, failed=0, skipped=0))
+    with ExitStack() as stack:
+        with evidence.stage("Billing", "blocked", "Check runtime, license acceptance and Billing readiness"):
+            if isolated:
+                env = stack.enter_context(isolated_stack())
+            else:
+                ensure_stack()
+                env = None
+        batches = [SUITES] if solution else [{name: suites} for name, suites in SUITES.items()]
+        for projects in batches:
+            label = "Solution" if solution else next(iter(projects))
+            with evidence.stage(label, reason="Test command failed or required cases did not pass"), \
+                    tempfile.TemporaryDirectory(prefix="minibus-integration-") as directory:
+                test_projects(projects, directory, env, solution)
 
 
 if __name__ == "__main__":
@@ -428,10 +532,12 @@ if __name__ == "__main__":
         parser.error("--isolated requires a test run")
     try:
         if args.preflight:
-            preflight()
+            with evidence.run("preflight"), evidence.stage("Probe prerequisites"):
+                preflight()
         elif args.offline_filter:
             print(offline_filter())
         else:
-            main(solution=args.solution, isolated=args.isolated)
+            with evidence.run("solution" if args.solution else "integration"):
+                main(solution=args.solution, isolated=args.isolated)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         raise SystemExit(str(error)) from None

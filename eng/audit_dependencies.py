@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from verification_report import report as evidence
+
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT = ROOT / "src/MiniBus.Tooling.Web/ClientApp"
 ASSETS = ROOT / "samples/MiniBus.Samples.AppHost/obj/project.assets.json"
@@ -74,9 +76,10 @@ if __name__ == "__main__":
     parser.add_argument("--expected-rid", help="Require a specific Aspire Dashboard RID")
     args = parser.parse_args()
     try:
-        if args.ecosystem == "nuget":
-            audit_nuget(args.expected_rid)
-        else:
-            sys.exit(audit_npm())
+        with evidence.run("audit"), evidence.stage(args.ecosystem, reason="Audit failed or found blocking advisories"):
+            if args.ecosystem == "nuget":
+                audit_nuget(args.expected_rid)
+            elif audit_npm():
+                sys.exit(1)
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         sys.exit(f"Dependency audit failed: {error}")

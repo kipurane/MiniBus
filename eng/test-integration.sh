@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ -n ${MINIBUS_VERIFICATION_REPORT:-} && $MINIBUS_VERIFICATION_REPORT != /* ]]; then
+    export MINIBUS_VERIFICATION_REPORT="$PWD/$MINIBUS_VERIFICATION_REPORT"
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 case "$*" in
     ""|--solution|--preflight|--isolated|"--isolated --solution"|"--solution --isolated") ;;
     *) echo "Usage: $0 [--solution] [--isolated] | --preflight" >&2; exit 2 ;;
 esac
+
+if [[ -n ${MINIBUS_VERIFICATION_REPORT:-} ]] && command -v python3 >/dev/null; then
+    trap 'python3 eng/verification_report.py "$@" || true' EXIT
+fi
 
 export MINIBUS_CONTAINER_RUNTIME="${MINIBUS_CONTAINER_RUNTIME:-podman}"
 case "$MINIBUS_CONTAINER_RUNTIME" in

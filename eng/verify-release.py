@@ -4,10 +4,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
 import zipfile
+
+from verification_report import report
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -88,7 +91,8 @@ def check_invalid_manifest(root, web):
 
 
 def verify_release(root):
-    select_toolchain(root)
+    with report.stage("Toolchain", "blocked", "Requires .NET 10 and Node.js 24"):
+        select_toolchain(root)
     web = root / "src/MiniBus.Tooling.Web"
     client = web / "ClientApp"
     index = client / "index.html"
@@ -101,36 +105,38 @@ def verify_release(root):
     expected = {f"{project.stem}.{version}.nupkg" for project in (root / "src").glob("*/*.csproj")}
 
     for phase in ("clean", "incremental"):
-        marker = f"MiniBus {phase} verification"
+        with report.stage(phase, reason="Release pack or consumer check failed"):
+            marker = f"MiniBus {phase} verification"
+            index.write_text(original.replace("</title>", marker + "</title>"))
+            if phase == "incremental":
+                stale.touch()
+                # Change the lockfile without changing the resolved dependency graph.
+                lock.write_bytes(lock.read_bytes() + b"\n")
+            expected_lock = lock.read_bytes()
+            start = time.monotonic()
+            subprocess.run(["dotnet", "pack", "MiniBus.sln", "-c", "Release"], cwd=root, check=True)
+            print(f"{phase} Release pack: {time.monotonic() - start:.2f}s", flush=True)
+            if stale.exists() or lock.read_bytes() != expected_lock:
+                raise RuntimeError("Expected a clean install with an unchanged lockfile")
+            actual = {p.name for p in packages.glob("*.nupkg")}
+            if actual != expected:
+                raise RuntimeError(f"Package set differs by {sorted(expected ^ actual)}")
+            package = packages / f"MiniBus.Tooling.Web.{version}.nupkg"
+            verify_assets(web, package, marker)
+
+            if phase == "clean":
+                check_invalid_archives(web, package, marker)
+                verify_consumers(root, packages, version)
+
+    with report.stage("Publish", reason="Publish or lockfile check failed"):
+        marker = "MiniBus publish verification"
         index.write_text(original.replace("</title>", marker + "</title>"))
-        if phase == "incremental":
-            stale.touch()
-            # Change the lockfile without changing the resolved dependency graph.
-            lock.write_bytes(lock.read_bytes() + b"\n")
-        expected_lock = lock.read_bytes()
-        start = time.monotonic()
-        subprocess.run(["dotnet", "pack", "MiniBus.sln", "-c", "Release"], cwd=root, check=True)
-        print(f"{phase} Release pack: {time.monotonic() - start:.2f}s", flush=True)
-        if stale.exists() or lock.read_bytes() != expected_lock:
-            raise RuntimeError("Expected a clean install with an unchanged lockfile")
-        actual = {p.name for p in packages.glob("*.nupkg")}
-        if actual != expected:
-            raise RuntimeError(f"Package set differs by {sorted(expected ^ actual)}")
-        package = packages / f"MiniBus.Tooling.Web.{version}.nupkg"
-        verify_assets(web, package, marker)
-
-        if phase == "clean":
-            check_invalid_archives(web, package, marker)
-            verify_consumers(root, packages, version)
-
-    marker = "MiniBus publish verification"
-    index.write_text(original.replace("</title>", marker + "</title>"))
-    stale.touch()
-    output = root / "published"
-    subprocess.run(["dotnet", "publish", web, "-c", "Release", "-o", output], cwd=root, check=True)
-    if stale.exists() or marker not in (output / "wwwroot/index.html").read_text():
-        raise RuntimeError("Publish reused stale dependencies or HTML")
-    check_invalid_manifest(root, web)
+        stale.touch()
+        output = root / "published"
+        subprocess.run(["dotnet", "publish", web, "-c", "Release", "-o", output], cwd=root, check=True)
+        if stale.exists() or marker not in (output / "wwwroot/index.html").read_text():
+            raise RuntimeError("Publish reused stale dependencies or HTML")
+        check_invalid_manifest(root, web)
 
 
 def verify_consumers(root, packages, version):
@@ -152,13 +158,26 @@ def verify_consumers(root, packages, version):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="minibus-release-") as directory:
-        root = Path(directory).resolve()
-        paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT)
-        for path in paths.split(b"\0")[:-1]:
-            relative = os.fsdecode(path)
-            if (ROOT / relative).is_symlink():
-                continue
-            (root / relative).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / relative, root / relative)
-        verify_release(root)
+    with report.run("release", ["Copy", "Toolchain", "clean", "incremental", "Publish"]):
+        workspace = tempfile.TemporaryDirectory(prefix="minibus-release-")
+        try:
+            with report.stage("Copy", reason="Could not copy tracked files"):
+                directory = workspace.name
+                root = Path(directory).resolve()
+                paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT)
+                for path in paths.split(b"\0")[:-1]:
+                    relative = os.fsdecode(path)
+                    if (ROOT / relative).is_symlink():
+                        continue
+                    (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ROOT / relative, root / relative)
+            verify_release(root)
+        finally:
+            failed = sys.exc_info()[0] is not None
+            try:
+                with report.teardown():
+                    workspace.cleanup()
+            except OSError:
+                print("Release workspace cleanup failed.", file=sys.stderr)
+                if not failed:
+                    raise

@@ -36,6 +36,7 @@ jobs:
         run: |
           python3 eng/test_integration_runner.py
           python3 eng/test_verify_aspire.py
+          python3 eng/test_verification_report.py
 
       - name: Verify emulator skips with the broker offline
         run: python3 eng/test_emulator_skips.py
