@@ -10,7 +10,7 @@ Prioritize [production reliability](#production-reliability) before extending th
 
 ### Development and verification improvements
 
-- [ ] Resolve the [Aspire Dashboard advisory](https://github.com/advisories/GHSA-4g86-54fm-h9h8) reported by NuGet for [the sample AppHost](../samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj). Update the Aspire SDK and hosting dependencies together, verify the affected transitive package clears the advisory on macOS ARM64, and smoke-test the reference environment.
+- [x] Resolve the [Aspire Dashboard advisory](https://github.com/advisories/GHSA-4g86-54fm-h9h8) in the [sample AppHost](../samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj). [Verification](changes/patch-aspire-dashboard/tasks.md#verification) covers Aspire 13.6.5 on macOS ARM64 and the reference environment on isolated ports.
 - [x] [Package SQL schema scripts as non-compiling content](changes/fix-sql-package-schema-content/proposal.md). The [consumer check](../eng/verify-sql-package.py) verifies the archive, restored build actions and fresh consumer builds on SDKs 10 and 11.
 - [x] [Run solution restore, build, infrastructure-free tests and the TypeScript/Vite build on pull requests without secrets](../.github/workflows/verify.yml). [Local verification](changes/verify-pull-requests/tasks.md#verification) covers the test selection, locked client build and full Podman command.
 - [ ] Verify the [integration workflow](../.github/workflows/integration.yml) on GitHub and require its check on `main`. The [shared runner](changes/require-integration-ci/tasks.md) covers SQL Server, Azurite and the emulator separately from manual live Azure tests.

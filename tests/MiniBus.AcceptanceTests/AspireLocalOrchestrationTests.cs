@@ -1,10 +1,26 @@
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace MiniBus.AcceptanceTests;
 
 public sealed class AspireLocalOrchestrationTests
 {
     private static readonly string RepositoryRoot = FindRepositoryRoot();
+
+    [Fact]
+    public void AppHostUsesMatchingAspireVersionsWithPatchedDashboard()
+    {
+        var project = XElement.Parse(Read("samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj"));
+        var sdk = (string)project.Attribute("Sdk")!;
+        Assert.StartsWith("Aspire.AppHost.Sdk/", sdk);
+        var version = sdk.Split('/').Last();
+        var hosting = project.Descendants("PackageReference")
+            .Single(reference => (string?)reference.Attribute("Include") == "Aspire.Hosting.AppHost");
+
+        Assert.Equal(version, (string?)hosting.Attribute("Version"));
+        // GHSA-4g86-54fm-h9h8 affects Dashboard releases before 13.6.5.
+        Assert.True(Version.Parse(version) >= new Version(13, 6, 5), $"Affected Aspire version {version}");
+    }
 
     [Fact]
     public void AppHostReferencesExpectedProjects()
