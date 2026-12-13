@@ -188,6 +188,34 @@
     .mini-card h3 { margin-top: 0; }
     .mini-card p:last-child { margin-bottom: 0; }
 
+    .comparison {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      font-size: .95rem;
+      overflow-wrap: anywhere;
+    }
+    .comparison th, .comparison td {
+      padding: 12px 14px;
+      text-align: left;
+      vertical-align: top;
+      border-bottom: 1px solid var(--line);
+    }
+    .comparison thead th:first-child { width: 20%; }
+    .comparison thead th { background: var(--code); }
+    .comparison td { color: var(--muted); }
+    .comparison [scope="rowgroup"] { color: var(--accent); background: rgba(125,211,252,.08); }
+    .comparison td:last-child, .comparison thead th:last-child { background: rgba(167,243,208,.06); }
+    .comparison thead th:last-child { color: var(--accent-2); }
+
+    @media screen and (max-width: 760px) {
+      .comparison, .comparison tbody, .comparison tr, .comparison th, .comparison td { display: block; }
+      .comparison thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      .comparison th[scope="row"] { border: 0; padding-bottom: 0; }
+      .comparison td::before { display: block; font-weight: 700; color: var(--text); content: "Service Bus"; }
+      .comparison td:last-child::before { color: var(--accent-2); content: "With MiniBus"; }
+    }
+
     .callout {
       border-left: 4px solid var(--accent);
       background: rgba(125,211,252,.08);
@@ -331,6 +359,8 @@
       h1, h2, h3, .stat strong { color: #111; }
       pre { background: #f7f7f7; color: #111; border-color: #ddd; white-space: pre-wrap; }
       .flow svg, .grid-2 .flow svg { min-width: 0; }
+      .comparison tr { break-inside: avoid; }
+      .comparison th, .comparison td { color: #111 !important; background: white !important; }
       .toc { display: none; }
     }
   </style>
@@ -387,16 +417,135 @@
     <section id="mental-model" class="section-card card">
       <h2>1. Why use MiniBus with Azure Service Bus?</h2>
       <p>
-        For a simple queue consumer, a Service Bus trigger may be all you need. Service Bus delivers messages.
-        MiniBus gives your handlers a shared way to process them, so you can define retry policies and route
-        outgoing messages once per endpoint while keeping Azure SDK types out of business code.
+        <strong>Use Service Bus directly</strong> when a simple trigger and a few sends cover your workflow.
+        <strong>Add MiniBus</strong> when several handlers need the same routing, retry or recovery rules.
+        Azure Service Bus still delivers the messages. MiniBus coordinates what your .NET application does with them.
       </p>
       <p>
-        For example, if Service Bus redelivers an invoice after Billing commits, the optional SQL inbox lets
-        MiniBus skip the handler. The SQL outbox keeps the original inventory request ready for dispatch
-        even if Billing stopped before sending it. <a href="#handlers">Compare the two handlers side by side.</a>
+        Suppose Billing stops after committing its SQL inbox record and outgoing inventory request together,
+        but before the request reaches Service Bus. On redelivery, the inbox skips the completed handler.
+        The dispatcher can still send the request from the outbox.
+        <a href="#handlers">Compare the two handlers side by side.</a>
       </p>
 
+      <h3 id="comparison">Service Bus alone or with MiniBus?</h3>
+      <p>Both approaches use Azure Functions and the
+        <a href="https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-messaging-overview">Azure Service Bus SDK</a>.
+        The difference is how much messaging code you maintain.</p>
+      <table class="comparison" aria-labelledby="comparison">
+        <thead>
+          <tr>
+            <th scope="col">Task</th>
+            <th scope="col">Service Bus</th>
+            <th scope="col">With MiniBus</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="rowgroup" colspan="3">Writing handlers</th></tr>
+          <tr>
+            <th scope="row">Business logic</th>
+            <td>A Function can bind a typed input. You decide how to separate business logic from trigger and SDK types.</td>
+            <td>Handlers receive typed contracts and a shared context. A thin Function wrapper passes messages to the processor.</td>
+          </tr>
+          <tr>
+            <th scope="row">Handler lifetimes</th>
+            <td>Your app coordinates multiple handlers and their dependencies across retries.</td>
+            <td>Registered handlers run in sequence, followed by matching sagas. Each processing attempt gets a fresh dependency injection scope.</td>
+          </tr>
+          <tr>
+            <th scope="row">Contract changes</th>
+            <td>Choose a serialization format and agree on how receivers identify message types.</td>
+            <td>A shared serializer and stable message names with aliases let receivers understand older names after a rename.</td>
+          </tr>
+          <tr>
+            <th scope="row">Routing and scheduling</th>
+            <td>Use senders or output bindings for queues and topics. The broker supports scheduled delivery.</td>
+            <td>Call <code>Send</code>, <code>Publish</code> or <code>Schedule</code> on typed messages. Configure destinations centrally in <a href="#startup">endpoint routes</a>.</td>
+          </tr>
+          <tr>
+            <th scope="row">Tracing a conversation</th>
+            <td>Messages carry IDs, correlation IDs and custom properties. Your code decides which values to forward.</td>
+            <td>Each outgoing operation gets its own ID, keeps the correlation ID and records the incoming message as its cause.</td>
+          </tr>
+        </tbody>
+        <tbody>
+          <tr><th scope="rowgroup" colspan="3">Handling failures and long-running work</th></tr>
+          <tr>
+            <th scope="row">Processing retries</th>
+            <td>The SDK retries transient broker operations. The broker can redeliver unsettled messages.</td>
+            <td>Configure bounded immediate and delayed handler retries. Route a failed event back to its own endpoint without republishing to healthy subscribers.</td>
+          </tr>
+          <tr>
+            <th scope="row">Permanent failures</th>
+            <td>Use dead-letter operations or let the broker enforce its delivery limit.</td>
+            <td>Invalid metadata and failures marked permanent skip retries. With message actions and dead-lettering enabled, they go straight to the dead-letter queue.</td>
+          </tr>
+          <tr>
+            <th scope="row">Settlement errors</th>
+            <td>The host or your code completes the message. A lost acknowledgement can lead to redelivery.</td>
+            <td>When MiniBus owns settlement, a completion error reaches the host without rerunning the handler in that invocation.</td>
+          </tr>
+          <tr>
+            <th scope="row">Duplicate processing</th>
+            <td><a href="https://learn.microsoft.com/en-us/azure/service-bus-messaging/duplicate-detection">Broker duplicate detection</a> filters repeated sends within a configured window. An accepted message can still be redelivered.</td>
+            <td>The optional SQL inbox skips work already committed for the same endpoint and logical message ID while that record is retained.</td>
+          </tr>
+          <tr>
+            <th scope="row">Reliable outgoing work</th>
+            <td><a href="https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-transactions">Service Bus transactions</a> group broker operations. Coordinating those with SQL writes takes application code.</td>
+            <td>The optional SQL outbox commits outgoing operations with the inbox and SQL saga changes. A dispatcher reuses stable message IDs on replay.</td>
+          </tr>
+          <tr>
+            <th scope="row">Dispatch recovery</th>
+            <td>If you build a SQL outbox, you also implement worker coordination and recovery.</td>
+            <td>SQL claim tokens protect against stale worker updates. Failed rows back off independently and enter quarantine after the attempt limit.</td>
+          </tr>
+          <tr>
+            <th scope="row">Multi-step workflows</th>
+            <td>Use correlation IDs and scheduled messages to build your own workflow state and timeout handling.</td>
+            <td><a href="#sagas">Sagas</a> map messages to workflow state, request timeouts and mark completion. SQL persistence detects conflicting updates.</td>
+          </tr>
+        </tbody>
+        <tbody>
+          <tr><th scope="rowgroup" colspan="3">Operating and testing endpoints</th></tr>
+          <tr>
+            <th scope="row">Large payloads</th>
+            <td>For oversized messages, store the body externally and send a reference.</td>
+            <td>Optional Blob Storage integration offloads large bodies and fetches them before the handler runs.</td>
+          </tr>
+          <tr>
+            <th scope="row">Audit and privacy</th>
+            <td>Decide what to record, when to write it and which message properties to copy.</td>
+            <td>Optional Blob audits record decisions before settlement. MiniBus excludes common credential headers by default and offers configurable diagnostic redaction.</td>
+          </tr>
+          <tr>
+            <th scope="row">Observability</th>
+            <td>Broker metrics and SDK diagnostics show messaging activity. Instrument application work separately.</td>
+            <td>Structured logs, traces and metrics cover processing attempts, handler and saga timing, retries, settlement and SQL dispatch.</td>
+          </tr>
+          <tr>
+            <th scope="row">Troubleshooting</th>
+            <td>Inspect broker entities and dead letters with Azure tools. Connect those findings to your own application records.</td>
+            <td>The <a href="#operations">CLI and web UI</a> show SQL inbox, outbox and saga records by correlation ID. The CLI also lists entities and peeks at dead-letter metadata.</td>
+          </tr>
+          <tr>
+            <th scope="row">Unit tests</th>
+            <td>Design test doubles or isolate business logic from bindings and SDK clients.</td>
+            <td><code>TestableMiniBusContext</code> captures sent, published and scheduled messages for direct handler and saga tests without a broker.</td>
+          </tr>
+          <tr>
+            <th scope="row">Project setup</th>
+            <td>Create Functions, register clients and maintain your own messaging conventions.</td>
+            <td>Optional <a href="#projects">templates and generators</a> provide starter projects and trigger wrappers. Analyzers flag visible contract, registration and routing mistakes at build time.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="callout"><strong>What you still own.</strong> Provision queues, topics and subscriptions.
+        If you use SQL persistence, deploy the schema and run a dispatcher for the outbox.
+        Separate business transactions and external calls stay outside the default MiniBus transaction.
+        Delivery remains at least once, so consumers must tolerate duplicates.</p>
+
+      <h3>How the pieces fit together</h3>
       <div class="grid-3">
         <div class="mini-card">
           <span class="badge">Edge</span>
