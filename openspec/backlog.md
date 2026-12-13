@@ -10,6 +10,17 @@ Prioritize [production reliability](#production-reliability) before extending th
 
 ### Development and verification improvements
 
+Start with preflight and work through these six verification improvements in order. The existing GitHub integration check can proceed independently.
+
+- [ ] Add report-only `./eng/test-integration.sh --preflight`. Check required tools, container runtime, service readiness and port ownership for integration suites and the Aspire sample. Distinguish reusable services from conflicting listeners. Predict which suites are ready, skipped or blocked and explain how to resolve blockers. Never start tests, change services or print credentials.
+- [ ] Audit direct and transitive NuGet packages and the tooling client's npm dependencies on pull requests and a schedule. Include platform-specific packages such as the macOS ARM64 Aspire Dashboard. Report affected packages, resolved versions and advisory links. Document and enforce a policy that fails checks on high or critical findings.
+- [ ] Add isolated verification runs to the [integration runner](../eng/run-integration.py). Allocate free ports and unique container and network names, make AppHost ports configurable and propagate matching connection settings. Verify readiness and clean up only resources created by the run, including on failure or cancellation. Test alongside an existing developer stack.
+- [ ] Automate the [Aspire reference workflow](../samples/MiniBus.Samples.AppHost/README.md) in isolation. Check Dashboard, infrastructure, schema setup, Functions and tooling readiness. Seed Billing and verify inbox, outbox, saga and downstream effects using bounded polling. Capture sanitized diagnostics on failure.
+- [ ] Produce machine-readable verification reports with per-suite outcomes, counts, durations and cleanup results. Distinguish skipped, excluded, blocked and failed checks and include sanitized reasons.
+- [ ] Provide one verification command that reuses the existing scripts locally and in CI. Support preflight, quick infrastructure-free checks, integration, Aspire, release, dependency audits and a full run. Keep live Azure checks explicitly opt-in even for full runs.
+
+#### Other verification work
+
 - [x] Resolve the [Aspire Dashboard advisory](https://github.com/advisories/GHSA-4g86-54fm-h9h8) in the [sample AppHost](../samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj). [Verification](changes/patch-aspire-dashboard/tasks.md#verification) covers Aspire 13.6.5 on macOS ARM64 and the reference environment on isolated ports.
 - [x] [Package SQL schema scripts as non-compiling content](changes/fix-sql-package-schema-content/proposal.md). The [consumer check](../eng/verify-sql-package.py) verifies the archive, restored build actions and fresh consumer builds on SDKs 10 and 11.
 - [x] [Run solution restore, build, infrastructure-free tests and the TypeScript/Vite build on pull requests without secrets](../.github/workflows/verify.yml). [Local verification](changes/verify-pull-requests/tasks.md#verification) covers the test selection, locked client build and full Podman command.
@@ -18,7 +29,6 @@ Prioritize [production reliability](#production-reliability) before extending th
 - [x] [Report unavailable emulator workflows as xUnit skips](changes/fix-emulator-test-skips/proposal.md). The [offline adapter check](../eng/test_emulator_skips.py) verifies all four skips and required CI rejection. [Local verification](changes/fix-emulator-test-skips/tasks.md#verification) covers selective skips, readiness failure and the running stack.
 - [x] [Verify clean and incremental Release packs in CI](../eng/verify-release.py). The [hosted job](https://github.com/kipurane/MiniBus/actions/runs/49092800542/job/151012923781) passed for the installed CLI, generated Function App, packaged assets and locked installs. See [timings and regression checks](changes/verify-release-packages/tasks.md#verification).
 - [x] [Run required local integration suites](../eng/test-integration.sh) with Podman readiness checks and [verified SQL Server, Azurite and emulator results](changes/run-local-integration-tests/tasks.md#verification).
-- [ ] Add a report-only preflight mode to predict which integration suites will run or skip without starting tests or exposing credentials.
 - [ ] Add an OpenSpec review checklist that asks reviewers to associate each completed task with the corresponding implementation, test, or verified artifact. Check coverage before marking tasks complete or archiving; keep the final assessment human-reviewed.
 
 ### Core and processing architecture
