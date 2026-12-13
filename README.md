@@ -378,7 +378,7 @@ The [integration workflow](.github/workflows/integration.yml) runs on pull reque
 
 The job requires no Azure credentials. If you accept the Service Bus emulator and SQL Server container terms for CI, set the GitHub Actions repository variable `MINIBUS_CI_ACCEPT_EULA` to `Y`. The job fails if acceptance is missing, a dependency is unavailable, or a required test fails, skips or goes missing.
 
-To enforce the check, first verify a successful hosted run on a pull request. Then require **SQL Server, Azurite and Service Bus emulator** from GitHub Actions in the ruleset for `main`. Publishing the workflow alone does not block merges. The [live Azure workflow](.github/workflows/live-azure-servicebus-tests.yml) runs only on manual dispatch.
+The [ruleset for `main`](https://github.com/kipurane/MiniBus/rules/29435615) requires **SQL Server, Azurite and Service Bus emulator** from GitHub Actions. Keep the required check name in sync with the workflow job name. The [live Azure workflow](.github/workflows/live-azure-servicebus-tests.yml) runs only on manual dispatch.
 
 ### SQL Integration Tests
 

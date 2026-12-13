@@ -10,7 +10,7 @@ Prioritize [production reliability](#production-reliability) before extending th
 
 ### Development and verification improvements
 
-The six planned verification improvements are complete. Next, [verify and require the GitHub integration check](#verification-follow-ups). The next framework priority is [endpoint configuration validation at startup](#developer-experience).
+The six planned verification improvements and [verification follow-ups](#verification-follow-ups) are complete. The next framework priority is [endpoint configuration validation at startup](#developer-experience).
 
 - [x] Add report-only [`./eng/test-integration.sh --preflight`](../README.md#run-local-integration-tests). [Verification](changes/integration-preflight/tasks.md#verification) covers tool and runtime checks, service readiness, port ownership, integration and Aspire predictions, recovery guidance and credential suppression.
 - [x] [Audit direct and transitive NuGet and tooling npm dependencies](../README.md#dependency-audits) on pull requests and a weekly schedule. [Verification](changes/audit-dependencies/tasks.md#verification) covers platform-specific Dashboard packages, resolved versions, advisory links and high or critical failures.
@@ -23,7 +23,7 @@ The six planned verification improvements are complete. Next, [verify and requir
 
 See [run isolation, summary and cancellation evidence](changes/consolidate-verification-runs/tasks.md#local-verification).
 
-- [ ] Verify the [integration workflow](../.github/workflows/integration.yml) on a pull request using the shared command. Record the successful run URL and revision, confirm all required SQL Server, Azurite and emulator cases ran, then require **SQL Server, Azurite and Service Bus emulator** on `main` and verify the applied rule. Keep [live Azure tests](../.github/workflows/live-azure-servicebus-tests.yml) separate.
+- [x] [Verify and require the integration check](changes/consolidate-verification-runs/tasks.md#hosted-verification) on `main`. The [pull request job](https://github.com/kipurane/MiniBus/actions/runs/49173620773/job/151269937367) passed all required SQL Server, Azurite and emulator cases. [Live Azure tests](../.github/workflows/live-azure-servicebus-tests.yml) remain separate.
 - [x] [Report readiness for the selected mode](changes/report-mode-readiness/tasks.md#verification). With the developer stack running, flag shared broker conflicts while evaluating isolated integration and Aspire independently. Keep preflight read-only and report missing prerequisites for isolated runs.
 - [x] Give each verification run a distinct report directory or identifier. Run twice with the same output base and fail or cancel the second run early. Verify that no earlier results are attributed to the second run.
 - [x] Produce a consolidated machine-readable report for `full`, including `quick` results. Preserve per-stage timings, test counts, exclusions, cleanup outcomes and sanitized failure reasons. Identify stages that never ran after failure or cancellation.
