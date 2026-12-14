@@ -182,9 +182,23 @@ By default `LastError` contains the exception including its message, stack and i
 
 Inspect `LastError` in a restricted session. Resolve the cause and check for prior broker acceptance before any manual recovery. Preserve the outgoing ID for duplicate detection. Quarantine retains the original row unless an application explicitly enables failed-row cleanup.
 
+## Sharing an outbox table
+
+By default, the built-in SQL dispatcher claims rows from every producing endpoint. A central worker must resolve and route every contract and alias in the table. When workers have different routes, configure each worker with its producing endpoint.
+
+```csharp
+services.AddMiniBusSqlPersistence(connectionString, options =>
+{
+    options.OutboxClaimEndpointName = "Billing";
+});
+```
+
+This worker claims only rows written by Billing, including retries and expired leases. Configure a second worker with `"Inventory"` for Inventory rows. Use the endpoint name stored in `Outbox.EndpointName`, which can differ from the destination queue and the worker's own name. SQL compares names using the column collation. Choose distinct names under that collation. Blank names and values longer than 200 UTF-16 code units are rejected.
+
+Stop incompatible table-wide workers before switching. Check that every pending endpoint has a worker, including old names after a rename. An unset (`null`) filter still allows all rows. The setting applies to manual, timer and hosted claims. It leaves writes and table-wide retention cleanup unchanged. No schema upgrade is needed.
+
 ## Operating limits
 
-- Each claim covers the configured outbox table across endpoints. All dispatchers sharing a table need compatible routes, contracts and aliases. Use separate tables or schemas when their routing domains differ.
 - The default batch is 100 operations with a five-minute lease. Sends and status updates run sequentially without automatic renewal. At three seconds per operation a full batch consumes the entire lease. Measure `minibus.sql_outbox.dispatch.batch_duration` under load, including transport retries. Reduce `DispatcherBatchSize` or increase `OutboxClaimLeaseDuration` if slow batches approach the lease. A longer lease delays crash recovery.
 - Alert on quarantine, oldest pending age, repeated attempts and lease expiry. A zero dispatch count alone does not establish an empty outbox.
 - Schedule `ISqlMiniBusOutboxStore.CleanupAsync` explicitly. Keep inbox entries through the replay window. `FailedOutboxRetention` can delete undispatched rows based on creation time. Leave it unset when failed work must remain recoverable.

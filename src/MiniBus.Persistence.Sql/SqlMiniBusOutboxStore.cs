@@ -11,6 +11,7 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
     private readonly MiniBusSqlPersistenceOptions _options;
     private readonly SqlOutboxOperationSerializer _operationSerializer;
     private readonly SqlTableNames _tableNames;
+    private readonly string? _claimEndpointName;
     private readonly int _claimLeaseSeconds;
     private readonly int _initialRetryDelaySeconds;
     private readonly int _maxAttempts;
@@ -23,6 +24,12 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
         _operationSerializer = operationSerializer;
         _tableNames = new SqlTableNames(options);
         _claimLeaseSeconds = GetClaimLeaseSeconds(options);
+        _claimEndpointName = options.OutboxClaimEndpointName;
+        if (_claimEndpointName is not null &&
+            (string.IsNullOrWhiteSpace(_claimEndpointName) || _claimEndpointName.Length > 200))
+        {
+            throw new InvalidOperationException("OutboxClaimEndpointName must be nonblank and fit in nvarchar(200).");
+        }
 
         if (options.OutboxInitialRetryDelay <= TimeSpan.Zero ||
             options.OutboxInitialRetryDelay > TimeSpan.FromSeconds(MaxInitialDelaySeconds))
@@ -65,6 +72,13 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
         await using var connection = _options.ConnectionFactory();
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
+        var endpointFilter = string.Empty;
+        if (_claimEndpointName is not null)
+        {
+            endpointFilter = "AND EndpointName = @EndpointName";
+            AddParameter(command, "@EndpointName", _claimEndpointName);
+        }
+
         command.CommandText = $"""
             UPDATE pending
                 SET ClaimedUtc = SYSUTCDATETIME(),
@@ -83,6 +97,7 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
                 SELECT TOP (@BatchSize) *
                 FROM {_tableNames.Outbox} WITH (UPDLOCK, READPAST, ROWLOCK)
                 WHERE DispatchedUtc IS NULL
+                  {endpointFilter}
                   AND QuarantinedUtc IS NULL
                   AND (NextAttemptUtc IS NULL OR NextAttemptUtc <= SYSUTCDATETIME())
                   AND (ClaimedUtc IS NULL OR ClaimedUtc < DATEADD(second, -@ClaimLeaseSeconds, SYSUTCDATETIME()))

@@ -18,6 +18,9 @@ public sealed class MiniBusSqlPersistenceOptions
 
     public int DispatcherBatchSize { get; set; } = 100;
 
+    /// <summary>Restricts SQL claims to one producing endpoint. Null allows all endpoints.</summary>
+    public string? OutboxClaimEndpointName { get; set; }
+
     public TimeSpan OutboxClaimLeaseDuration { get; set; } = TimeSpan.FromMinutes(5);
 
     public TimeSpan OutboxInitialRetryDelay { get; set; } = TimeSpan.FromSeconds(30);

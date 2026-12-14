@@ -9,6 +9,8 @@ using MiniBus.AzureFunctions.Processing;
 using MiniBus.AzureFunctions.Settlement;
 using MiniBus.AzureServiceBus.Dispatching;
 using MiniBus.AzureServiceBus.Recoverability;
+using MiniBus.AzureServiceBus.Routing;
+using AzureServiceBusMessageFactory = MiniBus.AzureServiceBus.TransportMessageMapping.AzureServiceBusMessageFactory;
 using MiniBus.Core.Context;
 using MiniBus.Core.Handlers;
 using MiniBus.Core.Headers;
@@ -16,6 +18,7 @@ using MiniBus.Core.Persistence;
 using MiniBus.Core.Recoverability;
 using MiniBus.Core.Serialization;
 using MiniBus.Persistence.Sql;
+using MiniBus.Persistence.Sql.DependencyInjection;
 using MiniBus.Samples.Contracts.Billing;
 using MiniBus.Samples.Contracts.Inventory;
 using MiniBus.Samples.Billing.FunctionApp;
@@ -304,6 +307,65 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
     public SqlBackedReferenceSolutionAcceptanceTests(SqlServerFixture fixture)
     {
         _fixture = fixture;
+    }
+
+    [SqlServerFact]
+    public async Task Tier2_SharedOutbox_ScopesClaimsBeforeBatchingAndRouting()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        var sender = new ReferenceSolutionAcceptanceTests.RecordingServiceBusSender();
+
+        ServiceProvider CreateWorker(string? endpoint, string destination)
+        {
+            var routes = new AzureServiceBusTransportRoutes();
+            routes.MapCommand<CreateInvoice>(destination);
+            return new ServiceCollection()
+                .AddSingleton<IMessageSerializer, SystemTextJsonMessageSerializer>()
+                .AddSingleton(routes)
+                .AddSingleton<IAzureServiceBusSender>(sender)
+                .AddSingleton<AzureServiceBusMessageFactory>()
+                .AddSingleton<IMiniBusOutboxDispatcher, AzureServiceBusTransportDispatcher>()
+                .AddMiniBusSqlPersistence(database.ConnectionString, options =>
+                {
+                    options.SchemaName = database.SchemaName;
+                    options.OutboxClaimEndpointName = endpoint;
+                    options.DispatcherBatchSize = endpoint is null ? 2 : 1;
+                })
+                .BuildServiceProvider();
+        }
+
+        using var central = CreateWorker(null, "central");
+        async Task EnqueueAsync(string endpoint, string id)
+        {
+            var factory = central.GetRequiredService<IMiniBusPersistenceSessionFactory>();
+            await using var session = await factory.CreateAsync();
+            var headers = new Dictionary<string, string>();
+            var inbox = new MiniBusInboxMessage(endpoint, id, headers, DateTimeOffset.UtcNow);
+            var operation = new MiniBusOutboxOperation(MiniBusOutboxOperationKind.Send,
+                new CreateInvoice(id, "customer", 42m), typeof(CreateInvoice), headers, null);
+            await session.CommitAsync(inbox, new[] { operation });
+        }
+
+        await EnqueueAsync("Inventory", "first");
+        await EnqueueAsync("Billing", "second");
+        using var billing = CreateWorker("Billing", "billing-invoices");
+        using var inventory = CreateWorker("Inventory", "inventory-invoices");
+        var dispatcher = billing.GetRequiredService<SqlMiniBusOutboxDispatcher>();
+        Assert.Equal(1, await dispatcher.DispatchPendingAsync());
+        Assert.Equal(0, await dispatcher.DispatchPendingAsync());
+        Assert.Equal("billing-invoices", Assert.Single(sender.Sends).Destination);
+        Assert.Equal(1, await database.QueryScalarAsync<int>($"""
+            SELECT COUNT(*) FROM {database.OutboxTableName}
+            WHERE EndpointName = 'Inventory' AND AttemptCount = 0 AND ClaimedUtc IS NULL AND DispatchedUtc IS NULL
+            """));
+
+        Assert.Equal(1, await inventory.GetRequiredService<SqlMiniBusOutboxDispatcher>().DispatchPendingAsync());
+        Assert.Equal("inventory-invoices", sender.Sends.Last().Destination);
+
+        await EnqueueAsync("Billing", "third");
+        await EnqueueAsync("Inventory", "fourth");
+        Assert.Equal(2, await central.GetRequiredService<SqlMiniBusOutboxDispatcher>().DispatchPendingAsync());
+        Assert.All(sender.Sends.Skip(2), send => Assert.Equal("central", send.Destination));
     }
 
     [SqlServerFact]

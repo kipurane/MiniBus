@@ -66,6 +66,18 @@ public sealed class SqlPersistenceTests
         Assert.Equal(TimeSpan.FromSeconds(30), options.OutboxInitialRetryDelay);
     }
 
+    [Fact]
+    public void OutboxStore_RejectsBlankOrOversizedClaimEndpoint()
+    {
+        var serializer = new SqlOutboxOperationSerializer(new RecordingSerializer());
+        foreach (var endpoint in new[] { "", "  ", new string('x', 201) })
+        {
+            var options = new MiniBusSqlPersistenceOptions { OutboxClaimEndpointName = endpoint };
+            var error = Assert.Throws<InvalidOperationException>(() => new SqlMiniBusOutboxStore(options, serializer));
+            Assert.Contains(nameof(options.OutboxClaimEndpointName), error.Message);
+        }
+    }
+
     [Theory]
     [InlineData(0, 30, "OutboxMaxAttempts")]
     [InlineData(-1, 30, "OutboxMaxAttempts")]

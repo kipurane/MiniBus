@@ -103,7 +103,7 @@ Basic saga contracts, correlation, invocation, in-memory persistence, SQL persis
 ### Developer experience
 
 - [x] [Validate endpoint configuration at startup](changes/validate-endpoints/tasks.md#local-verification). Check serializer, handler and saga registrations, trigger and retry routes, schema version, identity mappings and dispatcher ownership. Offer diagnostics for commands with no consumer while preserving intentional saga-only and ignored-event paths.
-- [ ] Check that dispatchers sharing an outbox table can resolve and route every row, or support endpoint-specific claims. Cover two endpoints with different routes and a shared schema.
+- [x] Support [endpoint-specific SQL outbox claims](../src/MiniBus.Persistence.Sql/README.md#sharing-an-outbox-table). [Verification](changes/scope-outbox-claims/tasks.md#local-verification) covers two endpoints with different routes on a shared schema and the default table-wide dispatcher.
 - [ ] Add a processor test harness with a controllable clock, recording transport and settlement, duplicate delivery, fault injection and ordered saga scenarios. Exercise the same interfaces as the Functions adapter.
 - [ ] Add compatibility fixtures for earlier JSON contracts, queued aliases, stored outbox rows and saga data. Document rollout, rollback and payload migration when an alias alone is insufficient.
 
