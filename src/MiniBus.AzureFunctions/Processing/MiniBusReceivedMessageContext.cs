@@ -8,6 +8,7 @@ namespace MiniBus.AzureFunctions.Processing;
 
 internal sealed class MiniBusReceivedMessageContext : MiniBusContext
 {
+    private readonly TimeProvider _clock;
     private readonly IReadOnlyDictionary<string, string> _headers;
     private readonly ISet<string> _sensitiveHeaders;
     private readonly IServiceProvider _serviceProvider;
@@ -24,6 +25,7 @@ internal sealed class MiniBusReceivedMessageContext : MiniBusContext
         IServiceProvider serviceProvider,
         MiniBusOutboxOperationCollector? outboxCollector = null)
     {
+        _clock = options.TimeProvider;
         EndpointName = options.EndpointName;
         _sensitiveHeaders = options.SensitiveHeaders;
         MessageId = messageId;
@@ -33,6 +35,8 @@ internal sealed class MiniBusReceivedMessageContext : MiniBusContext
         _serviceProvider = serviceProvider;
         _outboxCollector = outboxCollector;
     }
+
+    public override DateTimeOffset UtcNow => _clock.GetUtcNow();
 
     public override string EndpointName { get; }
 

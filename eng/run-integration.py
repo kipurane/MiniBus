@@ -212,6 +212,10 @@ def preflight():
 
     # Running from the repository root applies the SDK selection in global.json.
     sdk = bool(probe("dotnet", "--version"))
+    # Release pins latestFeature in its disposable checkout. A newer root SDK is fine.
+    installed = probe("dotnet", "--list-sdks") or ""
+    release_sdk = any(re.fullmatch(r"10\.0\.[1-9]\d{2,} \[.+\]", line) for line in installed.splitlines())
+    release_node = bool(re.fullmatch(r"v24\.\d+\.\d+", probe("node", "--version") or ""))
     python = sys.version_info >= (3, 8)
     functions = bool(shutil.which("func"))
     api = output("info") is not None
@@ -222,6 +226,8 @@ def preflight():
     for label, ok, fix in (
         ("Python", python, "Install Python 3.8+."),
         (".NET SDK", sdk, "Install an SDK matching global.json."),
+        ("Release .NET SDK", release_sdk, "Install stable .NET SDK 10.0.100 or later in the 10.0 line."),
+        ("Release Node.js", release_node, "Select Node.js 24 on PATH."),
         (RUNTIME, runtime, f"Install or start {RUNTIME} and check its API socket."),
         ("Compose", compose, f"Check {RUNTIME} compose version and install a Compose provider."),
         ("Functions", functions, "Install Azure Functions Core Tools for Aspire."),

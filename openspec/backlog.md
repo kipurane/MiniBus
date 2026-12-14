@@ -31,6 +31,8 @@ See [run isolation, summary and cancellation evidence](changes/consolidate-verif
 
 #### Other verification work
 
+- [x] [Report Release toolchain readiness](changes/improve-reliability-diagnostics/tasks.md#local-verification) independently of shared and isolated integration checks.
+
 - [x] Resolve the [Aspire Dashboard advisory](https://github.com/advisories/GHSA-4g86-54fm-h9h8) in the [sample AppHost](../samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj). [Verification](changes/patch-aspire-dashboard/tasks.md#verification) covers Aspire 13.6.5 on macOS ARM64 and the reference environment on isolated ports.
 - [x] [Package SQL schema scripts as non-compiling content](changes/fix-sql-package-schema-content/proposal.md). The [consumer check](../eng/verify-sql-package.py) verifies the archive, restored build actions and fresh consumer builds on SDKs 10 and 11.
 - [x] [Run solution restore, build, infrastructure-free tests and the TypeScript/Vite build on pull requests without secrets](../.github/workflows/verify.yml). [Local verification](changes/verify-pull-requests/tasks.md#verification) covers the test selection, locked client build and full Podman command.
@@ -104,7 +106,7 @@ Basic saga contracts, correlation, invocation, in-memory persistence, SQL persis
 
 - [x] [Validate endpoint configuration at startup](changes/validate-endpoints/tasks.md#local-verification). Check serializer, handler and saga registrations, trigger and retry routes, schema version, identity mappings and dispatcher ownership. Offer diagnostics for commands with no consumer while preserving intentional saga-only and ignored-event paths.
 - [x] Support [endpoint-specific SQL outbox claims](../src/MiniBus.Persistence.Sql/README.md#sharing-an-outbox-table). [Verification](changes/scope-outbox-claims/tasks.md#local-verification) covers two endpoints with different routes on a shared schema and the default table-wide dispatcher.
-- [ ] Add a processor test harness with a controllable clock, recording transport and settlement, duplicate delivery, fault injection and ordered saga scenarios. Exercise the same interfaces as the Functions adapter.
+- [x] Add a [Functions processor test harness](../src/MiniBus.AzureFunctions.Testing/README.md) with a controllable clock, recording transport and settlement, duplicate delivery, fault injection and ordered saga scenarios.
 - [ ] Add compatibility fixtures for earlier JSON contracts, queued aliases, stored outbox rows and saga data. Document rollout, rollback and payload migration when an alias alone is insufficient.
 
 - [x] Add source generator for Azure Function wrappers.
@@ -156,7 +158,8 @@ These are the highest priority fixes from the [review findings](../docs/architec
 - [ ] Let handlers enlist business SQL writes in the active MiniBus transaction through a scoped interface. Prove that business state, saga data, inbox and outgoing operations roll back together on failure.
 - [ ] Support transactional outgoing operations from HTTP requests or workers without an inbound message. Test an application-owned commit, rollback and retry after ambiguous dispatch.
 - [ ] Add a configurable missing-saga policy for early follow-up events. Distinguish an absent starter from a completed saga and verify bounded redelivery and late timeout behavior.
-- [ ] Expose dispatcher health, oldest pending age, claim expiry, retries, quarantine and settlement failures. Trace a single workflow across producer, SQL replay and consumer with bounded metric dimensions.
+- [x] Expose [per-endpoint SQL dispatcher health](../src/MiniBus.Persistence.Sql/README.md#checking-dispatcher-health), oldest pending age, claim expiry, retries and quarantine.
+- [ ] Expose settlement failures and trace a single workflow across producer, SQL replay and consumer with bounded metric dimensions.
 
 ### Throughput and operations
 

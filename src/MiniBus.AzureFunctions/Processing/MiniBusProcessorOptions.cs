@@ -6,6 +6,8 @@ namespace MiniBus.AzureFunctions.Processing;
 
 public sealed class MiniBusProcessorOptions
 {
+    public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
+
     public string EndpointName { get; set; } = "MiniBus";
 
     public ISet<string> SensitiveHeaders { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

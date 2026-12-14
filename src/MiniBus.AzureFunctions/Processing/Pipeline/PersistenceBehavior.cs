@@ -83,6 +83,6 @@ internal sealed class PersistenceBehavior : IMiniBusProcessingBehavior
             context.Options.EndpointName,
             MiniBusOriginalMessageId.Resolve(context.Headers, context.Message.MessageId) ?? Guid.NewGuid().ToString("N"),
             context.Options.CreateDiagnosticHeaders(context.Headers),
-            DateTimeOffset.UtcNow);
+            context.Options.TimeProvider.GetUtcNow());
     }
 }

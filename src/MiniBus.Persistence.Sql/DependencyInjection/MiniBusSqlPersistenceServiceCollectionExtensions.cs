@@ -52,6 +52,7 @@ public static class MiniBusSqlPersistenceServiceCollectionExtensions
         services.TryAddSingleton<SqlMiniBusPersistenceRegistrationMarker>();
         services.AddSingleton<ISqlMiniBusOutboxStore, SqlMiniBusOutboxStore>();
         services.AddSingleton<SqlMiniBusOutboxDispatcher>();
+        services.AddSingleton<SqlMiniBusOutboxHealthReader>();
         services.TryAddSingleton<NoopSqlMiniBusOutboxDispatchSignal>();
         services.TryAddSingleton<ISqlMiniBusOutboxDispatchSignal>(DefaultNoopDispatchSignalFactory);
         services.AddSingleton<IMiniBusPersistenceSessionFactory>(serviceProvider =>

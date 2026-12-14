@@ -31,6 +31,45 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
     }
 
     [SqlServerFact]
+    public async Task OutboxHealth_SeparatesEndpointsAndStatesWithoutClaimingWork()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        using var services = new ServiceCollection()
+            .AddMiniBusSqlPersistence(database.ConnectionString, options =>
+            {
+                options.SchemaName = database.SchemaName;
+                options.OutboxClaimLeaseDuration = TimeSpan.FromSeconds(30);
+            }).BuildServiceProvider();
+        var reader = services.GetRequiredService<SqlMiniBusOutboxHealthReader>();
+        Assert.Equal(new SqlMiniBusOutboxHealth(0, null, 0, 0, 0), await reader.ReadAsync("Billing"));
+        foreach (var id in new[] { "expired", "active", "retry", "quarantine", "done", "other" })
+        {
+            await using var session = await database.CreateSessionAsync();
+            await session.CommitAsync(database.CreateInboxMessage(id), new[] { CreateOutboxOperation() });
+        }
+
+        await database.ExecuteNonQueryAsync($"""
+            UPDATE {database.OutboxTableName}
+            SET EndpointName = CASE WHEN IncomingMessageId = 'other' THEN 'Inventory' ELSE 'Billing' END,
+                CreatedUtc = DATEADD(second, CASE WHEN IncomingMessageId = 'expired' THEN -120
+                    WHEN IncomingMessageId IN ('other','done','quarantine') THEN -3600 ELSE -10 END, SYSUTCDATETIME()),
+                ClaimedUtc = CASE IncomingMessageId WHEN 'expired' THEN DATEADD(second, -60, SYSUTCDATETIME())
+                    WHEN 'active' THEN SYSUTCDATETIME() END,
+                NextAttemptUtc = CASE WHEN IncomingMessageId = 'retry' THEN DATEADD(minute, 5, SYSUTCDATETIME()) END,
+                QuarantinedUtc = CASE WHEN IncomingMessageId = 'quarantine' THEN SYSUTCDATETIME() END,
+                DispatchedUtc = CASE WHEN IncomingMessageId = 'done' THEN SYSUTCDATETIME() END;
+            """);
+
+        var health = await reader.ReadAsync("Billing");
+        Assert.InRange(health.OldestPendingAge!.Value.TotalSeconds, 120, 180);
+        Assert.Equal(new SqlMiniBusOutboxHealth(3, health.OldestPendingAge, 1, 1, 1), health);
+        Assert.Equal(1, (await reader.ReadAsync("Inventory")).PendingCount);
+        Assert.Equal(1, (await reader.ReadAsync("Billing")).ExpiredClaimCount);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            reader.ReadAsync("Billing", new CancellationToken(true)));
+    }
+
+    [SqlServerFact]
     public async Task ValidateSchemaAsync_RequiresRetryUpgradeOnlyForOutboxAndNeverMigrates()
     {
         await using var database = await _fixture.CreateDatabaseAsync();

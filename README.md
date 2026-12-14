@@ -20,6 +20,7 @@ The goal is to hide repetitive messaging infrastructure concerns while keeping b
 - Azure Blob Storage payload persistence, claim-check/DataBus behavior for large messages, and optional audit blobs.
 - Structured logs, OpenTelemetry-friendly processing traces, and provider-neutral processing/outbox metrics.
 - `MiniBus.Testing` helpers for direct handler and saga handler unit tests.
+- [`MiniBus.AzureFunctions.Testing`](src/MiniBus.AzureFunctions.Testing/README.md) for controlled processor time, fault injection, redelivery and recorded transport and settlement.
 - Optional source-generated Azure Functions Service Bus trigger wrappers that delegate to `MiniBusProcessor`.
 
 ## Architecture
@@ -111,7 +112,7 @@ This is a breaking API change. It should be released in a breaking release line:
 7. If using the SQL outbox, [register the dispatch interface](#sql-persistence) and run a timer, worker or hosted dispatcher. Otherwise committed messages remain pending.
 8. Optionally register Azure Blob payload persistence, claim-check behavior, and audit blob writing.
 9. Configure logging, `ActivitySource` listeners, or metrics exporters in the host application. MiniBus emits provider-neutral diagnostics and does not require a specific observability SDK.
-10. Unit test handlers and saga handlers directly with `MiniBus.Testing`; use processor, SQL, Azure Storage, or live integration tests only when that level of infrastructure is the thing under test.
+10. Test handlers directly with `MiniBus.Testing`. Use `MiniBus.AzureFunctions.Testing` for processor scenarios and integration tests for actual infrastructure.
 
 Manual Azure Functions wrappers remain supported and easy to debug. Source-generated wrappers are optional developer tooling for queue and topic/subscription triggers; see [`src/MiniBus.AzureFunctions`](https://github.com/kipurane/MiniBus/tree/main/src/MiniBus.AzureFunctions) and [`src/MiniBus.AzureFunctions.SourceGenerators`](https://github.com/kipurane/MiniBus/tree/main/src/MiniBus.AzureFunctions.SourceGenerators) for the wrapper shapes. [`src/MiniBus.Analyzers`](https://github.com/kipurane/MiniBus/tree/main/src/MiniBus.Analyzers) provides optional compile-time guidance for high-signal MiniBus handler, message contract, routing, Azure Functions setup, and saga configuration mistakes; the first project template includes it by default, while manually assembled applications can opt in. Live Azure Service Bus integration coverage is available through an explicit opt-in against a caller-managed test namespace. Automatic production infrastructure provisioning and package publishing automation remain future work.
 
@@ -315,7 +316,7 @@ The npm check reads the tooling client's lockfile, including transitive, develop
 
 ### Run local integration tests
 
-Run `./eng/test-integration.sh --preflight` from the repository root to check integration and [Aspire](samples/MiniBus.Samples.AppHost/README.md) prerequisites. It inspects the local runtime, container identity, published ports, health where available, current emulator startup logs and TCP listeners. It starts no services or tests and suppresses raw probe output. A completed report exits zero even when it finds blockers.
+Run `./eng/test-integration.sh --preflight` from the repository root to check integration and [Aspire](samples/MiniBus.Samples.AppHost/README.md) prerequisites. It also checks the active Node.js 24 executable and availability of a stable .NET 10 SDK for Release. A newer SDK selected at the repository root is fine if .NET 10 is installed alongside it. Release blockers do not prevent integration checks. It inspects the local runtime, container identity, published ports, health where available, current emulator startup logs and TCP listeners. It starts no services or tests and suppresses raw probe output. A completed report exits zero even when it finds blockers.
 
 - **Ready** means the command can attempt startup or reuse the indicated services. Image pulls, database queries and application behavior remain unverified.
 - **Blocked** means a prerequisite is missing or a port is unavailable. The integration command requires Billing before any fixture runs. Check unidentified listeners before stopping anything. Billing Compose and Aspire need the same six infrastructure ports, and ports 7071 and 7072 can indicate competing message consumers.

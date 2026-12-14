@@ -48,7 +48,8 @@ class PreflightTests(unittest.TestCase):
             self.assertIn("SqlServerIntegrationTests blocked", report.getvalue())
 
     def report(self, owner=None, busy=(), accept="N", healthy=True, topology=True, wrong_port=False,
-               compose=True, functions=True, timeout="180", port_errors=(None, None)):
+               compose=True, functions=True, timeout="180", port_errors=(None, None),
+               node="v24.24.0", sdks="10.0.405 [/sdk]"):
         preflight = runner["preflight"]
         names = {}
         listening = set(busy)
@@ -65,6 +66,10 @@ class PreflightTests(unittest.TestCase):
                     names[name] += " healthy" if healthy else " unhealthy"
 
         def probe(*args):
+            if args == ("dotnet", "--list-sdks"):
+                return sdks
+            if args == ("node", "--version"):
+                return node
             if args == ("docker", "compose", "version"):
                 return "ok" if compose else None
             if args in (("dotnet", "--version"), ("docker", "info")):
@@ -89,6 +94,18 @@ class PreflightTests(unittest.TestCase):
             run.assert_not_called()
             return report.getvalue()
 
+    def test_release_checks_installed_stable_sdk_and_active_node_independently(self):
+        ready = self.report(sdks="10.0.405 [/private-value]\n11.0.101 [/sdk]")
+        self.assertIn("Release .NET SDK ready", ready)
+        self.assertIn("Release Node.js ready", ready)
+        self.assertNotIn("private-value", ready)
+        for node, sdks in [(None, None), ("v26.1.0", "10.0.100-preview [/private-value]\n11.0.101 [/sdk]")]:
+            blocked = self.report("Billing", accept="Y", node=node, sdks=sdks)
+            self.assertIn("Release .NET SDK blocked", blocked)
+            self.assertIn("Release Node.js blocked", blocked)
+            self.assertIn("Isolated integration ready", blocked)
+            self.assertNotIn("private-value", blocked)
+
     def test_active_consumers_block_shared_tests_but_allow_isolation(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory, "preflight.json")
@@ -107,7 +124,8 @@ class PreflightTests(unittest.TestCase):
 
     def test_aspire_can_use_podman_cli_without_integration_socket(self):
         preflight = runner["preflight"]
-        probes = {("dotnet", "--version"): "10", ("podman", "info"): "ok", ("podman", "compose", "version"): "ok"}
+        probes = {("dotnet", "--list-sdks"): "10.0.405 [/sdk]", ("node", "--version"): "v24.0.0",
+                  ("dotnet", "--version"): "10", ("podman", "info"): "ok", ("podman", "compose", "version"): "ok"}
         with patch.dict(preflight.__globals__, RUNTIME="podman", runtime_client=lambda: None,
                         probe=lambda *args: probes[args], port_state=lambda port: "free", allocate_ports=Mock()), \
              patch.dict(os.environ, ACCEPT_EULA="Y", MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS="180"), \

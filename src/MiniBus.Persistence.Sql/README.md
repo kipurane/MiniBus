@@ -197,6 +197,17 @@ This worker claims only rows written by Billing, including retries and expired l
 
 Stop incompatible table-wide workers before switching. Check that every pending endpoint has a worker, including old names after a rename. An unset (`null`) filter still allows all rows. The setting applies to manual, timer and hosted claims. It leaves writes and table-wide retention cleanup unchanged. No schema upgrade is needed.
 
+## Checking dispatcher health
+
+Resolve `SqlMiniBusOutboxHealthReader` from the SQL registration. Query each expected producer explicitly, including historical names.
+
+```csharp
+var reader = services.GetRequiredService<SqlMiniBusOutboxHealthReader>();
+var health = await reader.ReadAsync("Billing", cancellationToken);
+```
+
+Pending includes claimed and delayed work. The oldest pending age uses SQL Server UTC in seconds and is null when idle. Expired claims use the reader's configured lease, so match the worker's lease. Retry count covers unclaimed rows with a retry time, including due retries. Quarantine is counted separately. Dispatched rows are excluded. This on-demand aggregate reads no bodies or errors and can scan many rows. Choose a polling interval appropriate for the table size.
+
 ## Operating limits
 
 - The default batch is 100 operations with a five-minute lease. Sends and status updates run sequentially without automatic renewal. At three seconds per operation a full batch consumes the entire lease. Measure `minibus.sql_outbox.dispatch.batch_duration` under load, including transport retries. Reduce `DispatcherBatchSize` or increase `OutboxClaimLeaseDuration` if slow batches approach the lease. A longer lease delays crash recovery.

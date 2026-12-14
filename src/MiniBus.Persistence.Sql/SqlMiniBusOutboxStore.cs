@@ -293,7 +293,7 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static int GetClaimLeaseSeconds(MiniBusSqlPersistenceOptions options)
+    internal static int GetClaimLeaseSeconds(MiniBusSqlPersistenceOptions options)
     {
         if (options.OutboxClaimLeaseDuration <= TimeSpan.Zero)
         {
@@ -303,7 +303,7 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
         return (int)Math.Ceiling(options.OutboxClaimLeaseDuration.TotalSeconds);
     }
 
-    private static void AddParameter(DbCommand command, string name, object value)
+    internal static void AddParameter(DbCommand command, string name, object value)
     {
         var parameter = command.CreateParameter();
         parameter.ParameterName = name;

@@ -4,6 +4,8 @@ namespace MiniBus.Core.Context;
 
 public abstract class MiniBusContext
 {
+    public virtual DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
+
     public abstract string EndpointName { get; }
 
     public abstract string MessageId { get; }
