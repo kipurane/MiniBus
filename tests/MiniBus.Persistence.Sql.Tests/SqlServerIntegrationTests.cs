@@ -31,6 +31,22 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
     }
 
     [SqlServerFact]
+    public async Task ValidateSchemaAsync_RequiresRetryUpgradeOnlyForOutboxAndNeverMigrates()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        var factory = database.CreateSessionFactory();
+        await database.ExecuteNonQueryAsync($"ALTER TABLE {database.OutboxTableName} DROP COLUMN NextAttemptUtc, QuarantinedUtc;");
+        await factory.ValidateSchemaAsync(outbox: false, sagas: true);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => factory.ValidateSchemaAsync(true, true));
+        Assert.Contains("005-outbox-retries.sql", error.Message);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => factory.ValidateSchemaAsync(true, true));
+        await database.ApplySchemaAsync();
+        await factory.ValidateSchemaAsync(true, true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            factory.ValidateSchemaAsync(true, true, new CancellationToken(true)));
+    }
+
+    [SqlServerFact]
     public async Task SchemaScript_CanBeAppliedToSqlServer()
     {
         await using var database = await _fixture.CreateDatabaseAsync();

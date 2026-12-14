@@ -1,10 +1,11 @@
+using MiniBus.Core.Persistence;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace MiniBus.Persistence.Sql;
 
-internal sealed partial class SqlMiniBusOutboxHostedDispatcher : BackgroundService
+internal sealed partial class SqlMiniBusOutboxHostedDispatcher : BackgroundService, IMiniBusHostedOutboxDispatcher
 {
     private readonly SqlMiniBusOutboxDispatcher _dispatcher;
     private readonly MiniBusSqlHostedOutboxDispatchSettings _settings;

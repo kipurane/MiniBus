@@ -10,6 +10,19 @@ namespace MiniBus.AzureFunctions.DependencyInjection;
 
 public static class MiniBusAzureFunctionsServiceCollectionExtensions
 {
+    public static IServiceCollection AddMiniBusEndpointValidation(
+        this IServiceCollection services,
+        Action<MiniBusEndpointValidationOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+        var options = new MiniBusEndpointValidationOptions();
+        configure(options);
+        services.AddSingleton(options);
+        services.AddHostedService<MiniBusEndpointValidator>();
+        return services;
+    }
+
     public static IServiceCollection AddMiniBusAzureFunctions(
         this IServiceCollection services,
         Action<MiniBusProcessorOptions>? configureOptions = null)

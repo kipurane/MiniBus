@@ -7,7 +7,7 @@ using MiniBus.Core.Serialization;
 
 namespace MiniBus.Persistence.Sql;
 
-public sealed class SqlMiniBusPersistenceSessionFactory : IMiniBusPersistenceSessionFactory
+public sealed class SqlMiniBusPersistenceSessionFactory : IMiniBusPersistenceSessionFactory, IMiniBusSchemaValidator
 {
     private readonly MiniBusSqlPersistenceOptions _options;
     private readonly SqlOutboxOperationSerializer _operationSerializer;
@@ -137,6 +137,48 @@ public sealed class SqlMiniBusPersistenceSessionFactory : IMiniBusPersistenceSes
     {
         ArgumentNullException.ThrowIfNull(messageSerializer);
         return new SqlSagaDataSerializer(messageSerializer);
+    }
+
+    public async Task ValidateSchemaAsync(bool outbox, bool sagas, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var factory = _options.ConnectionFactory
+            ?? throw new InvalidOperationException("MiniBus SQL validation requires a connection factory or connection string.");
+        await using var connection = factory();
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT TOP (0) EndpointName, MessageId, ProcessedUtc, HeadersJson, CorrelationId
+            FROM {_tableNames.Inbox};
+            """;
+        if (outbox)
+        {
+            command.CommandText += $"""
+                SELECT TOP (0) Id, OutgoingMessageId, EndpointName, IncomingMessageId, OperationKind,
+                    MessageType, Body, HeadersJson, CorrelationId, DueTime, CreatedUtc, ClaimedUtc,
+                    DispatchedUtc, AttemptCount, LastError, NextAttemptUtc, QuarantinedUtc
+                FROM {_tableNames.Outbox};
+                """;
+        }
+
+        if (sagas)
+        {
+            command.CommandText += $"""
+                SELECT TOP (0) Id, DataType, CorrelationId, Data, IsCompleted, CreatedUtc, UpdatedUtc,
+                    CompletedUtc, Version FROM {_tableNames.Sagas};
+                """;
+        }
+
+        try
+        {
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (DbException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new InvalidOperationException(
+                "Cannot verify MiniBus SQL schema. Check read permissions and apply schema scripts through 005-outbox-retries.sql in filename order.",
+                exception);
+        }
     }
 
     public async ValueTask<IMiniBusPersistenceSession> CreateAsync(
