@@ -45,7 +45,10 @@ internal sealed class PersistenceBehavior : IMiniBusProcessingBehavior
             ? new MiniBusOutboxOperationCollector()
             : null;
 
-        await next(context, cancellationToken).ConfigureAwait(false);
+        using ((session as IMiniBusScopedPersistenceSession)?.BindToScope(_serviceProvider))
+        {
+            await next(context, cancellationToken).ConfigureAwait(false);
+        }
 
         try
         {

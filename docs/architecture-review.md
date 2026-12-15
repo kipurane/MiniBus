@@ -66,7 +66,7 @@ The strongest design choice is the small [handler interface](https://github.com/
 | Finish | The overload taking message actions applies recoverability and settlement. Configured audit writes precede final settlement. | The overload without actions runs one attempt and propagates errors. SQL commit, scheduled retry, audit and broker settlement are separate operations. |
 | Dispatch | After commit, a dispatcher can claim stored operations and reuse their deterministic outgoing IDs on replay. | The app must run the dispatcher and retention jobs. Dispatch can race with inbound settlement. Delivery is at least once. No FIFO guarantee follows from claim ordering. |
 
-Keep transport-specific concerns in the adapters. Concentrate header policy in message preparation, scope ownership and settlement in the processor, and claim ownership in SQL. Avoid adding a general middleware interface to expose these internal steps. The most useful new application interface would let business writes join the active SQL transaction without requiring a handler to construct a second persistence session.
+Keep transport-specific concerns in the adapters. Concentrate header policy in message preparation, scope ownership and settlement in the processor, and claim ownership in SQL. Avoid adding a general middleware interface to expose these internal steps. Handlers can now use [scoped SQL commands](../src/MiniBus.Persistence.Sql/README.md#handler-sql-commands) to join the active transaction.
 
 ## Comparison with NServiceBus and MassTransit
 

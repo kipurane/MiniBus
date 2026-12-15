@@ -11,7 +11,7 @@ using MiniBus.Core.Sagas;
 
 namespace MiniBus.Persistence.Sql;
 
-internal sealed partial class SqlMiniBusPersistenceSession : IMiniBusPersistenceSession, ISagaPersistence
+internal sealed partial class SqlMiniBusPersistenceSession : IMiniBusScopedPersistenceSession, ISagaPersistence
 {
     private readonly DbConnection _connection;
     private readonly bool _usesExternalTransaction;
@@ -49,6 +49,18 @@ internal sealed partial class SqlMiniBusPersistenceSession : IMiniBusPersistence
         _sagaOperations = new SqlSagaPersistenceOperations(sagaDataSerializer, tableNames);
         _dispatchSignal = dispatchSignal;
         _logger = logger ?? NullLogger<SqlMiniBusPersistenceSession>.Instance;
+    }
+
+    public IDisposable? BindToScope(IServiceProvider services)
+    {
+        if (!_inboxRecordInserted || _activeTransaction is null)
+        {
+            throw new InvalidOperationException("Reserve the inbox message before binding SQL commands.");
+        }
+
+        // A manually constructed session may be used without the SQL service registrations.
+        var factory = services.GetService(typeof(SqlMiniBusCommandFactory)) as SqlMiniBusCommandFactory;
+        return factory?.Bind(_activeTransaction);
     }
 
     public async Task<bool> TryBeginAsync(

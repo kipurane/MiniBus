@@ -4,6 +4,10 @@ All notable MiniBus package changes should be recorded here before release.
 
 ## Unreleased
 
+### Added
+
+- SQL-backed handlers can inject [`ISqlMiniBusCommandFactory`](src/MiniBus.Persistence.Sql/README.md#handler-sql-commands) to commit business writes with the inbox, saga and outbox.
+
 ### Breaking Changes
 
 - [Permanent failures](src/MiniBus.AzureFunctions/README.md#permanent-failures-and-retry-limits) now bypass retries. Check identity mappings, retry counters and claim-check metadata before upgrading. Committed duplicates still skip processing. Review the [sensitive headers](src/MiniBus.AzureFunctions/README.md#sensitive-data) excluded by default from new operations, audit and inbox snapshots. Shared immediate retry budgets and exception redaction are opt-in.

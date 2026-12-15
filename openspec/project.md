@@ -604,7 +604,7 @@ With dead-lettering enabled, [RecoverabilityDecisionMaker](../src/MiniBus.Core/R
 
 SQL reserves the endpoint and logical ID by inserting the inbox record before invoking handlers. A duplicate key skips business work. A rollback of a MiniBus-owned transaction undoes the reservation. Retention determines how long the endpoint remembers a delivery.
 
-Use the [shipped SQL scripts](../src/MiniBus.Persistence.Sql/Schema/) in filename order. A handler's own database connection and external side effects are outside the default session. See the [application-owned transaction option](../src/MiniBus.Persistence.Sql/README.md) and [remaining work](backlog.md#features-for-application-integration).
+Use the [shipped SQL scripts](../src/MiniBus.Persistence.Sql/Schema/) in filename order. A handler's own database connection and external side effects are outside the default session. Use [scoped handler commands](../src/MiniBus.Persistence.Sql/README.md#handler-sql-commands) to join the processing transaction.
 
 ---
 
