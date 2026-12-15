@@ -30,13 +30,24 @@ The Azure Service Bus Emulator is also a local development option when it is run
 
 Configure the starter queue and topic in the emulator before running the project, just as you would create the entities in Azure.
 
-The starter names live in `StarterTopology`:
+## Service Bus deployment checklist
 
-- input queue: `starter-commands`
-- published event topic: `starter-events`
-- Functions connection setting: `ServiceBus`
+Before rollout, have the application team compare the deployed namespace with `StarterTopology`, `StarterInputFunction` and `MiniBusConfiguration`. Use deployment tooling to provision resources, choose duplicate detection settings and configure monitoring. The host needs no Manage access. Startup validation checks local declarations only and cannot confirm deployed resources, permissions or consumers.
 
-Your application owns Azure Service Bus credentials, queue and topic creation, subscriptions for published events, route naming, duplicate-detection choices, deployment, and production observability.
+- [ ] Check that the trigger and `ServiceBusClient` use the same app setting and target namespace. Keep credentials in the deployment secret store.
+- [ ] Check each entity is active and verify the host's effective access against the table. The command producer also needs Send on the input queue.
+- [ ] Confirm only this endpoint consumes the queue. After immediate retries, the host schedules copies there after 10 seconds and 1 minute. Verify scheduled delivery in a test namespace.
+
+| Resource | Name | Host access | Owner and purpose |
+| --- | --- | --- | --- |
+| Connection setting | `ServiceBus` | Read | Starter team configures both trigger and client |
+| Input queue | `starter-commands` | Listen and Send | Starter receives `SubmitOrder` and schedules delayed retries |
+| Event topic | `starter-events` | Send | Starter publishes `OrderSubmitted` |
+
+- [ ] Each downstream team owns its subscription and filters. The starter consumes no subscription. Before publishing, verify that each intended subscription exists on the topic and its rules match `OrderSubmitted`. Check for unintended catch-all rules with an unrelated event.
+- [ ] Before enabling delayed retries for a subscriber, map the event with `MapDelayedRetry` to a queue owned by that endpoint. Verify the queue exists, the subscriber can schedule to it and its queue trigger runs the same processor as its subscription trigger. Reject a shared queue or a route back to the topic.
+
+See the [Billing and Inventory deployment walkthrough](https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.Billing.FunctionApp/README.md#service-bus-deployment-review) for subscription rules, retry checks and scheduled timeouts.
 
 ## Next Steps
 
