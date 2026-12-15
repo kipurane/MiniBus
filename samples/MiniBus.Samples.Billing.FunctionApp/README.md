@@ -144,6 +144,22 @@ The acceptance suite also uses `retry-test-queue` with duplicate detection and `
 
 Restart the emulator containers after changing `servicebus-emulator/Config.json`; emulator entity configuration is read when the emulator starts.
 
+### Service Bus deployment review
+
+Compare [Billing routes](MiniBusFunctionAppConfiguration.cs), [Inventory input](../MiniBus.Samples.Inventory.FunctionApp/InventoryInputFunction.cs) and the [emulator configuration](servicebus-emulator/Config.json) with the target namespace. Check the `ServiceBus` setting in each host, including the separate SQL outbox dispatcher when enabled. Use a deployment identity to inspect entities and rules. Give Send access to the process that dispatches each operation and Listen to its consumer.
+
+| Operation | Destination | What to verify |
+| --- | --- | --- |
+| Seed `CreateInvoice` | `billing-queue` | The seed client can send and [BillingInput](BillingInputFunction.cs) listens. Billing can also schedule retries here. |
+| Send `ReserveInventory` | `inventory-queue` | Inventory listens. It uses immediate retries only. |
+| Send `SendInvoiceReceipt` | `billing-receipts` | Verify receipt arrival. The sample has no receipt consumer. |
+| Publish `InvoiceCreated` | `domain-events` | [BillingEvents](BillingEventsFunction.cs) listens on subscription `billing`. |
+| Schedule `InvoicePaymentTimeout` | `billing-timeouts` | Verify the [saga](Sagas/BillingSaga.cs) schedule is accepted for seven days later. The sample has no timeout trigger. Add a consumer and verify delivery before relying on timeout handling. |
+
+The emulator declares no custom rule for `billing`. Inspect all deployed rules. On a shared topic, match the message subject `billing.invoice-created` from the [contract mapping](../MiniBus.Samples.Contracts/SampleMessageIdentities.cs) and remove any catch-all rule if only invoices should arrive. In a test namespace, publish a matching event and an unrelated event and check which reach the subscription.
+
+Before enabling delayed retries, follow `MapDelayedRetry<InvoiceCreated>` to `billing-queue`. Check the live queue inventory and deployed trigger bindings. Stop deployment if the queue is missing, if only Inventory listens, or if another endpoint competes with Billing. Local validation cannot detect these conditions. Billing schedules retries directly even with the SQL dispatcher enabled. Force a transient failure past immediate retries in a test namespace and verify the retry reaches BillingInput with the same processor as BillingEvents. A second subscription should see only the original publication.
+
 ## SQL-Backed Billing Workflow
 
 The default emulator workflow stays small and dispatches outgoing work directly. The SQL-backed workflow opts into the production reliability shape already provided by `MiniBus.Persistence.Sql`:
