@@ -2,6 +2,8 @@
 
 Command-line tooling for local MiniBus troubleshooting.
 
+Supply SQL credentials through the process environment variable MINIBUS_TOOLING_SQL_CONNECTION_STRING from a secret manager. Prefer integrated authentication. The CLI rejects the old connection-string option.
+
 Read-only commands list SQL inbox, outbox, and saga records or show a best-effort SQL timeline for a message id or correlation id. The CLI supports compact table output by default and JSON output for scripts.
 
 Bounded outbox drain is modeled as an explicit action and requires a host-provided `SqlMiniBusOutboxDispatcher` with transport dispatch dependencies. The standalone CLI command reports that drain is unsupported unless those dependencies are supplied.

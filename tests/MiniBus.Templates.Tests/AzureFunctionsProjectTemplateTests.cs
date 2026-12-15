@@ -14,6 +14,8 @@ public sealed class AzureFunctionsProjectTemplateTests
         Assert.Equal("minibus-functionapp", metadata.GetProperty("shortName").GetString());
         Assert.Equal("MiniBus.FunctionApp.Template", metadata.GetProperty("sourceName").GetString());
         Assert.False(metadata.TryGetProperty("symbols", out _));
+        Assert.Equal(".gitignore", metadata.GetProperty("sources")[0]
+            .GetProperty("rename").GetProperty("gitignore.txt").GetString());
     }
 
     [Fact]
@@ -29,6 +31,7 @@ public sealed class AzureFunctionsProjectTemplateTests
         Assert.Contains("AutoCompleteMessages = false", wrapper, StringComparison.Ordinal);
         Assert.Contains("_processor.ProcessAsync(message, actions, cancellationToken)", wrapper, StringComparison.Ordinal);
 
+        Assert.Contains("local.settings.json", File.ReadAllLines(Path.Combine(templateRoot, "gitignore.txt")));
         var settings = File.ReadAllText(Path.Combine(templateRoot, "local.settings.json"));
         Assert.Contains("\"ServiceBus\"", settings, StringComparison.Ordinal);
 

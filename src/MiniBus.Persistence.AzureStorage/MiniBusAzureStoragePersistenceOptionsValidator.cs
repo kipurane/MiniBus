@@ -53,6 +53,8 @@ public static class MiniBusAzureStoragePersistenceOptionsValidator
             "MiniBus Azure Storage container name cannot be empty.",
             "MiniBus Azure Storage container name cannot contain whitespace.");
 
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaximumPayloadBytes);
+
         if (options.PayloadRetention is { } retention && retention <= TimeSpan.Zero)
         {
             throw new InvalidOperationException("MiniBus Azure Storage payload retention must be greater than zero.");

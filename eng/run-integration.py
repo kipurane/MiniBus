@@ -412,7 +412,7 @@ def isolated_stack():
     env = dict(os.environ, MINIBUS_ISOLATED_NAME=project, MSSQL_SA_PASSWORD=password)
     for target, port in ports.items():
         key = "MINIBUS_BILLING_SQL_PORT" if target == 1433 else f"MINIBUS_PORT_{target}"
-        env[key] = f"127.0.0.1:{port}"
+        env[key] = str(port)
     compose = [RUNTIME, "compose", "-p", project, "-f", COMPOSE]
     print(f"Starting {project} on host ports {ports}", flush=True)
 
@@ -550,6 +550,8 @@ def main(solution=False, isolated=False):
             if isolated:
                 env = stack.enter_context(isolated_stack())
             else:
+                from billing_credentials import local_password
+                os.environ["MSSQL_SA_PASSWORD"] = local_password()
                 ensure_stack()
                 env = None
         batches = [SUITES] if solution else [{name: suites} for name, suites in SUITES.items()]

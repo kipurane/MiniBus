@@ -11,6 +11,13 @@
   "shortName": "minibus-functionapp",
   "sourceName": "MiniBus.FunctionApp.Template",
   "preferNameDirectory": true,
+  "sources": [
+    {
+      "rename": {
+        "gitignore.txt": ".gitignore"
+      }
+    }
+  ],
   "tags": {
     "language": "C#",
     "type": "project"

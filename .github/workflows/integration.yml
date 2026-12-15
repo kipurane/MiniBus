@@ -40,4 +40,6 @@ jobs:
 
       - name: Remove Billing containers
         if: always()
+        env:
+          MSSQL_SA_PASSWORD: unused-for-teardown
         run: docker compose -f samples/MiniBus.Samples.Billing.FunctionApp/servicebus-emulator/compose.yaml down --volumes

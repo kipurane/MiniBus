@@ -1139,10 +1139,10 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
       <p>In <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md">MiniBus.Tooling.Web</a>, open the Billing inbox record, copy its correlation ID into the search field and choose <strong>Timeline</strong>.
         Check whether the Inventory command was dispatched and whether the saga has a scheduled timeout.
         A missing timeline source can leave the view incomplete.</p>
-      <p>With the <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md">CLI</a> installed, set <code>MINIBUS_SQL</code> to the local SQL connection string
+      <p>With the <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md">CLI</a> installed, set <code>MINIBUS_TOOLING_SQL_CONNECTION_STRING</code> to the local SQL connection string
         and <code>CORRELATION_ID</code> to the value from the inbox record.</p>
-      <pre><code>minibus --connection-string "$MINIBUS_SQL" inbox list --endpoint Billing
-minibus --connection-string "$MINIBUS_SQL" show correlation --correlation-id "$CORRELATION_ID" --format json</code></pre>
+      <pre><code>minibus inbox list --endpoint Billing
+minibus show correlation --correlation-id "$CORRELATION_ID" --format json</code></pre>
       <p>For broker diagnostics, configure the separate <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md#azure-service-bus-inspection">management and listen connections</a>.
         Peek reads metadata and leaves dead-lettered messages in place.</p>
       <pre><code>minibus broker queues

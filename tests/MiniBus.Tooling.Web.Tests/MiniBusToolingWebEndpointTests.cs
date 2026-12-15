@@ -12,6 +12,35 @@ namespace MiniBus.Tooling.Web.Tests;
 public sealed class MiniBusToolingWebEndpointTests
 {
     [Fact]
+    public async Task ApiSurface_RejectsAnonymousRequestsOnEveryRouteByDefault()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration["MiniBus:Tooling:AllowLocalAccess"] = "false";
+        builder.Configuration["MiniBus:Tooling:Sql:ConnectionString"] = "";
+        builder.Services.AddMiniBusToolingWeb(builder.Configuration);
+        await using var app = builder.Build();
+        app.MapMiniBusToolingWebApi();
+        var routes = ((IEndpointRouteBuilder)app).DataSources
+            .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>().ToArray();
+        Assert.Equal(8, routes.Length);
+
+        foreach (var route in routes)
+        {
+            var http = new DefaultHttpContext { RequestServices = app.Services };
+            http.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
+            http.Request.Host = new HostString("localhost");
+            http.Request.Method = HttpMethods.Get;
+            foreach (var parameter in route.RoutePattern.Parameters)
+            {
+                http.Request.RouteValues[parameter.Name] = "test";
+            }
+
+            await route.RequestDelegate!(http);
+            Assert.Equal(StatusCodes.Status403Forbidden, http.Response.StatusCode);
+        }
+    }
+
+    [Fact]
     public async Task ListInbox_ReturnsReadOnlyToolingRecords()
     {
         var reader = new RecordingToolingReader(

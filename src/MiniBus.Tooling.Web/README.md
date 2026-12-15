@@ -6,14 +6,16 @@ Read-only browser tooling for local MiniBus operational troubleshooting.
 
 ## Configuration
 
-The first provider is SQL-backed tooling through `MiniBus.Tooling.Sql`:
+The API denies anonymous requests by default. For direct local development, set `MiniBus__Tooling__AllowLocalAccess=true` and bind to loopback. This allows requests from the local machine with a localhost or loopback host and no forwarding headers. Keep this setting disabled behind a reverse proxy or on shared machines.
+
+For shared use, embed the endpoints in an HTTPS host that authenticates users before endpoint execution and assigns the `MiniBus.Operator` role. The standalone app includes no identity provider. Configure a read-only SQL identity through a secret provider or `MiniBus__Tooling__Sql__ConnectionString`. The following example uses integrated authentication.
 
 ```json
 {
   "MiniBus": {
     "Tooling": {
       "Sql": {
-        "ConnectionString": "Server=localhost,1433;Database=MiniBus;User Id=sa;Password=your-password;TrustServerCertificate=True;Encrypt=True",
+        "ConnectionString": "Server=sql.example;Database=MiniBus;Integrated Security=True;Encrypt=True",
         "SchemaName": "MiniBus"
       }
     }
@@ -35,6 +37,8 @@ The read-only API lives under `/api/tooling`:
 - `GET /api/tooling/sagas/{correlationId}`
 - `GET /api/tooling/timeline/message/{messageId}`
 - `GET /api/tooling/timeline/correlation/{correlationId}`
+
+Limits range from 1 to 500 with a default of 100. Outbox errors appear as a fixed code even for legacy records.
 
 Common query parameters are `endpoint`, `messageId`, `correlationId`, `status`, `from`, `to`, and `limit` where the underlying provider supports them.
 

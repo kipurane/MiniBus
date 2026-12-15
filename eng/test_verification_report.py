@@ -79,7 +79,8 @@ class VerificationReportTests(unittest.TestCase):
             if fail:
                 raise subprocess.CalledProcessError(1, "SECRET")
 
-        with patch.dict(main.__globals__, SUITES=selected, ensure_stack=lambda: None, run_command=run), \
+        with patch("billing_credentials.local_password", return_value="test"), \
+                patch.dict(main.__globals__, SUITES=selected, ensure_stack=lambda: None, run_command=run), \
                 report.run("solution" if solution else "integration"):
             main(solution=solution)
 

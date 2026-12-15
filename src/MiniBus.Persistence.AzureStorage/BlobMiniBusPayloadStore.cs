@@ -51,6 +51,11 @@ public sealed class BlobMiniBusPayloadStore : IMiniBusPayloadStore, IMiniBusClai
         ArgumentNullException.ThrowIfNull(payload);
 
         var preparedPayload = await PreparePayloadAsync(payload, cancellationToken).ConfigureAwait(false);
+        if (preparedPayload.Length > _options.MaximumPayloadBytes)
+        {
+            throw new ArgumentException("Payload exceeds the configured byte limit.", nameof(payload));
+        }
+
         var createdUtc = _options.UtcNowProvider();
         var payloadId = GetPayloadId(options);
         var blobName = CreateBlobName(_options.BlobNamePrefix, createdUtc, payloadId);
@@ -102,8 +107,20 @@ public sealed class BlobMiniBusPayloadStore : IMiniBusPayloadStore, IMiniBusClai
 
         try
         {
+            var properties = (await blobClient.GetPropertiesAsync(cancellationToken: cancellationToken)
+                .ConfigureAwait(false)).Value;
+            if (properties.ContentLength != reference.Length
+                || !properties.Metadata.TryGetValue(PayloadIdMetadataName, out var storedId)
+                || storedId != reference.PayloadId)
+            {
+                throw new MiniBusInvalidPayloadReferenceException("Payload metadata does not match the reference.");
+            }
+
             var response = await blobClient.OpenReadAsync(
-                    new BlobOpenReadOptions(allowModifications: false),
+                    new BlobOpenReadOptions(allowModifications: false)
+                    {
+                        Conditions = new BlobRequestConditions { IfMatch = properties.ETag }
+                    },
                     cancellationToken)
                 .ConfigureAwait(false);
             return response;
@@ -118,17 +135,10 @@ public sealed class BlobMiniBusPayloadStore : IMiniBusPayloadStore, IMiniBusClai
         MiniBusPayloadReference reference,
         CancellationToken cancellationToken = default)
     {
-        var blobClient = GetBlobClient(reference);
-
-        try
-        {
-            var result = await blobClient.DownloadContentAsync(cancellationToken).ConfigureAwait(false);
-            return result.Value.Content;
-        }
-        catch (RequestFailedException exception) when (exception.Status == 404)
-        {
-            throw new MiniBusPayloadNotFoundException(reference);
-        }
+        await using var stream = await OpenReadAsync(reference, cancellationToken).ConfigureAwait(false);
+        var bytes = new byte[checked((int)reference.Length)];
+        await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
+        return new BinaryData(bytes);
     }
 
     async Task<MiniBusClaimCheckPayloadReference> IMiniBusClaimCheckPayloadStore.WriteAsync(
@@ -218,6 +228,12 @@ public sealed class BlobMiniBusPayloadStore : IMiniBusPayloadStore, IMiniBusClai
     private BlobClient GetBlobClient(MiniBusPayloadReference reference)
     {
         ValidateReference(reference, _containerClient.Name);
+        if (reference.Length < 0 || reference.Length > _options.MaximumPayloadBytes
+            || reference.BlobName != CreateBlobName(_options.BlobNamePrefix, reference.CreatedUtc, reference.PayloadId))
+        {
+            throw new MiniBusInvalidPayloadReferenceException("Payload name or length is outside the configured boundary.");
+        }
+
         return _containerClient.GetBlobClient(reference.BlobName);
     }
 
@@ -245,7 +261,14 @@ public sealed class BlobMiniBusPayloadStore : IMiniBusPayloadStore, IMiniBusClai
                 $"MiniBus payload reference blob name '{reference.BlobName}' is not safe.");
         }
 
-        ValidatePayloadId(reference.PayloadId);
+        try
+        {
+            ValidatePayloadId(reference.PayloadId);
+        }
+        catch (ArgumentException)
+        {
+            throw new MiniBusInvalidPayloadReferenceException("Invalid payload ID.");
+        }
     }
 
     private string GetPayloadId(MiniBusPayloadWriteOptions? options)
@@ -262,7 +285,7 @@ public sealed class BlobMiniBusPayloadStore : IMiniBusPayloadStore, IMiniBusClai
             : createdUtc.Add(_options.PayloadRetention.Value);
     }
 
-    private static async Task<PreparedPayload> PreparePayloadAsync(
+    private async Task<PreparedPayload> PreparePayloadAsync(
         Stream payload,
         CancellationToken cancellationToken)
     {
@@ -272,7 +295,17 @@ public sealed class BlobMiniBusPayloadStore : IMiniBusPayloadStore, IMiniBusClai
         }
 
         var bufferedPayload = new MemoryStream();
-        await payload.CopyToAsync(bufferedPayload, cancellationToken).ConfigureAwait(false);
+        var buffer = new byte[81920];
+        int count;
+        while ((count = await payload.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (bufferedPayload.Length + count > _options.MaximumPayloadBytes)
+            {
+                throw new ArgumentException("Payload exceeds the configured byte limit.", nameof(payload));
+            }
+
+            bufferedPayload.Write(buffer, 0, count);
+        }
         bufferedPayload.Position = 0;
         return new PreparedPayload(bufferedPayload, bufferedPayload.Length);
     }

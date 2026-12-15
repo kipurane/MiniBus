@@ -25,6 +25,15 @@ dotnet build samples/MiniBus.Samples.Inventory.FunctionApp/MiniBus.Samples.Inven
 
 ## Local Billing And Inventory Workflow
 
+The sample binds all Compose ports to IPv4 loopback. The startup script and shared integration runner reuse a random password stored in the ignored, mode-600 file `artifacts/.billing-password` unless you supply `MSSQL_SA_PASSWORD`. For manual Compose commands and SQL-enabled Functions, run these commands from the repository root in each terminal before starting services.
+
+```bash
+python3 eng/billing_credentials.py
+export MSSQL_SA_PASSWORD="$(cat artifacts/.billing-password)"
+```
+
+If you already supply your own password, keep that environment setting instead. Recreate any stack started with the old defaults after stopping its consumers. Never reuse sample credentials outside this stack.
+
 The default workflow uses the Azure Service Bus emulator configuration under `servicebus-emulator/`. Its compose file starts the emulator, its SQL Server dependency, and Azurite for the `AzureWebJobsStorage` value used by the local Functions hosts.
 
 Prerequisites:
@@ -170,7 +179,7 @@ The default emulator workflow stays small and dispatches outgoing work directly.
 - outbox draining remains an application-owned step
 - automatic Functions-native outbox draining can run in the sibling `MiniBus.Samples.Billing.OutboxDispatcher.FunctionApp`
 
-The sample compose file exposes its SQL Server dependency on `localhost:14333` for this reference path. The local `BillingSql` value in `local.settings.json` targets the `master` database in that disposable emulator SQL Server container; set `BillingSql` to a different SQL Server/Azure SQL connection string when the sample should apply scripts to an application-owned database instead.
+The sample compose file exposes its SQL Server dependency on `localhost:14333` for this reference path. The sample builds its local connection to master from MSSQL_SA_PASSWORD. Set BillingSql explicitly to override it.
 
 1. Start the local infrastructure without starting the Function App yet:
 

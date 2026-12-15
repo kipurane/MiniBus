@@ -11,8 +11,25 @@ public static class BillingSampleSqlPersistence
     public const string ConnectionSetting = "BillingSql";
     public const string SchemaSetting = "BillingSqlSchema";
     public const string DefaultSchemaName = "MiniBus";
-    public const string LocalConnectionString =
-        "Server=localhost,14333;Database=master;User Id=sa;Password=MiniBusEmulator!123;TrustServerCertificate=True;Encrypt=False";
+    public static string LocalConnectionString => CreateLocalConnection(
+        Environment.GetEnvironmentVariable("MSSQL_SA_PASSWORD"));
+
+    private static string CreateLocalConnection(string? password)
+    {
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            throw new InvalidOperationException("Set BillingSql or the local stack's MSSQL_SA_PASSWORD.");
+        }
+
+        return new SqlConnectionStringBuilder
+        {
+            DataSource = "127.0.0.1,14333",
+            InitialCatalog = "master",
+            UserID = "sa",
+            Password = password,
+            TrustServerCertificate = true
+        }.ConnectionString;
+    }
 
     public static bool IsEnabled(IConfiguration configuration)
     {
@@ -24,8 +41,7 @@ public static class BillingSampleSqlPersistence
         var connectionString = configuration[ConnectionSetting];
         if (string.IsNullOrWhiteSpace(connectionString))
         {
-            throw new InvalidOperationException(
-                $"Set '{ConnectionSetting}' before enabling SQL persistence for the Billing sample.");
+            return CreateLocalConnection(configuration["MSSQL_SA_PASSWORD"]);
         }
 
         return connectionString;
@@ -96,6 +112,35 @@ public static class BillingSampleSqlSchemaApplier
                 .ReadAllTextAsync(scriptPath, cancellationToken)
                 .ConfigureAwait(false);
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (Environment.GetEnvironmentVariable("MiniBusLocalReaderPassword") is { Length: > 0 } password)
+        {
+            if (connection.Database != "master" || !(connection.DataSource.StartsWith("localhost,", StringComparison.Ordinal)
+                || connection.DataSource.StartsWith("127.0.0.1,", StringComparison.Ordinal)))
+            {
+                throw new InvalidOperationException("The sample reader can only be provisioned on local SQL.");
+            }
+
+            await using var grant = connection.CreateCommand();
+            grant.CommandText = """
+                DECLARE @sql nvarchar(max) =
+                    CASE WHEN SUSER_ID('MiniBusLocalReader') IS NULL THEN N'CREATE' ELSE N'ALTER' END
+                    + N' LOGIN [MiniBusLocalReader] WITH PASSWORD = ' + QUOTENAME(@password, '''');
+                EXEC sys.sp_executesql @sql;
+                IF USER_ID('MiniBusLocalReader') IS NULL
+                    CREATE USER [MiniBusLocalReader] FOR LOGIN [MiniBusLocalReader];
+                GRANT SELECT ON MiniBus.Inbox TO [MiniBusLocalReader];
+                GRANT SELECT ON MiniBus.Outbox
+                    (Id, OutgoingMessageId, EndpointName, IncomingMessageId, OperationKind, MessageType,
+                     DueTime, CreatedUtc, ClaimedUtc, DispatchedUtc, AttemptCount, LastError, HeadersJson, CorrelationId)
+                    TO [MiniBusLocalReader];
+                GRANT SELECT ON MiniBus.Sagas
+                    (Id, DataType, CorrelationId, CreatedUtc, UpdatedUtc, IsCompleted, CompletedUtc, Version)
+                    TO [MiniBusLocalReader];
+                """;
+            grant.Parameters.AddWithValue("@password", password);
+            await grant.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
         return scriptPaths.Length;

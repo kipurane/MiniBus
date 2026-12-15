@@ -16,7 +16,7 @@ dotnet build
 
 ## Service Bus Configuration
 
-`local.settings.json` includes a `ServiceBus` placeholder for local development. Replace it with the Azure Functions app setting value you want the Service Bus trigger and `ServiceBusClient` registration to use. Use a namespace-level Service Bus connection string for an Azure namespace:
+`local.settings.json` includes a `ServiceBus` placeholder for local development. Keep this ignored file out of Git. Use a secret store for deployed settings. Replace it with the Azure Functions app setting value you want the Service Bus trigger and `ServiceBusClient` registration to use. Use a namespace-level Service Bus connection string for an Azure namespace:
 
 ```json
 "ServiceBus": "Endpoint=sb://<namespace>.servicebus.windows.net/;SharedAccessKeyName=<policy-name>;SharedAccessKey=<key>"

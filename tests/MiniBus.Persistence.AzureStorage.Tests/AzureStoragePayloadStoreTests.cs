@@ -9,6 +9,24 @@ namespace MiniBus.Persistence.AzureStorage.Tests;
 
 public sealed class AzureStoragePayloadStoreTests
 {
+    [Theory]
+    [InlineData("other/2026/05/15/item.bin", 1)]
+    [InlineData("payloads/2026/05/15/other.bin", 1)]
+    [InlineData("payloads/2026/05/15/item.bin", 5)]
+    [InlineData("payloads/2026/05/15/item.bin", -1)]
+    public async Task ReadAsync_RejectsInvalidReferencesBeforeStorage(string name, long length)
+    {
+        var store = new BlobMiniBusPayloadStore(new MiniBusAzureStoragePersistenceOptions
+        {
+            MaximumPayloadBytes = 4,
+            BlobContainerClientFactory = () => new BlobContainerClient("UseDevelopmentStorage=true", "payloads")
+        });
+        var reference = new MiniBusPayloadReference("payloads", name, "item", length, null,
+            new DateTimeOffset(2026, 5, 15, 0, 0, 0, TimeSpan.Zero), null);
+        await Assert.ThrowsAsync<MiniBusInvalidPayloadReferenceException>(() => store.ReadAsync(reference));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.WriteAsync(BinaryData.FromString("large")));
+    }
+
     [Fact]
     public void Validate_RejectsMissingBlobClientFactory()
     {

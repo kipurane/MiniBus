@@ -122,6 +122,18 @@ public sealed class AzureStoragePayloadStoreIntegrationTests :
     }
 
     [AzureStorageFact]
+    public async Task PayloadStore_RejectsMismatchedLengthAndStoredId()
+    {
+        var store = await _fixture.CreateStoreAsync();
+        var reference = await store.WriteAsync(BinaryData.FromString("payload"));
+        await Assert.ThrowsAsync<MiniBusInvalidPayloadReferenceException>(
+            () => store.ReadAsync(reference with { Length = 1 }));
+        await _fixture.CreateBlobClient(reference).SetMetadataAsync(
+            new Dictionary<string, string> { ["minibus_payload_id"] = "different" });
+        await Assert.ThrowsAsync<MiniBusInvalidPayloadReferenceException>(() => store.ReadAsync(reference));
+    }
+
+    [AzureStorageFact]
     public async Task PayloadStore_ReportsMissingPayloadClearly()
     {
         var store = await _fixture.CreateStoreAsync();
@@ -131,7 +143,7 @@ public sealed class AzureStoragePayloadStoreIntegrationTests :
             "missing",
             Length: 0,
             ContentType: null,
-            CreatedUtc: DateTimeOffset.UtcNow,
+            CreatedUtc: new DateTimeOffset(2026, 5, 15, 0, 0, 0, TimeSpan.Zero),
             ExpiresUtc: null);
 
         var exception = await Assert.ThrowsAsync<MiniBusPayloadNotFoundException>(
