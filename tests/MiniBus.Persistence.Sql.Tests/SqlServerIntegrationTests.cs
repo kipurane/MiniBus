@@ -337,7 +337,7 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         await using var reader = await command.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
         Assert.Equal(1, reader.GetInt32(0));
-        Assert.Contains("unknown.identity", reader.GetString(1), StringComparison.Ordinal);
+        Assert.DoesNotContain("unknown.identity", reader.GetString(1), StringComparison.Ordinal);
         Assert.True(reader.IsDBNull(2));
         Assert.True(reader.IsDBNull(3));
     }
@@ -418,7 +418,7 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         await using var reader = await query.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
         Assert.Equal(1, reader.GetInt32(0));
-        Assert.Contains("unknown.identity", reader.GetString(1), StringComparison.Ordinal);
+        Assert.DoesNotContain("unknown.identity", reader.GetString(1), StringComparison.Ordinal);
         Assert.True(reader.IsDBNull(2));
     }
 
@@ -682,7 +682,7 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         Assert.Equal(0, await failing.DispatchPendingAsync());
         var failedId = Assert.Single(await database.QueryStringsAsync($"""
             SELECT OutgoingMessageId FROM {database.OutboxTableName}
-            WHERE NextAttemptUtc > SYSUTCDATETIME() AND LastError LIKE '%transport unavailable%';
+            WHERE NextAttemptUtc > SYSUTCDATETIME() AND LastError = 'System.InvalidOperationException';
             """));
         // Simulate a worker polling after backoff has elapsed, with both operations eligible.
         await database.ExecuteNonQueryAsync($"""
@@ -700,7 +700,7 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         Assert.Equal(0, await store.CleanupAsync());
         Assert.Equal(failedId, Assert.Single(await database.QueryStringsAsync($"""
             SELECT OutgoingMessageId FROM {database.OutboxTableName}
-            WHERE AttemptCount = 2 AND LastError LIKE '%transport unavailable%' AND QuarantinedUtc IS NOT NULL
+            WHERE AttemptCount = 2 AND LastError = 'System.InvalidOperationException' AND QuarantinedUtc IS NOT NULL
               AND ClaimedUtc IS NULL AND DispatchedUtc IS NULL AND NextAttemptUtc IS NULL;
             """)));
     }
@@ -909,7 +909,7 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
     [SqlServerFact]
     public async Task OutboxStore_RedactedFailureStoresOnlyExceptionTypeAndPreservesBackoff()
     {
-        await using var database = await _fixture.CreateDatabaseAsync(options => options.RedactOutboxErrors = true);
+        await using var database = await _fixture.CreateDatabaseAsync();
         await using var session = await database.CreateSessionAsync();
         await session.CommitAsync(database.CreateInboxMessage("redacted"), new[] { CreateOutboxOperation() });
         var store = database.CreateOutboxStore();
@@ -952,7 +952,7 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         await using var reader = await command.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
         Assert.Equal(1, reader.GetInt32(0));
-        Assert.Contains("transport failed", reader.GetString(1), StringComparison.Ordinal);
+        Assert.Equal("System.InvalidOperationException", reader.GetString(1));
         Assert.True(reader.IsDBNull(2));
     }
 

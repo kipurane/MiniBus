@@ -478,14 +478,15 @@ dotnet test tests/MiniBus.AcceptanceTests/MiniBus.AcceptanceTests.csproj
 
 MiniBus tooling is local and SQL-first. `MiniBus.Tooling.Core` defines provider-neutral records and query/action contracts so CLI, API, and UI surfaces describe the same state. `MiniBus.Tooling.Sql` reads the existing SQL inbox, outbox, and saga tables without changing runtime behavior. `MiniBus.Tooling.Cli` is the command-line front door for troubleshooting, and `MiniBus.Tooling.Web` packages a read-only ASP.NET Core Minimal API plus React/TypeScript UI for browser-based inspection.
 
-Read-only commands inspect SQL state and do not mutate MiniBus runtime data:
+Provide a read-only SQL connection through the process environment variable `MINIBUS_TOOLING_SQL_CONNECTION_STRING`. The CLI rejects connection strings in arguments. List and timeline queries default to 100 records and accept limits from 1 to 500. Use endpoint, time and identity filters to narrow larger selections.
+
 
 ```bash
-minibus --connection-string "$MINIBUS_SQL" inbox list --endpoint Billing
-minibus --connection-string "$MINIBUS_SQL" outbox list --status Pending --limit 20
-minibus --connection-string "$MINIBUS_SQL" sagas list --correlation-id correlation-1
-minibus --connection-string "$MINIBUS_SQL" show message --message-id message-1
-minibus --connection-string "$MINIBUS_SQL" show correlation --correlation-id correlation-1 --format json
+minibus inbox list --endpoint Billing
+minibus outbox list --status Pending --limit 20
+minibus sagas list --correlation-id correlation-1
+minibus show message --message-id message-1
+minibus show correlation --correlation-id correlation-1 --format json
 ```
 
 The CLI defaults to compact table output and supports `--format json` for scripts and CI diagnostics. Common filters include `--endpoint`, `--message-id`, `--correlation-id`, `--status`, `--from`, `--to`, and `--limit`.
@@ -495,10 +496,10 @@ The CLI also inspects Azure Service Bus independently of SQL. Use `minibus broke
 The first explicit action is bounded SQL outbox draining. The action model and SQL implementation reuse `SqlMiniBusOutboxDispatcher`; dispatch still requires an application-configured transport dispatcher, routes, serializer, and message assemblies. The standalone CLI exposes the command shape but reports that drain is unsupported unless a host supplies those dispatch dependencies:
 
 ```bash
-minibus --connection-string "$MINIBUS_SQL" outbox drain --max-batches 5
+minibus outbox drain --max-batches 5
 ```
 
-`MiniBus.Tooling.Web` exposes read-only API endpoints under `/api/tooling` for inbox, outbox, saga, and message/correlation timeline inspection. Configure SQL access through `MiniBus:Tooling:Sql:ConnectionString` and optionally `MiniBus:Tooling:Sql:SchemaName`.
+`MiniBus.Tooling.Web` exposes read-only API endpoints under `/api/tooling` for inbox, outbox, saga, and message/correlation timeline inspection. See [web access controls](src/MiniBus.Tooling.Web/README.md#configuration) before use. Configure SQL access through `MiniBus:Tooling:Sql:ConnectionString` and optionally `MiniBus:Tooling:Sql:SchemaName`.
 
 The web UI lists operational records, shows selected record details, and displays best-effort timelines with unavailable sources called out explicitly. Tooling omits full message bodies, full saga data, and credentials by default. The local reference stack runs under `samples/MiniBus.Samples.AppHost`. Browser-based broker inspection, DLQ resubmission, message replay, arbitrary console log scraping, Azure Monitor/Application Insights querying, and browser-triggered mutating actions remain deferred.
 

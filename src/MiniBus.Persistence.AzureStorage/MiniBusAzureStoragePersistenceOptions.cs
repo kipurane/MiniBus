@@ -43,6 +43,8 @@ public sealed class MiniBusAzureStoragePersistenceOptions
 
     public string AuditBlobNamePrefix { get; set; } = "audits";
 
+    public int MaximumPayloadBytes { get; set; } = 64 * 1024 * 1024;
+
     public TimeSpan? PayloadRetention { get; set; }
 
     public TimeSpan? AuditRetention { get; set; }

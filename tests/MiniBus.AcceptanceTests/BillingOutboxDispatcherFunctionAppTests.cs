@@ -136,7 +136,7 @@ public sealed class BillingOutboxDispatcherFunctionAppTests
             {
                 [BillingTopology.ServiceBusConnectionSetting] = BillingTopology.EmulatorConnectionString,
                 [BillingSampleSqlPersistence.EnabledSetting] = bool.TrueString,
-                [BillingSampleSqlPersistence.ConnectionSetting] = BillingSampleSqlPersistence.LocalConnectionString,
+                [BillingSampleSqlPersistence.ConnectionSetting] = "Server=localhost;Database=master;Integrated Security=true",
                 [BillingOutboxDispatcherFunction.MaxBatchesSetting] = "2",
                 [BillingOutboxDispatcherFunction.ScheduleSetting] = "*/15 * * * * *"
             })

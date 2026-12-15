@@ -6,7 +6,8 @@ internal static class MiniBusToolingCliHelp
         MiniBus local tooling
 
         Usage:
-          minibus --connection-string <value> [--schema MiniBus] [--format table|json] <command>
+          Set MINIBUS_TOOLING_SQL_CONNECTION_STRING for SQL commands.
+          minibus [--schema MiniBus] [--format table|json] <command>
           minibus broker <command> [--format table|json]
 
         Commands:

@@ -82,10 +82,7 @@ public sealed class SqlMiniBusOutboxDrainActionTests
         Assert.Contains("SQL outbox drain failed", result.Error, StringComparison.Ordinal);
         Assert.Contains("SQL_OUTBOX_DRAIN_FAILED", result.Error, StringComparison.Ordinal);
         Assert.Contains(nameof(InvalidOperationException), result.Error, StringComparison.Ordinal);
-        Assert.Contains("Safe summary", result.Error, StringComparison.Ordinal);
-        Assert.Contains("Server=<redacted>", result.Error, StringComparison.Ordinal);
-        Assert.Contains("Password=<redacted>", result.Error, StringComparison.Ordinal);
-        Assert.Contains("Authorization=<redacted>", result.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("Safe summary", result.Error);
         Assert.DoesNotContain("super-secret", result.Error, StringComparison.Ordinal);
         Assert.DoesNotContain("secret.example", result.Error, StringComparison.Ordinal);
         Assert.DoesNotContain("auth-token", result.Error, StringComparison.Ordinal);

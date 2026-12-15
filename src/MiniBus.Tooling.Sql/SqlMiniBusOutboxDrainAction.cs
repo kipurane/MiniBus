@@ -5,7 +5,6 @@ namespace MiniBus.Tooling.Sql;
 
 public sealed class SqlMiniBusOutboxDrainAction : IMiniBusOutboxDrainAction
 {
-    private const int FailureSummaryMaxLength = 240;
 
     private readonly SqlMiniBusOutboxDispatcher _dispatcher;
 
@@ -37,15 +36,10 @@ public sealed class SqlMiniBusOutboxDrainAction : IMiniBusOutboxDrainAction
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            var safeSummary = SqlToolingTextRedactor.RedactAndTruncate(
-                exception.Message,
-                FailureSummaryMaxLength);
-
             return MiniBusOutboxDrainResult.Failure(
                 "SQL outbox drain failed. "
                 + "Error code: SQL_OUTBOX_DRAIN_FAILED. "
-                + $"Exception type: {exception.GetType().Name}. "
-                + $"Safe summary: {safeSummary}");
+                + $"Exception type: {exception.GetType().Name}.");
         }
     }
 }

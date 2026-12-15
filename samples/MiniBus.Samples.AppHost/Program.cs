@@ -12,10 +12,22 @@ var builder = verification is null
     });
 
 var acceptEula = GetEulaAcceptance(builder.Configuration);
-var lifetime = verification is null ? ContainerLifetime.Persistent : ContainerLifetime.Session;
+var lifetime = verification is null && !string.IsNullOrWhiteSpace(builder.Configuration["Parameters:mssql-sa-password"]) ? ContainerLifetime.Persistent : ContainerLifetime.Session;
 var ports = new LocalPorts(builder.Configuration);
 ports.ConfigureConnections();
 
+var readerPassword = "Mb2!" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+builder.Configuration["Parameters:reader-password"] = readerPassword;
+builder.Configuration["Parameters:reader-sql"] = new System.Data.Common.DbConnectionStringBuilder
+{
+    ["Server"] = $"127.0.0.1,{ports.Sql}",
+    ["Database"] = "master",
+    ["User Id"] = "MiniBusLocalReader",
+    ["Password"] = readerPassword,
+    ["TrustServerCertificate"] = true
+}.ConnectionString;
+var readerSecret = builder.AddParameter("reader-password", secret: true);
+var readerSql = builder.AddParameter("reader-sql", secret: true);
 var mssqlSaPassword = builder.AddParameter("mssql-sa-password", secret: true);
 var serviceBusConnection = builder.AddParameter("servicebus-connection-string", secret: true);
 var billingSql = builder.AddParameter("billing-sql", secret: true);
@@ -68,6 +80,7 @@ var billingSqlSchemaApplier = builder
         "--apply-sql-schema")
     .WithEnvironment("BillingSql", billingSql)
     .WithEnvironment("BillingSqlSchema", billingSqlSchema)
+    .WithEnvironment("MiniBusLocalReaderPassword", readerSecret)
     .WaitForStart(sql);
 
 builder.AddProject<Projects.MiniBus_Samples_Billing_FunctionApp>(AppHostResourceNames.BillingFunctionApp)
@@ -105,7 +118,8 @@ builder.AddProject<Projects.MiniBus_Samples_Billing_OutboxDispatcher_FunctionApp
     .WaitForStart(functionsStorageContainer);
 
 var tooling = builder.AddProject<Projects.MiniBus_Tooling_Web>(AppHostResourceNames.ToolingWeb)
-    .WithEnvironment("MiniBus__Tooling__Sql__ConnectionString", billingSql)
+    .WithEnvironment("MiniBus__Tooling__AllowLocalAccess", "true")
+    .WithEnvironment("MiniBus__Tooling__Sql__ConnectionString", readerSql)
     .WithEnvironment("MiniBus__Tooling__Sql__SchemaName", billingSqlSchema)
     .WaitForCompletion(billingSqlSchemaApplier)
     .WaitForStart(sql);

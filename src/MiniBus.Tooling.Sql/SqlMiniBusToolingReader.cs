@@ -12,7 +12,6 @@ public sealed class SqlMiniBusToolingReader :
     IMiniBusSagaToolingReader,
     IMiniBusTimelineToolingReader
 {
-    private const int ErrorSummaryMaxLength = 240;
     private const string CorrelationIdHeaderName = "MiniBus.CorrelationId";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -27,12 +26,12 @@ public sealed class SqlMiniBusToolingReader :
     public SqlMiniBusToolingReader(MiniBusSqlToolingOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (options.DefaultQueryLimit <= 0)
+        if (options.DefaultQueryLimit is <= 0 or > MiniBusToolingQueryFilter.MaximumLimit)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(options.DefaultQueryLimit),
                 options.DefaultQueryLimit,
-                "The default SQL tooling query limit must be greater than zero.");
+                "The default SQL tooling query limit must be within the supported query range.");
         }
 
         _options = options;
@@ -243,7 +242,7 @@ public sealed class SqlMiniBusToolingReader :
                 reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8),
                 reader.IsDBNull(9) ? null : reader.GetFieldValue<DateTimeOffset>(9),
                 reader.GetInt32(10),
-                lastError is null ? null : Summarize(lastError),
+                SqlToolingTextRedactor.Summarize(lastError),
                 DeriveOutboxStatus(
                     reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8),
                     reader.IsDBNull(9) ? null : reader.GetFieldValue<DateTimeOffset>(9),
@@ -651,11 +650,6 @@ public sealed class SqlMiniBusToolingReader :
         }
 
         return claimedUtc is null ? MiniBusOutboxStatus.Pending : MiniBusOutboxStatus.Claimed;
-    }
-
-    private static string Summarize(string value)
-    {
-        return SqlToolingTextRedactor.RedactAndTruncate(value, ErrorSummaryMaxLength);
     }
 
     private static class EnumNameCache<TEnum>

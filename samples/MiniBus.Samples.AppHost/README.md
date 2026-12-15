@@ -33,11 +33,11 @@ For default ports, stop any manually started compose stack first so the AppHost 
 
 ```bash
 cd samples/MiniBus.Samples.Billing.FunctionApp/servicebus-emulator
-podman compose down
+MSSQL_SA_PASSWORD=unused-for-teardown podman compose down
 cd ../../..
 ```
 
-The AppHost uses Aspire-owned container names and marks them persistent, so stopped compose containers do not block the orchestrated environment. To force a clean rebuild of the AppHost infrastructure, remove the `minibus-aspire-*` containers with Podman after stopping the AppHost.
+The AppHost generates a fresh local SQL password and uses session containers by default. A configured mssql-sa-password keeps the manual stack persistent. Web tooling uses a separate read-only SQL login and enables direct loopback access. To force a clean rebuild of the AppHost infrastructure, remove the `minibus-aspire-*` containers with Podman after stopping the AppHost.
 
 Run the AppHost from the repository root and accept the local emulator/container licenses:
 
@@ -94,7 +94,7 @@ Local defaults live in `appsettings.json` and match the existing sample scripts:
 - `accept-eula` defaults to `N`; set `ACCEPT_EULA=Y` when starting the AppHost.
 - The Functions storage connection parameter is `functions-storage-connection-string`; the Azurite container resource is `functions-storage`.
 
-Override values through normal Aspire configuration, user secrets, or environment variables when needed. Do not point the AppHost at a shared or production SQL database unless schema application and outbox dispatch ownership are deliberate.
+Override values through normal Aspire configuration, user secrets, or environment variables when needed. Keep the AppHost on its local disposable SQL instance. The schema step provisions a local tooling login.
 
 ## Manual Fallback
 
@@ -114,4 +114,4 @@ ACCEPT_EULA=Y ASPIRE_CONTAINER_RUNTIME=podman \
 
 Each omitted port retains its default. Infrastructure overrides update the shared local SQL, Service Bus and Azurite settings for schema setup, Functions and tooling. Use the same endpoints for separately launched clients such as the seed command. Dashboard, OTLP and resource service URLs come from the launch profile. To override them, use `--no-launch-profile` with `ASPNETCORE_URLS`, `ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL` and `ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL`.
 
-Aspire keeps its persistent container names. For disposable integration services, use [isolated runs](../../README.md#isolated-runs).
+Aspire uses distinct container names. For disposable integration services, use [isolated runs](../../README.md#isolated-runs).

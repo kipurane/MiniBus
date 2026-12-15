@@ -2,6 +2,8 @@ namespace MiniBus.Tooling.Core;
 
 public sealed record MiniBusToolingQueryFilter
 {
+    public const int MaximumLimit = 500;
+
     public string? EndpointName { get; init; }
 
     public string? MessageId { get; init; }
@@ -35,6 +37,11 @@ public sealed record MiniBusToolingQueryFilter
         if (limit is not null and <= 0)
         {
             return MiniBusToolingValidationResult.Invalid("Limit must be greater than zero.");
+        }
+
+        if (limit > MaximumLimit)
+        {
+            return MiniBusToolingValidationResult.Invalid($"Limit cannot exceed {MaximumLimit}.");
         }
 
         return MiniBusToolingValidationResult.Valid;
