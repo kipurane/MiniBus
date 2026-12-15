@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MiniBus.Core.Headers;
 using MiniBus.Core.Persistence;
 using MiniBus.Core.Sagas;
+using static MiniBus.Persistence.Sql.SqlCommandParameters;
 
 namespace MiniBus.Persistence.Sql;
 
@@ -351,37 +352,9 @@ internal sealed partial class SqlMiniBusPersistenceSession : IMiniBusScopedPersi
             .ConfigureAwait(false);
         var outgoingMessageId = CreateOutgoingMessageId(inboxMessage, serialized, sequence);
 
-        await using var command = _connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = $"""
-            INSERT INTO {_tableNames.Outbox}
-                (Id, OutgoingMessageId, EndpointName, IncomingMessageId, OperationKind, MessageType, Body, HeadersJson, CorrelationId, DueTime, CreatedUtc)
-            VALUES
-                (@Id, @OutgoingMessageId, @EndpointName, @IncomingMessageId, @OperationKind, @MessageType, @Body, @HeadersJson, @CorrelationId, @DueTime, @CreatedUtc);
-            """;
-        AddParameter(command, "@Id", Guid.NewGuid());
-        AddParameter(command, "@OutgoingMessageId", outgoingMessageId);
-        AddParameter(command, "@EndpointName", inboxMessage.EndpointName);
-        AddParameter(command, "@IncomingMessageId", inboxMessage.MessageId);
-        AddParameter(command, "@OperationKind", serialized.OperationKind);
-        AddParameter(command, "@MessageType", serialized.MessageType);
-        AddParameter(command, "@Body", serialized.Body);
-        AddParameter(command, "@HeadersJson", serialized.HeadersJson);
-        AddParameter(command, "@CorrelationId", ExtractCorrelationId(serialized.HeadersJson) is { } correlationId
-            ? correlationId
-            : DBNull.Value);
-        AddParameter(command, "@DueTime", serialized.DueTime is null ? DBNull.Value : serialized.DueTime.Value);
-        AddParameter(command, "@CreatedUtc", DateTimeOffset.UtcNow);
-
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    private static string? ExtractCorrelationId(string headersJson)
-    {
-        return SqlOutboxOperationSerializer.DeserializeHeaders(headersJson)
-            .TryGetValue(MiniBusHeaderNames.CorrelationId, out var correlationId)
-            ? correlationId
-            : null;
+        await SqlMiniBusOutboxWriter.InsertAsync(
+            _connection, transaction, _tableNames, inboxMessage.EndpointName, inboxMessage.MessageId,
+            outgoingMessageId, serialized, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -408,14 +381,6 @@ internal sealed partial class SqlMiniBusPersistenceSession : IMiniBusScopedPersi
             operation.MessageType);
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(value));
         return Convert.ToHexString(hash).ToLowerInvariant();
-    }
-
-    private static void AddParameter(DbCommand command, string name, object value)
-    {
-        var parameter = command.CreateParameter();
-        parameter.ParameterName = name;
-        parameter.Value = value;
-        command.Parameters.Add(parameter);
     }
 
     private static bool IsDuplicateKey(SqlException exception)

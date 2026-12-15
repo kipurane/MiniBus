@@ -49,6 +49,7 @@ public static class MiniBusSqlPersistenceServiceCollectionExtensions
         services.TryAddScoped<ISqlMiniBusCommandFactory>(provider => provider.GetRequiredService<SqlMiniBusCommandFactory>());
         services.TryAddSingleton<MiniBusMessageIdentityRegistry>();
         services.AddSingleton<SqlOutboxOperationSerializer>();
+        services.AddSingleton<SqlMiniBusOutboxWriter>();
         services.AddSingleton<SqlSagaDataSerializer>();
         services.AddSingleton<SqlMiniBusOutboxMetrics>();
         services.TryAddSingleton<SqlMiniBusPersistenceRegistrationMarker>();
