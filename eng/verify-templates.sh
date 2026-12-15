@@ -26,6 +26,7 @@ fi
 
 dotnet new install "$template_package" --force
 dotnet new minibus-functionapp -n TemplateVerificationApp -o "$work_root/generated"
+grep -Fxq 'local.settings.json' "$work_root/generated/.gitignore"
 python3 "$repo_root/eng/verify-template-checklist.py" "$work_root/generated"
 dotnet build "$work_root/generated/TemplateVerificationApp.csproj" \
   -c Release \

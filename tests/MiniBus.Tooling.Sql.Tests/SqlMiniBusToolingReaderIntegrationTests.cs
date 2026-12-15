@@ -534,12 +534,7 @@ public sealed class SqlMiniBusToolingReaderIntegrationTests :
 
         var record = Assert.Single(outbox.Records);
         Assert.Equal(MiniBusOutboxStatus.Failed, record.Status);
-        Assert.NotNull(record.LastErrorSummary);
-        Assert.Contains("Password=<redacted>", record.LastErrorSummary);
-        Assert.Contains("SharedAccessKey=<redacted>", record.LastErrorSummary);
-        Assert.Contains("Authorization=<redacted>", record.LastErrorSummary);
-        Assert.Contains("\"clientSecret\":\"<redacted>\"", record.LastErrorSummary);
-        Assert.Contains("Bearer <redacted>", record.LastErrorSummary);
+        Assert.Equal("SQL_OUTBOX_DISPATCH_FAILED", record.LastErrorSummary);
         Assert.DoesNotContain("super-secret", record.LastErrorSummary);
         Assert.DoesNotContain("servicebus-key", record.LastErrorSummary);
         Assert.DoesNotContain("auth-token", record.LastErrorSummary);

@@ -27,7 +27,7 @@ public sealed class MiniBusSqlPersistenceOptions
 
     public int OutboxMaxAttempts { get; set; } = 10;
 
-    public bool RedactOutboxErrors { get; set; }
+    public bool RedactOutboxErrors { get; set; } = true;
 
     public TimeSpan? InboxRetention { get; set; }
 

@@ -31,6 +31,9 @@ public sealed class AspireLocalOrchestrationTests
             .Build();
         var defaults = new LocalPorts(settings);
         defaults.ConfigureConnections();
+        var password = settings["Parameters:mssql-sa-password"];
+        Assert.False(string.IsNullOrWhiteSpace(password));
+        Assert.Contains(password, settings["Parameters:billing-sql"]);
         Assert.Equal((14333, 5672, 5300), (defaults.Sql, defaults.Amqp, defaults.EmulatorHttp));
         Assert.Equal((7071, 7072, 7073), (defaults.Billing, defaults.Inventory, defaults.Dispatcher));
         Assert.Equal("UseDevelopmentStorage=true", settings["Parameters:functions-storage-connection-string"]);

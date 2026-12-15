@@ -28,15 +28,29 @@ internal sealed class LocalPorts(IConfiguration settings)
 
     public void ConfigureConnections()
     {
+        if (string.IsNullOrWhiteSpace(settings["Parameters:mssql-sa-password"]))
+        {
+            settings["Parameters:mssql-sa-password"] =
+                "Mb1!" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+        }
+
+        var sqlSettings = new DbConnectionStringBuilder
+        {
+            ConnectionString = settings["Parameters:billing-sql"]
+        };
+        if (!sqlSettings.ContainsKey("Password") && !sqlSettings.ContainsKey("Pwd")
+            && sqlSettings.TryGetValue("Server", out var server) && server.ToString() == "localhost,14333"
+            && sqlSettings.TryGetValue("User Id", out var user)
+            && string.Equals(user.ToString(), "sa", StringComparison.OrdinalIgnoreCase))
+        {
+            sqlSettings["Password"] = settings["Parameters:mssql-sa-password"];
+        }
+
         if (Sql != 14333)
         {
-            var sqlSettings = new DbConnectionStringBuilder
-            {
-                ConnectionString = settings["Parameters:billing-sql"]
-            };
             sqlSettings["Server"] = $"localhost,{Sql}";
-            settings["Parameters:billing-sql"] = sqlSettings.ConnectionString;
         }
+        settings["Parameters:billing-sql"] = sqlSettings.ConnectionString;
 
         if (Amqp != 5672)
         {

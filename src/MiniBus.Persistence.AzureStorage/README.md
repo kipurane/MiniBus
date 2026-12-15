@@ -29,6 +29,8 @@ services.AddMiniBusAzureStoragePersistence(
 
 Messages at or below the threshold stay inline. Larger outgoing `Send`, `Publish`, and `Schedule` bodies are written to Blob Storage and replaced with compact MiniBus claim-check metadata. The Azure Functions processor resolves claim-check payloads before deserialization, so handlers and sagas still receive the original message contract.
 
+The payload store enforces a 64 MiB limit on reads and writes by default. Set `MaximumPayloadBytes` consistently across producers and receivers. Before upgrading, check pending payload sizes and retain the original prefix. Reads require the expected date partition, ID, stored ID metadata and matching byte length. Reads are tied to the checked blob version. Use separate containers and scoped credentials for different trust boundaries.
+
 Configure payload retention to exceed the longest expected processing window, including delayed retries, scheduled delivery and SQL outbox replay. Retention sets expiry metadata. Applications own cleanup of payloads and audit blobs, including orphaned payloads when an upload succeeds and SQL rolls back.
 
 When a handler processes a claim-checked input, MiniBus evaluates each new outgoing body against the threshold independently. Inline messages carry no claim-check reference. Larger messages get their own reference. A delayed retry of the original input keeps its original reference.

@@ -86,6 +86,11 @@ wait_for_emulator() {
   exit 1
 }
 
+if [[ -z "${MSSQL_SA_PASSWORD:-}" ]]; then
+  python3 "$sample_root/../../eng/billing_credentials.py"
+  MSSQL_SA_PASSWORD="$(cat "$sample_root/../../artifacts/.billing-password")"
+  export MSSQL_SA_PASSWORD
+fi
 compose up -d
 wait_for_emulator
 

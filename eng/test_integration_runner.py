@@ -205,7 +205,7 @@ class IsolatedRunnerTests(unittest.TestCase):
             self.assertEqual(down.args[0][-2:], ["down", "--volumes"])
             self.assertEqual(up.kwargs["env"], down.kwargs["env"])
             for port in self.ports.values():
-                self.assertIn(f"127.0.0.1:{port}", up.kwargs["env"].values())
+                self.assertIn(str(port), up.kwargs["env"].values())
 
     def test_overlapping_projects_teardown_in_their_own_scope(self):
         with patch("subprocess.run") as run:
@@ -276,6 +276,21 @@ class IsolatedRunnerTests(unittest.TestCase):
 
 
 class IntegrationRunnerTests(unittest.TestCase):
+    def test_compose_uses_private_ports_and_stack_credentials(self):
+        from billing_credentials import local_password
+        compose = (Path(__file__).resolve().parents[1] / runner["COMPOSE"]).read_text()
+        ports = [line.strip() for line in compose.splitlines() if "MINIBUS_" in line and "PORT" in line]
+        self.assertEqual(len(ports), 6)
+        self.assertTrue(all(line.startswith('- "127.0.0.1:') for line in ports))
+        self.assertEqual(compose.count("${MSSQL_SA_PASSWORD:?"), 2)
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, MSSQL_SA_PASSWORD=""):
+            first = Path(root) / "first"
+            password = local_password(first)
+            self.assertTrue(password == local_password(first))
+            self.assertTrue(password != local_password(Path(root) / "second"))
+            self.assertEqual((first / ".billing-password").stat().st_mode & 0o077, 0)
+
+
     def test_offline_filter_excludes_only_infrastructure_and_live_cases(self):
         # CI needs just the filter, even when no container client is installed.
         script = Path(__file__).with_name("run-integration.py")
@@ -289,8 +304,8 @@ class IntegrationRunnerTests(unittest.TestCase):
 
     def test_full_solution_is_serial_and_unfiltered_and_requires_local_cases(self):
         main = runner["main"]
-        with tempfile.TemporaryDirectory() as directory, patch("subprocess.run") as run, \
-             patch.dict(main.__globals__, ensure_stack=lambda: None,
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, MSSQL_SA_PASSWORD="test"), \
+             patch("subprocess.run") as run, patch.dict(main.__globals__, ensure_stack=lambda: None,
                         SUITES={directory: {"Cases": "Cases.cs"}}):
             project = Path(directory)
             (project / "Cases.cs").write_text("[SqlServerFact] public Task Local() {}")
@@ -345,7 +360,7 @@ class IntegrationRunnerTests(unittest.TestCase):
         main = runner["main"]
         with patch.dict(main.__globals__, running=lambda: True, ready=lambda: False), \
              patch("time.monotonic", side_effect=[0, 181]), \
-             patch.dict(os.environ, MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS="180"), \
+             patch.dict(os.environ, MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS="180", MSSQL_SA_PASSWORD="test"), \
              patch("subprocess.run") as run:
             with self.assertRaisesRegex(SystemExit, "timed out"):
                 main()

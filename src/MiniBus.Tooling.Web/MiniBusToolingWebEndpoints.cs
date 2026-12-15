@@ -13,7 +13,8 @@ public static class MiniBusToolingWebEndpoints
         ArgumentNullException.ThrowIfNull(endpoints);
 
         var api = endpoints.MapGroup("/api/tooling")
-            .WithTags("MiniBus Tooling");
+            .WithTags("MiniBus Tooling")
+            .AddEndpointFilter<ToolingAccessFilter>();
 
         api.MapGet("/inbox", ListInboxAsync)
             .WithName("ListMiniBusInboxRecords");

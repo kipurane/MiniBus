@@ -9,7 +9,8 @@ public static class MiniBusToolingCliProgram
         string[] args,
         TextWriter output,
         TextWriter error,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<string, string?>? getSetting = null)
     {
         var parsed = MiniBusToolingCliParser.Parse(args);
 
@@ -24,10 +25,16 @@ public static class MiniBusToolingCliProgram
             return MiniBusBrokerCli.RunAsync(parsed, output, error, cancellationToken);
         }
 
-        if (!parsed.Options.TryGetValue("connection-string", out var connectionString)
-            || string.IsNullOrWhiteSpace(connectionString))
+        if (parsed.Options.ContainsKey("connection-string"))
         {
-            error.WriteLine("Missing required option: --connection-string <value>");
+            error.WriteLine("Use MINIBUS_TOOLING_SQL_CONNECTION_STRING instead of command-line credentials.");
+            return Task.FromResult(1);
+        }
+
+        var connectionString = (getSetting ?? Environment.GetEnvironmentVariable)("MINIBUS_TOOLING_SQL_CONNECTION_STRING");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            error.WriteLine("Set MINIBUS_TOOLING_SQL_CONNECTION_STRING for SQL commands.");
             return Task.FromResult(1);
         }
 

@@ -7,6 +7,23 @@ namespace MiniBus.Tooling.Sql.Tests;
 public sealed class SqlMiniBusToolingReaderTests
 {
     [Fact]
+    public async Task OversizedLimits_FailBeforeOpeningAConnection()
+    {
+        var reader = new SqlMiniBusToolingReader(new MiniBusSqlToolingOptions
+        {
+            ConnectionFactory = () => throw new InvalidOperationException("Unexpected connection")
+        });
+        var filter = new MiniBusToolingQueryFilter { Limit = 501 };
+        await Assert.ThrowsAsync<ArgumentException>(() => reader.ListAsync(filter));
+        await Assert.ThrowsAsync<ArgumentException>(() => ((IMiniBusOutboxToolingReader)reader).ListAsync(filter));
+        await Assert.ThrowsAsync<ArgumentException>(() => ((IMiniBusSagaToolingReader)reader).ListAsync(filter));
+        await Assert.ThrowsAsync<ArgumentException>(() => reader.ReadAsync(
+            new MiniBusTimelineQuery { Limit = 501, MessageId = "id" }));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new SqlMiniBusToolingReader(new MiniBusSqlToolingOptions { DefaultQueryLimit = 501 }));
+    }
+
+    [Fact]
     public void Constructor_RejectsNullOptions()
     {
         Assert.Throws<ArgumentNullException>(() => new SqlMiniBusToolingReader(null!));

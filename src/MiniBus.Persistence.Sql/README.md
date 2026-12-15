@@ -241,7 +241,7 @@ WHERE DispatchedUtc IS NULL AND (QuarantinedUtc IS NOT NULL OR NextAttemptUtc IS
 ORDER BY QuarantinedUtc DESC, NextAttemptUtc, Id;
 ```
 
-By default `LastError` contains the exception including its message, stack and inner exceptions. Set `options.RedactOutboxErrors = true` in `AddMiniBusSqlPersistence` on each dispatcher to store only the exception type for subsequent failures, including decode failures. This leaves retry timing and quarantine unchanged. On the receiving host, configure the Functions processor's `SensitiveHeaders` and `Recoverability.RedactExceptionMessages` to restrict the inbox header snapshot. These options leave previously stored rows intact.
+By default LastError stores only the exception type, including for decode failures. Setting RedactOutboxErrors to false writes sensitive exception details to SQL. This leaves retry timing and quarantine unchanged. On the receiving host, configure the Functions processor's `SensitiveHeaders` and `Recoverability.RedactExceptionMessages` to restrict the inbox header snapshot. These options leave previously stored rows intact.
 
 Inspect `LastError` in a restricted session. Resolve the cause and check for prior broker acceptance before any manual recovery. Preserve the outgoing ID for duplicate detection. Quarantine retains the original row unless an application explicitly enables failed-row cleanup.
 
