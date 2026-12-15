@@ -67,6 +67,20 @@ public sealed class SqlPersistenceTests
     }
 
     [Theory]
+    [InlineData(' ', 0)]
+    [InlineData(' ', 2)]
+    [InlineData('a', 201)]
+    public void OutboxStore_RejectsInvalidDispatcherEndpoint(char character, int length)
+    {
+        var options = new MiniBusSqlPersistenceOptions { DispatcherEndpointName = new string(character, length) };
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            new SqlMiniBusOutboxStore(options, new SqlOutboxOperationSerializer(new RecordingSerializer())));
+
+        Assert.Contains(nameof(options.DispatcherEndpointName), error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(0, 30, "OutboxMaxAttempts")]
     [InlineData(-1, 30, "OutboxMaxAttempts")]
     [InlineData(1, 0, "OutboxInitialRetryDelay")]

@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using MiniBus.AzureServiceBus.Routing;
 using MiniBus.Core.Context;
 using MiniBus.Core.Contracts;
 using MiniBus.Core.Headers;
@@ -206,6 +207,97 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         Assert.Contains(claimed, item => item.Headers[MiniBusHeaderNames.MessageType] == "billing.command");
         Assert.Contains(claimed, item => item.Headers[MiniBusHeaderNames.MessageType] == typeof(TestCommand).AssemblyQualifiedName);
         Assert.Contains(claimed, item => item.Headers[MiniBusHeaderNames.MessageType] == "Legacy.Command, Legacy.Contracts");
+    }
+
+    [SqlServerFact]
+    public async Task Outbox_ScopedDispatchersClaimOnlyTheirOwnRoutesBeforeBatching()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        await using (var session = await database.CreateSessionAsync())
+        {
+            var inventory = database.CreateInboxMessage("reserve") with { EndpointName = "Inventory" };
+            var reservation = CreateOutboxOperation() with
+            {
+                Message = new ReserveStock("sku"),
+                MessageType = typeof(ReserveStock)
+            };
+            await session.CommitAsync(inventory, new[] { reservation });
+        }
+        await using (var session = await database.CreateSessionAsync())
+        {
+            await session.CommitAsync(database.CreateInboxMessage("bill"), new[] { CreateOutboxOperation() });
+        }
+
+        // Make the foreign retry first in the global queue.
+        await database.ExecuteNonQueryAsync($"""
+            UPDATE {database.OutboxTableName}
+            SET NextAttemptUtc = DATEADD(day, -1, SYSUTCDATETIME()), AttemptCount = 1, LastError = 'retry'
+            WHERE EndpointName = 'Inventory';
+            """);
+
+        SqlMiniBusOutboxDispatcher Dispatcher(string endpoint, RecordingOutboxDispatcher route)
+        {
+            var options = new MiniBusSqlPersistenceOptions
+            {
+                SchemaName = database.SchemaName,
+                ConnectionFactory = database.CreateConnection,
+                DispatcherEndpointName = endpoint,
+                DispatcherBatchSize = 1
+            };
+            var store = new SqlMiniBusOutboxStore(options, new SqlOutboxOperationSerializer(new JsonMessageSerializer()));
+            return new SqlMiniBusOutboxDispatcher(store, route, options);
+        }
+
+        var billingRoutes = new AzureServiceBusTransportRoutes();
+        billingRoutes.MapCommand<TestCommand>("billing-commands");
+        var billingTransport = new RecordingOutboxDispatcher();
+        var billing = Dispatcher("Billing", billingTransport);
+        Assert.Equal(1, await billing.DispatchPendingAsync());
+        var billed = Assert.Single(billingTransport.DispatchedSnapshot);
+        Assert.Equal("billing-commands", billingRoutes.GetCommandQueue(billed.MessageType));
+        Assert.Single(await database.QueryStringsAsync($"""
+            SELECT IncomingMessageId FROM {database.OutboxTableName}
+            WHERE EndpointName = 'Inventory' AND AttemptCount = 1 AND LastError = 'retry'
+                AND ClaimedUtc IS NULL AND DispatchedUtc IS NULL;
+            """));
+
+        var inventoryRoutes = new AzureServiceBusTransportRoutes();
+        inventoryRoutes.MapCommand<ReserveStock>("stock-reservations");
+        var inventoryTransport = new RecordingOutboxDispatcher();
+        Assert.Equal(1, await Dispatcher("Inventory", inventoryTransport).DispatchPendingAsync());
+        var retried = Assert.Single(inventoryTransport.DispatchedSnapshot);
+        Assert.Equal("stock-reservations", inventoryRoutes.GetCommandQueue(retried.MessageType));
+        Assert.Equal(2, retried.AttemptCount);
+    }
+
+    [SqlServerFact]
+    public async Task Outbox_ExpiredClaimsRequireExactEndpointUnlessUnscoped()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        foreach (var endpoint in new[] { "Billing", "billing", "Billing " })
+        {
+            await using var session = await database.CreateSessionAsync();
+            var inbox = database.CreateInboxMessage(Guid.NewGuid().ToString()) with { EndpointName = endpoint };
+            await session.CommitAsync(inbox, new[] { CreateOutboxOperation() });
+        }
+
+        var unscoped = database.CreateOutboxStore();
+        Assert.Equal(3, (await unscoped.ClaimPendingAsync(10)).Count);
+        await database.ExecuteNonQueryAsync($"""
+            UPDATE {database.OutboxTableName} SET ClaimedUtc = DATEADD(day, -1, SYSUTCDATETIME());
+            """);
+        var scoped = new SqlMiniBusOutboxStore(new MiniBusSqlPersistenceOptions
+        {
+            SchemaName = database.SchemaName,
+            ConnectionFactory = database.CreateConnection,
+            DispatcherEndpointName = "Billing"
+        }, new SqlOutboxOperationSerializer(new JsonMessageSerializer()));
+
+        Assert.Equal(2, Assert.Single(await scoped.ClaimPendingAsync(10)).AttemptCount);
+        Assert.Equal("Billing", Assert.Single(await database.QueryStringsAsync($"""
+            SELECT EndpointName FROM {database.OutboxTableName} WHERE AttemptCount = 2;
+            """)));
+        Assert.Equal(2, (await unscoped.ClaimPendingAsync(10)).Count);
     }
 
     [SqlServerFact]
@@ -1329,6 +1421,8 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
             return ValueTask.CompletedTask;
         }
     }
+
+    private sealed record ReserveStock(string Sku) : ICommand;
 
     private sealed record TestCommand(Guid Id) : ICommand;
 

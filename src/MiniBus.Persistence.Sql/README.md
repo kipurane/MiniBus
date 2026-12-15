@@ -156,6 +156,21 @@ The same-process hosted service can feel nearly instant because MiniBus wakes th
 
 Avoid running multiple scheduler types for the same outbox unless that is a deliberate scale-out or recovery choice. Multiple dispatchers can coexist because SQL claims coordinate rows, but outgoing delivery remains at-least-once after crash windows.
 
+### Sharing an outbox across endpoints
+
+By default, the built-in SQL store claims rows from any endpoint. Each unscoped dispatcher must resolve and route every stored message type, including older identities. If Billing and Inventory have different routes, configure each dispatcher with the exact producing endpoint name stored in `Outbox.EndpointName`. For example, the worker draining Billing rows uses
+
+```csharp
+services.AddMiniBusSqlPersistence(connectionString,
+    options => options.DispatcherEndpointName = "Billing");
+```
+
+Set the Inventory worker to `"Inventory"`. The name identifies the producer, even when the outgoing destination is another endpoint. Matching includes case and trailing spaces. Blank names and names longer than 200 UTF-16 code units are rejected.
+
+Stop incompatible unscoped workers before switching. Check pending rows for historical endpoint names and keep a capable dispatcher for each until drained. Setting the option back to `null` restores table-wide claims. No schema change is needed. The filter applies to new claims, due retries and expired leases across all dispatch hosts. Writes and retention cleanup remain unchanged.
+
+### Hosted dispatch
+
 Single-process hosts can opt into automatic hosted dispatch after SQL persistence registration:
 
 ```csharp
@@ -207,7 +222,7 @@ Inspect `LastError` in a restricted session. Resolve the cause and check for pri
 
 ## Operating limits
 
-- Each claim covers the configured outbox table across endpoints. All dispatchers sharing a table need compatible routes, contracts and aliases. Use separate tables or schemas when their routing domains differ.
+- Dispatchers need routes, contracts and aliases for every row they can claim. [Scope claims by producing endpoint](#sharing-an-outbox-across-endpoints) or use separate tables when routing domains differ.
 - The default batch is 100 operations with a five-minute lease. Sends and status updates run sequentially without automatic renewal. At three seconds per operation a full batch consumes the entire lease. Measure `minibus.sql_outbox.dispatch.batch_duration` under load, including transport retries. Reduce `DispatcherBatchSize` or increase `OutboxClaimLeaseDuration` if slow batches approach the lease. A longer lease delays crash recovery.
 - Alert on quarantine, oldest pending age, repeated attempts and lease expiry. A zero dispatch count alone does not establish an empty outbox.
 - Schedule `ISqlMiniBusOutboxStore.CleanupAsync` explicitly. Keep inbox entries through the replay window. `FailedOutboxRetention` can delete undispatched rows based on creation time. Leave it unset when failed work must remain recoverable.

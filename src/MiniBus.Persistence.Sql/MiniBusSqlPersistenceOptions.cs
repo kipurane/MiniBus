@@ -16,6 +16,9 @@ public sealed class MiniBusSqlPersistenceOptions
 
     public string SagaTableName { get; set; } = "Sagas";
 
+    /// <summary>Claim only rows written by this endpoint. Null allows all endpoints.</summary>
+    public string? DispatcherEndpointName { get; set; }
+
     public int DispatcherBatchSize { get; set; } = 100;
 
     public TimeSpan OutboxClaimLeaseDuration { get; set; } = TimeSpan.FromMinutes(5);

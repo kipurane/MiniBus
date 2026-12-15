@@ -11,6 +11,7 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
     private readonly MiniBusSqlPersistenceOptions _options;
     private readonly SqlOutboxOperationSerializer _operationSerializer;
     private readonly SqlTableNames _tableNames;
+    private readonly string? _dispatcherEndpointName;
     private readonly int _claimLeaseSeconds;
     private readonly int _initialRetryDelaySeconds;
     private readonly int _maxAttempts;
@@ -23,6 +24,13 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
         _operationSerializer = operationSerializer;
         _tableNames = new SqlTableNames(options);
         _claimLeaseSeconds = GetClaimLeaseSeconds(options);
+
+        _dispatcherEndpointName = options.DispatcherEndpointName;
+        if (_dispatcherEndpointName is not null &&
+            (string.IsNullOrWhiteSpace(_dispatcherEndpointName) || _dispatcherEndpointName.Length > 200))
+        {
+            throw new InvalidOperationException("DispatcherEndpointName must be nonblank and fit in nvarchar(200).");
+        }
 
         if (options.OutboxInitialRetryDelay <= TimeSpan.Zero ||
             options.OutboxInitialRetryDelay > TimeSpan.FromSeconds(MaxInitialDelaySeconds))
@@ -65,6 +73,17 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
         await using var connection = _options.ConnectionFactory();
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
+        var endpointFilter = string.Empty;
+        if (_dispatcherEndpointName is not null)
+        {
+            // SQL equality pads trailing spaces even with a binary collation.
+            endpointFilter = """
+                AND EndpointName COLLATE Latin1_General_100_BIN2 = @EndpointName
+                AND DATALENGTH(EndpointName) = DATALENGTH(@EndpointName)
+                """;
+            AddParameter(command, "@EndpointName", _dispatcherEndpointName);
+        }
+
         command.CommandText = $"""
             UPDATE pending
                 SET ClaimedUtc = SYSUTCDATETIME(),
@@ -86,6 +105,7 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
                   AND QuarantinedUtc IS NULL
                   AND (NextAttemptUtc IS NULL OR NextAttemptUtc <= SYSUTCDATETIME())
                   AND (ClaimedUtc IS NULL OR ClaimedUtc < DATEADD(second, -@ClaimLeaseSeconds, SYSUTCDATETIME()))
+                  {endpointFilter}
                 ORDER BY COALESCE(NextAttemptUtc, CreatedUtc), Id
             ) AS pending;
             """;
