@@ -63,6 +63,29 @@ With the default SQL settings, MiniBus reserves the endpoint and logical ID befo
 
 Set the switches on `options.Persistence` in `AddMiniBusAzureFunctions`. Setting only `EnableOutbox = false` keeps inbox reservation and transactional saga changes. Sends, publishes and schedules go directly to the transport and can repeat after rollback. Setting both switches to `false` skips the processing session entirely. Each delivery runs again, neither inbox nor outbox is written and any SQL saga persistence runs independently. Outbox-only configuration is rejected because repeated incoming messages can produce identical outgoing IDs.
 
+## Handler SQL commands
+
+`AddMiniBusSqlPersistence` registers `ISqlMiniBusCommandFactory` in the processing attempt scope. Inject it into a scoped or transient handler or repository. With the inbox enabled, each command uses the same open connection and transaction as the inbox reservation, saga work and any captured outbox operations.
+
+```csharp
+public sealed class InvoiceWriter(ISqlMiniBusCommandFactory commands)
+    : IHandleMessages<InvoiceCreated>
+{
+    public async Task Handle(InvoiceCreated message, MiniBusContext context, CancellationToken cancellationToken)
+    {
+        await using var command = commands.CreateCommand();
+        command.CommandText = "INSERT INTO dbo.Invoices (Id) VALUES (@Id)";
+        var id = command.CreateParameter();
+        id.ParameterName = "@Id";
+        id.Value = message.InvoiceId;
+        command.Parameters.Add(id);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+}
+```
+
+The application supplies the table. Create commands inside `Handle`, run them sequentially and dispose them before returning. Leave the connection and transaction open and unchanged. Let failures propagate so the owner can roll back. A retry gets a fresh scope and committed duplicates skip the handler. Calling `CreateCommand()` outside active SQL processing or with the inbox disabled throws `InvalidOperationException`.
+
 Independently opened business transactions and external side effects are outside this transaction. `SqlMiniBusPersistenceSessionFactory.CreateForTransaction` lets a caller explicitly manage a session on its own open connection and transaction. The caller owns commit, rollback and disposal. A handler's own connection does not automatically join the Functions processor session.
 
 The switches control the processor. A direct call to a SQL session's `CommitAsync` still writes an inbox record and the supplied operations. Call `TryBeginAsync` before business work. If it returns `false`, skip both the work and the session's `CommitAsync`. When supplying a caller-owned session to the processor, use processing without settlement and complete the broker message only after the outer transaction commits.

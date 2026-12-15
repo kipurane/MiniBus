@@ -26,6 +26,30 @@ namespace MiniBus.AcceptanceTests;
 
 public sealed class ReferenceSolutionAcceptanceTests
 {
+    [Fact]
+    public async Task HandlerSql_RejectsCommandsOutsideProcessingAndWithPersistenceDisabled()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddBillingMiniBus(CreateBillingConfiguration(billingSqlConnectionString: "Server=unused"));
+        var attempts = new List<ISqlMiniBusCommandFactory>();
+        services.AddScoped<IHandleMessages<InvoiceCreated>>(scope => new SqlBackedReferenceSolutionAcceptanceTests.InvoiceWriter(
+            scope.GetRequiredService<ISqlMiniBusCommandFactory>(), "Unused", attempts));
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+        var factory = scope.ServiceProvider.GetRequiredService<ISqlMiniBusCommandFactory>();
+        Assert.Throws<InvalidOperationException>(() => factory.CreateCommand());
+
+        var options = provider.GetRequiredService<MiniBusProcessorOptions>();
+        options.Persistence.EnableInbox = false;
+        options.Persistence.EnableOutbox = false;
+        options.EnableSagas = false;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetRequiredService<MiniBusProcessor>()
+            .ProcessAsync(ReferenceSolutionAcceptanceTests.CreateReceivedMessage(
+                new InvoiceCreated("invoice", "customer", 42m), "event", "correlation")));
+        Assert.Single(attempts);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -526,6 +550,130 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
     }
 
     [SqlServerFact]
+    public async Task Tier2_HandlerSql_RollsBackWithSagaAndOutboxThenCommitsOnce()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        var attempts = new List<ISqlMiniBusCommandFactory>();
+        using var provider = BuildBusinessProvider(database, attempts);
+        var processor = provider.GetRequiredService<MiniBusProcessor>();
+        var delivery = ReferenceSolutionAcceptanceTests.CreateReceivedMessage(
+            new InvoiceCreated("invoice", "customer", 42m), "event", "correlation");
+
+        await database.ExecuteNonQueryAsync($"""
+            CREATE TABLE [{database.SchemaName}].Invoices (Id nvarchar(100) PRIMARY KEY);
+            ALTER TABLE {database.OutboxTableName} ADD CONSTRAINT RejectSchedule CHECK (OperationKind <> 'Schedule');
+            """);
+
+        var failure = await Assert.ThrowsAsync<MiniBusPersistenceCommitException>(() => processor.ProcessAsync(delivery));
+        Assert.Contains("RejectSchedule", Assert.IsType<SqlException>(failure.InnerException).Message);
+        var failedAttempt = Assert.Single(attempts);
+        Assert.Throws<InvalidOperationException>(() => failedAttempt.CreateCommand());
+        await AssertBusinessEffectsAsync(database, 0);
+
+        await database.ExecuteNonQueryAsync($"ALTER TABLE {database.OutboxTableName} DROP CONSTRAINT RejectSchedule;");
+        await processor.ProcessAsync(delivery);
+        await processor.ProcessAsync(delivery);
+        Assert.Equal(2, attempts.Count);
+        Assert.NotSame(attempts[0], attempts[1]);
+        Assert.Throws<InvalidOperationException>(() => attempts[1].CreateCommand());
+        await AssertBusinessEffectsAsync(database, 1);
+    }
+
+    [SqlServerFact]
+    public async Task Tier2_HandlerSql_ImmediateRetriesUseFreshTransactions()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        await database.ExecuteNonQueryAsync($"CREATE TABLE [{database.SchemaName}].Invoices (Id nvarchar(100) PRIMARY KEY);");
+        var attempts = new List<ISqlMiniBusCommandFactory>();
+        var failure = new FailTwiceHandler();
+        using var provider = BuildSqlBackedProvider(database, new ReferenceSolutionAcceptanceTests.RecordingServiceBusSender(), services =>
+        {
+            services.AddScoped<IHandleMessages<InvoiceCreated>>(scope => new InvoiceWriter(
+                scope.GetRequiredService<ISqlMiniBusCommandFactory>(), database.SchemaName, attempts));
+            services.AddSingleton<IHandleMessages<InvoiceCreated>>(failure);
+        });
+        provider.GetRequiredService<MiniBusProcessorOptions>().Recoverability.ImmediateRetries = 2;
+
+        await ProcessAsync(provider.GetRequiredService<MiniBusProcessor>(),
+            new InvoiceCreated("invoice", "customer", 42m), "event", "correlation");
+
+        Assert.Equal(3, failure.Attempts);
+        Assert.Equal(3, attempts.Distinct().Count());
+        Assert.All(attempts, factory => Assert.Throws<InvalidOperationException>(() => factory.CreateCommand()));
+        await AssertBusinessEffectsAsync(database, 1);
+    }
+
+    [SqlServerFact]
+    public async Task Tier2_HandlerSql_LeavesTransactionCompletionToCaller()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        await database.ExecuteNonQueryAsync($"CREATE TABLE [{database.SchemaName}].Invoices (Id nvarchar(100) PRIMARY KEY);");
+        var sessions = new TransactionSessionFactory(database);
+        var attempts = new List<ISqlMiniBusCommandFactory>();
+        using var provider = BuildBusinessProvider(database, attempts, sessions);
+        var processor = provider.GetRequiredService<MiniBusProcessor>();
+        await using var connection = database.CreateConnection();
+        await connection.OpenAsync();
+        foreach (var commit in new[] { false, true })
+        {
+            await using var transaction = await connection.BeginTransactionAsync();
+            sessions.Transaction = transaction;
+            await processor.ProcessAsync(ReferenceSolutionAcceptanceTests.CreateReceivedMessage(
+                new InvoiceCreated("invoice", "customer", 42m), "event", "correlation"));
+            Assert.Throws<InvalidOperationException>(() => attempts.Last().CreateCommand());
+            if (commit)
+            {
+                await transaction.CommitAsync();
+            }
+            else
+            {
+                await transaction.RollbackAsync();
+            }
+
+            await AssertBusinessEffectsAsync(database, commit ? 1 : 0);
+        }
+    }
+
+    private static ServiceProvider BuildBusinessProvider(
+        SqlServerTestDatabase database,
+        List<ISqlMiniBusCommandFactory> attempts,
+        TransactionSessionFactory? sessions = null)
+    {
+        return BuildSqlBackedProvider(database, new ReferenceSolutionAcceptanceTests.RecordingServiceBusSender(), services =>
+        {
+            services.AddScoped<IHandleMessages<InvoiceCreated>>(scope => new InvoiceWriter(
+                scope.GetRequiredService<ISqlMiniBusCommandFactory>(), database.SchemaName, attempts));
+            if (sessions is not null)
+            {
+                services.AddSingleton<IMiniBusPersistenceSessionFactory>(sessions);
+            }
+        });
+    }
+
+    private static async Task AssertBusinessEffectsAsync(SqlServerTestDatabase database, int expected)
+    {
+        Assert.Equal(expected, await database.CountRowsAsync($"[{database.SchemaName}].Invoices"));
+        Assert.Equal(expected, await database.CountRowsAsync(database.InboxTableName));
+        Assert.Equal(expected, await database.CountRowsAsync(database.SagaTableName));
+        Assert.Equal(expected, await database.CountRowsAsync(database.OutboxTableName));
+    }
+
+    internal sealed class InvoiceWriter(
+        ISqlMiniBusCommandFactory factory,
+        string schemaName,
+        List<ISqlMiniBusCommandFactory> attempts) : IHandleMessages<InvoiceCreated>
+    {
+        public async Task Handle(InvoiceCreated message, MiniBusContext context, CancellationToken cancellationToken)
+        {
+            attempts.Add(factory);
+            await using var command = factory.CreateCommand();
+            command.CommandText = $"INSERT INTO [{schemaName}].Invoices (Id) VALUES (@Id);";
+            command.Parameters.Add(new SqlParameter("@Id", message.InvoiceId));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
+    [SqlServerFact]
     public async Task Tier2_PersistenceModes_MiniBusOwnedTransaction()
     {
         await VerifyPersistenceModeAsync(inbox: false, outbox: false, callerOwned: false);
@@ -891,12 +1039,14 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
                 IF OBJECT_ID(N'{SchemaName}.Inbox', N'U') IS NOT NULL
                     DROP TABLE {InboxTableName};
 
+                DROP TABLE IF EXISTS [{SchemaName}].Invoices;
+
                 IF SCHEMA_ID(N'{SchemaName}') IS NOT NULL
                     EXEC(N'DROP SCHEMA [{SchemaName}]');
                 """);
         }
 
-        private async Task ExecuteNonQueryAsync(string commandText)
+        internal async Task ExecuteNonQueryAsync(string commandText)
         {
             await using var connection = CreateConnection();
             await connection.OpenAsync();

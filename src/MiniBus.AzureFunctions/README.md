@@ -338,6 +338,8 @@ Configure `options.Persistence.EnableInbox` and `options.Persistence.EnableOutbo
 | false | false | Bypass the processing session and dispatch directly on every delivery. |
 | false | true | Configuration fails. The outbox requires inbox reservation. |
 
+With SQL persistence and the inbox enabled, inject [`ISqlMiniBusCommandFactory`](../MiniBus.Persistence.Sql/README.md#handler-sql-commands) into a handler to enlist business writes in the active transaction.
+
 Without a session factory, all valid settings use direct dispatch without duplicate detection. Direct sends can repeat after failure or rollback. With both switches off, separately registered saga persistence runs without a shared processing transaction.
 
 With the default SQL settings, `MiniBusProcessor` reserves the inbox ID before invoking handlers or sagas. Duplicate messages skip both. Successful processing commits the inbox record, captured outbox operations and saga changes together before completing the received message. A commit exception propagates to the host without completion. A lost commit acknowledgement can leave the outcome unknown until redelivery checks the inbox.
