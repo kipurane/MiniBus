@@ -103,6 +103,7 @@ Basic saga contracts, correlation, invocation, in-memory persistence, SQL persis
 ### Developer experience
 
 - [x] [Validate endpoint configuration at startup](changes/validate-endpoints/tasks.md#local-verification). Check serializer, handler and saga registrations, trigger and retry routes, schema version, identity mappings and dispatcher ownership. Offer diagnostics for commands with no consumer while preserving intentional saga-only and ignored-event paths.
+- [ ] [Generate a Service Bus deployment checklist](changes/document-service-bus-provisioning/proposal.md) with the Functions starter. Startup validation checks local declarations. Show how application teams can verify deployed queues, topics, subscription filters and retry ownership without granting the host provisioning rights.
 - [ ] Check that dispatchers sharing an outbox table can resolve and route every row, or support endpoint-specific claims. Cover two endpoints with different routes and a shared schema.
 - [ ] Add a processor test harness with a controllable clock, recording transport and settlement, duplicate delivery, fault injection and ordered saga scenarios. Exercise the same interfaces as the Functions adapter.
 - [ ] Add compatibility fixtures for earlier JSON contracts, queued aliases, stored outbox rows and saga data. Document rollout, rollback and payload migration when an alias alone is insufficient.
@@ -127,9 +128,10 @@ The first tooling increment should harden a shared model before investing heavil
 - [x] Add a provider-neutral tooling core for read models and action contracts over inbox, outbox, sagas, broker state, and observability sources.
 - [x] Add SQL tooling readers for inbox, outbox, and saga state, including filtering by endpoint, message id, correlation id, status, and time window.
 - [x] Add safe SQL outbox operations for bounded drain and retry-oriented troubleshooting over the existing `SqlMiniBusOutboxDispatcher`.
-- [x] Add CLI inventory and bounded DLQ metadata peek in the [open inspection change](changes/add-service-bus-inspection/proposal.md). Browser inspection remains deferred.
+- [x] Add CLI inventory and bounded DLQ metadata peek in the [open inspection change](changes/add-service-bus-inspection/proposal.md).
 - [ ] Verify broker-only and missing settings through the public CLI entry point. Test absent counts versus reported zero, wrapped SDK errors and correlation/type fallbacks. Keep output bounded, asynchronous and metadata-only.
 - [ ] Prevent stale responses in the web client and use the full inbox key. Test rapid view changes, competing timeline queries and identical message IDs at two endpoints.
+- [ ] [Peek at one dead-letter queue beside a SQL timeline](changes/inspect-dead-letters-in-browser/proposal.md) after the CLI diagnostics and stale-response fixes above. Highlight correlation matches in a bounded, read-only metadata sample so developers can investigate a dispatched message with no downstream result.
 - [ ] Decide the first structured log source for local tooling, such as JSON log files, OpenTelemetry collector output, or a MiniBus-native audit/event store.
 - [x] Add a CLI console app over the shared tooling core for local troubleshooting, scripts, and CI diagnostics.
 - [x] Add `MiniBus.Tooling.Web` as a packaged ASP.NET Core Minimal API over the shared tooling core so the UI and future remote tooling use a stable HTTP boundary.
@@ -139,7 +141,7 @@ The first tooling increment should harden a shared model before investing heavil
 
 ### Production reliability
 
-These are the highest priority fixes from the [review findings](../docs/architecture-review.md#findings).
+These are the highest priority fixes from the [review findings](../docs/architecture-review.md#original-findings-from-12-december-2026).
 
 - [x] [Isolate new outgoing messages from retry copies](changes/isolate-outgoing-message-metadata/proposal.md). [Round-trip tests](../tests/MiniBus.AcceptanceTests/OutgoingMessageMetadataTests.cs) cover direct delivery, SQL replay and retry metadata when a handler fails after sending a message.
 - [x] [Keep settlement failures out of processing retries](changes/separate-processing-from-settlement/proposal.md). [Verification](changes/separate-processing-from-settlement/tasks.md#verification) covers timeout and lock loss, independent audit and settlement telemetry, and manual settlement in generated wrappers, the template and running sample hosts.
@@ -178,9 +180,9 @@ This list captures capabilities that may become valuable later but should not di
 - [ ] Add Service Bus sessions support where ordering or saga-heavy workflows need it.
 - [ ] Add request/reply if a workflow needs typed responses. Define correlation, deadlines, fault replies, late responses and outbox behavior first.
 - [ ] Add optional Azure Table Storage inbox and saga persistence if MiniBus needs a SQL-free Azure Storage reliability mode for lightweight/serverless workloads.
-- [ ] Decide whether automatic Azure infrastructure provisioning belongs in this framework or in templates/documentation only.
 - [ ] Add an optional one-topic-per-event-type topology if the shared topic plus subscription filter model becomes too limiting.
-- [ ] Add browser broker inspection if CLI inventory and peek are insufficient. Gate manual retries, DLQ resubmission and message replay on explicit authorization, audit, idempotency and operator safeguards.
+- [ ] Add browser inventory if [targeted DLQ inspection](#tooling-and-local-operations) and CLI discovery prove insufficient.
+- [ ] Keep manual retries, DLQ resubmission and message replay gated on explicit authorization, audit, idempotency and operator safeguards.
 - [ ] Add Azure Monitor/Application Insights query integration for hosted UI diagnostics if local structured log reading is not enough.
 - [ ] Add a durable MiniBus-native audit/event store if SQL inbox/outbox/saga state plus logs/traces cannot answer message timeline questions reliably.
 - [ ] Add remote Azure Container Apps or Container Apps Environment deployment templates for the tooling API/UI if local tooling proves useful enough.
