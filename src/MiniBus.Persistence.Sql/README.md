@@ -8,7 +8,7 @@ It includes:
 - SQL outbox capture for outgoing `Send`, `Publish`, and `Schedule` operations.
 - `SqlMiniBusOutboxDispatcher` for dispatching pending outbox operations.
 - Optional hosted-service SQL outbox dispatch for single-process hosts.
-- Deterministic outgoing message ids for replay-safe outbox dispatch.
+- Stable outgoing message IDs across dispatch retries.
 - Claim lease recovery and failure metadata for outbox retry.
 - Cleanup APIs for expired inbox and outbox rows.
 - SQL-backed `ISagaPersistence` with optimistic concurrency.
@@ -62,6 +62,31 @@ services.AddMiniBusSqlPersistence(options =>
 With the default SQL settings, MiniBus reserves the endpoint and logical ID before resolving the body or invoking handlers. A duplicate skips handlers and sagas. Successful processing commits the inbox record, captured outgoing operations and saga changes together before the Azure Functions adapter completes the received message. A rollback undoes these SQL writes. If the commit outcome is unknown, the processor propagates the failure and the inbox can resolve a redelivery.
 
 Set the switches on `options.Persistence` in `AddMiniBusAzureFunctions`. Setting only `EnableOutbox = false` keeps inbox reservation and transactional saga changes. Sends, publishes and schedules go directly to the transport and can repeat after rollback. Setting both switches to `false` skips the processing session entirely. Each delivery runs again, neither inbox nor outbox is written and any SQL saga persistence runs independently. Outbox-only configuration is rejected because repeated incoming messages can produce identical outgoing IDs.
+
+## HTTP requests and workers
+
+Register an `IMessageSerializer` and call `AddMiniBusSqlPersistence` as above. Inject `SqlMiniBusOutboxWriter` into the application. Use the same database and schema as the dispatcher. The writer takes the connection from your transaction and creates no inbox record.
+
+```csharp
+await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+await SaveOrderAsync(connection, transaction, order, cancellationToken);
+
+var operation = new MiniBusOutboxOperation(
+    MiniBusOutboxOperationKind.Publish,
+    new OrderPlaced(order.Id),
+    typeof(OrderPlaced),
+    new Dictionary<string, string> { [MiniBusHeaderNames.CorrelationId] = order.Id.ToString() },
+    DueTime: null);
+
+var outgoingId = await writer.EnqueueAsync(transaction, "OrdersApi", operation, cancellationToken);
+await transaction.CommitAsync(cancellationToken);
+```
+
+Start with an open connection. Await each enqueue before the next. Use `Send` for commands or `Schedule` with a due time for scheduled delivery. Supply fresh headers without retry, exception or claim-check metadata. The configured serializer handles message identities and claim-check. Roll back or dispose the uncommitted transaction on failure. Blob writes can survive SQL rollback.
+
+Run a polling dispatcher that includes the producing endpoint. The writer never wakes the dispatcher or sends directly. Each call generates a new `producer:<guid>` ID, also stored in `IncomingMessageId` as a source marker for tooling. The existing schema needs no upgrade.
+
+A timeout after broker acceptance can cause another delivery with the same outgoing ID. Make consumers idempotent. A repeated HTTP request or worker execution creates a fresh ID. Protect the business write with an application idempotency key and check that key before repeating a transaction whose commit outcome is unknown.
 
 ## Handler SQL commands
 

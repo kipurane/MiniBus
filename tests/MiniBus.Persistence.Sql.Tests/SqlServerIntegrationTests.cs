@@ -423,6 +423,119 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
     }
 
     [SqlServerFact]
+    public async Task Producer_CommitPersistsBusinessDataAndDistinctOperationsWithoutInbox()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        await database.CreateBusinessTableAsync();
+        using var services = new ServiceCollection()
+            .AddSingleton<IMessageSerializer, JsonMessageSerializer>()
+            .AddMiniBusSqlPersistence(database.ConnectionString, options => options.SchemaName = database.SchemaName)
+            .BuildServiceProvider();
+        var writer = services.GetRequiredService<SqlMiniBusOutboxWriter>();
+        await using var connection = database.CreateConnection();
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        var send = CreateOutboxOperation();
+        var due = DateTimeOffset.UtcNow.AddMinutes(10);
+        var first = await writer.EnqueueAsync(transaction, "Api", send);
+        var second = await writer.EnqueueAsync(transaction, "Api", send);
+        await writer.EnqueueAsync(transaction, "Api", send with
+        {
+            Kind = MiniBusOutboxOperationKind.Publish,
+            Message = new TestEvent(),
+            MessageType = typeof(TestEvent)
+        });
+        await writer.EnqueueAsync(transaction, "Api", send with { Kind = MiniBusOutboxOperationKind.Schedule, DueTime = due });
+        await database.InsertBusinessRecordAsync(connection, transaction, id: 1);
+        await transaction.CommitAsync();
+
+        Assert.NotEqual(first, second);
+        Assert.Equal(1, await database.CountRowsAsync(database.BusinessTableName));
+        Assert.Equal(0, await database.CountRowsAsync(database.InboxTableName));
+        Assert.Equal(4, await database.QueryScalarAsync<int>($"""
+            SELECT COUNT(*) FROM {database.OutboxTableName}
+            WHERE EndpointName = 'Api' AND IncomingMessageId = OutgoingMessageId
+              AND IncomingMessageId LIKE 'producer:%' AND CorrelationId = 'correlation-1';
+            """));
+        var rows = await database.CreateOutboxStore().ClaimPendingAsync(10);
+        Assert.Contains(rows, row => row.OutgoingMessageId == first && row.Kind == MiniBusOutboxOperationKind.Send);
+        Assert.Contains(rows, row => row.OutgoingMessageId == second);
+        Assert.Contains(rows, row => row.Kind == MiniBusOutboxOperationKind.Publish && row.MessageType == typeof(TestEvent));
+        Assert.Contains(rows, row => row.Kind == MiniBusOutboxOperationKind.Schedule && row.DueTime == due);
+        Assert.All(rows, row => Assert.Equal(row.OutgoingMessageId, row.Headers[MiniBusHeaderNames.MessageId]));
+    }
+
+    [SqlServerFact]
+    public async Task Producer_RollbackDiscardsBusinessDataAndOutgoingWork()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        await database.CreateBusinessTableAsync();
+        await using var connection = database.CreateConnection();
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await database.InsertBusinessRecordAsync(connection, transaction, id: 1);
+        await database.CreateWriter().EnqueueAsync(transaction, "Worker", CreateOutboxOperation());
+        await transaction.RollbackAsync();
+
+        Assert.Equal(0, await database.CountRowsAsync(database.BusinessTableName));
+        Assert.Equal(0, await database.CountRowsAsync(database.OutboxTableName));
+        Assert.Equal(0, await database.CountRowsAsync(database.InboxTableName));
+    }
+
+    [SqlServerFact]
+    public async Task Producer_RejectsInvalidOrCancelledWritesWithoutTakingOwnership()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        await using var connection = database.CreateConnection();
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        var writer = database.CreateWriter();
+        var send = CreateOutboxOperation();
+        await Assert.ThrowsAsync<ArgumentException>(() => writer.EnqueueAsync(transaction, " ", send));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => writer.EnqueueAsync(transaction, new string('a', 201), send));
+        await Assert.ThrowsAsync<ArgumentException>(() => writer.EnqueueAsync(transaction, "Api",
+            send with { Kind = MiniBusOutboxOperationKind.Schedule }));
+        await Assert.ThrowsAsync<ArgumentException>(() => writer.EnqueueAsync(transaction, "Api",
+            send with { Headers = new Dictionary<string, string> { ["MiniBus.OriginalMessageId"] = "old" } }));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            writer.EnqueueAsync(transaction, "Api", send, new CancellationToken(true)));
+        await transaction.CommitAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => writer.EnqueueAsync(transaction, "Api", send));
+        Assert.Equal(0, await database.CountRowsAsync(database.OutboxTableName));
+    }
+
+    [SqlServerFact]
+    public async Task Producer_AmbiguousDispatchRetriesSameCommittedOperation()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        await database.CreateBusinessTableAsync();
+        await using var connection = database.CreateConnection();
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await database.InsertBusinessRecordAsync(connection, transaction, id: 1);
+        var id = await database.CreateWriter().EnqueueAsync(transaction, "Worker", CreateOutboxOperation());
+        await transaction.CommitAsync();
+
+        var accepted = new List<MiniBusOutboxStoredOperation>();
+        var dispatcher = database.CreateOutboxDispatcher(new CallbackOutboxDispatcher(operation =>
+        {
+            accepted.Add(operation);
+            return accepted.Count == 1 ? Task.FromException(new TimeoutException()) : Task.CompletedTask;
+        }));
+        Assert.Equal(new SqlMiniBusOutboxDispatchResult(1, 0, 1), await dispatcher.DispatchPendingBatchAsync());
+        Assert.Equal(0, await database.CountDispatchedOutboxRowsAsync());
+        await database.ExecuteNonQueryAsync($"UPDATE {database.OutboxTableName} SET NextAttemptUtc = SYSUTCDATETIME();");
+        Assert.Equal(1, await dispatcher.DispatchPendingAsync());
+        Assert.Equal(2, accepted.Count);
+        Assert.All(accepted, row => Assert.Equal(id, row.OutgoingMessageId));
+        Assert.Equal(accepted[0].Id, accepted[1].Id);
+        Assert.Equal(accepted[0].Body.ToArray(), accepted[1].Body.ToArray());
+        Assert.Equal(2, accepted[1].AttemptCount);
+        Assert.Equal(1, await database.CountDispatchedOutboxRowsAsync());
+        Assert.Equal(1, await database.CountRowsAsync(database.BusinessTableName));
+    }
+
+    [SqlServerFact]
     public async Task Commit_CanUseApplicationOwnedTransaction()
     {
         await using var database = await _fixture.CreateDatabaseAsync();
@@ -1424,6 +1537,8 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
 
     private sealed record ReserveStock(string Sku) : ICommand;
 
+    private sealed record TestEvent : IEvent;
+
     private sealed record TestCommand(Guid Id) : ICommand;
 
     private sealed class CallbackOutboxDispatcher(Func<MiniBusOutboxStoredOperation, Task> send) : IMiniBusOutboxDispatcher
@@ -1760,6 +1875,8 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
                 new NoopSqlMiniBusOutboxDispatchSignal());
         }
 
+        public SqlMiniBusOutboxWriter CreateWriter() => new(_options, _operationSerializer);
+
         public ISqlMiniBusOutboxStore CreateOutboxStore()
         {
             return new SqlMiniBusOutboxStore(_options, _operationSerializer);
@@ -1803,13 +1920,16 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
             return await command.ExecuteScalarAsync() is not DBNull and not null;
         }
 
-        public async Task<T?> QueryScalarAsync<T>(string commandText, Guid id)
+        public async Task<T?> QueryScalarAsync<T>(string commandText, Guid? id = null)
         {
             await using var connection = CreateConnection();
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
             command.CommandText = commandText;
-            command.Parameters.Add(new SqlParameter("@Id", id));
+            if (id.HasValue)
+            {
+                command.Parameters.Add(new SqlParameter("@Id", id.Value));
+            }
 
             var value = await command.ExecuteScalarAsync();
 
