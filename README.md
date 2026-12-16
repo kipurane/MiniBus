@@ -254,7 +254,7 @@ The filter excludes the local service fixtures in [the integration runner](eng/r
 
 On its clean worker, CI adds `--check-emulator-skips` after `quick solution`. This [offline check](tests/MiniBus.AcceptanceTests/README.md#running-without-the-emulator) requires port 5672 to be unavailable.
 
-Run `python3 eng/verify.py quick client` for the locked npm install, TypeScript check and Vite build in `src/MiniBus.Tooling.Web/ClientApp`. The bundle goes to `../wwwroot` relative to the client.
+Run `python3 eng/verify.py quick client` for the locked npm install, React DOM tests, TypeScript check and Vite build in `src/MiniBus.Tooling.Web/ClientApp`. The bundle goes to `../wwwroot` relative to the client.
 
 Run the Release package job from the repository root with Git, Python 3, Bash, Node.js 24 on `PATH` and a stable .NET 10 SDK. The check selects the latest installed .NET 10 feature band in its temporary copy and prints both versions.
 

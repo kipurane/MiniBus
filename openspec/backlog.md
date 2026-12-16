@@ -130,7 +130,7 @@ The first tooling increment should harden a shared model before investing heavil
 - [x] Add safe SQL outbox operations for bounded drain and retry-oriented troubleshooting over the existing `SqlMiniBusOutboxDispatcher`.
 - [x] Add CLI inventory and bounded DLQ metadata peek in the [open inspection change](changes/add-service-bus-inspection/proposal.md).
 - [x] [Verify broker diagnostics through the public CLI](changes/harden-broker-diagnostics/tasks.md#verification). Cover broker-only and missing settings, absent counts versus reported zero, wrapped SDK errors and correlation/type fallbacks. Keep peek output bounded, asynchronous and metadata-only.
-- [ ] Prevent stale responses in the web client and use the full inbox key. Test rapid view changes, competing timeline queries and identical message IDs at two endpoints.
+- [x] [Prevent stale responses in the web client and use the full inbox key](changes/keep-tooling-results-current/tasks.md#verification). Test rapid view changes, competing timeline queries and identical message IDs at two endpoints.
 - [ ] [Peek at one dead-letter queue beside a SQL timeline](changes/inspect-dead-letters-in-browser/proposal.md) after the CLI diagnostics and stale-response fixes above. Highlight correlation matches in a bounded, read-only metadata sample so developers can investigate a dispatched message with no downstream result.
 - [ ] Decide the first structured log source for local tooling, such as JSON log files, OpenTelemetry collector output, or a MiniBus-native audit/event store.
 - [x] Add a CLI console app over the shared tooling core for local troubleshooting, scripts, and CI diagnostics.

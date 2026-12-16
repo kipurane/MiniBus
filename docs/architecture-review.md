@@ -19,7 +19,9 @@ Two medium-impact issues also have fixes. The processor validates [inbox and out
 
 **Before deploying**, stop old dispatchers and apply the [SQL upgrade scripts](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md#retries-and-quarantine) in order. Monitor quarantined rows and size leases for slow batches. A crash after broker acceptance can still cause duplicate delivery. Test idempotency, settlement failure and subscriber isolation in your own topology. The [live Azure suite](https://github.com/kipurane/MiniBus/blob/main/tests/MiniBus.AzureServiceBus.IntegrationTests/README.md) requires explicit opt-in.
 
-**Still open.** Rapid view changes can leave stale SQL results in the browser. Confirm uncertain results with the [CLI](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md). [Startup validation](../src/MiniBus.AzureFunctions/README.md#validate-endpoint-configuration-at-startup) is available. Better dispatcher health reporting remains on the [backlog](../openspec/backlog.md).
+**Browser results.** [Tooling Web](../src/MiniBus.Tooling.Web/README.md) now ignores superseded list and timeline responses and distinguishes inbox rows by endpoint and message ID. See the [regression tests](../src/MiniBus.Tooling.Web/ClientApp/src/App.test.tsx).
+
+[Startup validation](../src/MiniBus.AzureFunctions/README.md#validate-endpoint-configuration-at-startup) is available. Better dispatcher health reporting remains on the [backlog](../openspec/backlog.md).
 
 ## Original findings from 12 December 2026
 

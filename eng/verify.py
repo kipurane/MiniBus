@@ -97,6 +97,7 @@ def quick_checks(env, part=None, check_emulator_skips=False, target=None):
             offline_tests(run, evidence, selection)
         if part != "solution":
             run("Install client", "npm", "ci", cwd=CLIENT)
+            run("Test client", "npm", "test", cwd=CLIENT)
             run("Build client", "npm", "run", "build", cwd=CLIENT)
 
 

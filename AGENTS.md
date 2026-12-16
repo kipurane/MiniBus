@@ -8,10 +8,10 @@
 
 - `dotnet restore MiniBus.sln` restores solution dependencies.
 - `dotnet build MiniBus.sln` builds the solution using the SDK selected by `global.json`.
-- Use the [shared verification command](README.md#verification-command) from the repository root. Run `python3 eng/verify.py quick` for infrastructure-free checks. Use `quick solution` for .NET and runner checks or `quick client` for the locked npm install and TypeScript/Vite build.
+- Use the [shared verification command](README.md#verification-command) from the repository root. Run `python3 eng/verify.py quick` for infrastructure-free checks. Use `quick solution` for .NET and runner checks or `quick client` for the locked npm install, React tests and TypeScript/Vite build.
 - Run `python3 eng/verify.py preflight` to inspect prerequisites. Check the reported blockers even when it exits zero. Occupied shared ports can still allow isolated runs.
 - Run `python3 eng/verify.py integration --solution` for the solution suite with local services. Add `--isolated` alongside active consumers. Use `python3 eng/verify.py aspire` for the isolated reference workflow.
-- For package, template or web build changes, include `python3 eng/verify.py release`. Use `python3 eng/verify.py audit` for dependency audits.
+- For package, template or web build changes outside `full`, run `python3 eng/verify.py quick && python3 eng/verify.py release` so a failed quick check stops packaging. Use `python3 eng/verify.py audit` for dependency audits.
 - For end-to-end verification, `python3 eng/verify.py full` runs preflight, quick, isolated integration, Aspire, release and audits serially. Live Azure remains a [separate opt-in](tests/MiniBus.AzureServiceBus.IntegrationTests/README.md).
 - `./eng/verify-templates.sh` verifies the project templates.
 - `ACCEPT_EULA=Y ASPIRE_CONTAINER_RUNTIME=podman dotnet run --project samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj` starts the local reference environment. See the sample README for prerequisites.
@@ -28,10 +28,10 @@ Consult `openspec/project.md` and the relevant capability specs in `openspec/spe
 
 Before implementation, trace configuration from launch through each consumer, including readiness probes, skip conditions and cleanup ownership.
 
-- Run focused checks during development. Review the diff before final verification, then run the applicable checks once. When using `full`, avoid repeating its stages separately. Serialize builds and tests that share output directories. After edits, rerun affected checks and distinguish final results from earlier evidence.
+- After editing tests, rerun the affected tests before broader verification. Review the diff before final verification, then run the applicable checks once. When using `full`, avoid repeating its stages separately. Serialize builds and tests that share output directories. After edits, rerun affected checks and distinguish final results from earlier evidence.
 - For verification changes, exercise isolation alongside existing services. Confirm owned resources are removed and existing services remain available. For process lifecycle changes, supplement mocks with real subprocess tests for failure, cancellation and cleanup.
 - Use a fresh directory for each run when setting [`MINIBUS_VERIFICATION_REPORT`](README.md#verification-reports). Record pass, failure and skip counts, filtered exclusions, blocked or unstarted checks and cleanup results. Capture console results for `quick`.
-- Track local and hosted evidence separately. For tasks requiring hosted CI or branch protection, record the run URL and revision or verify the applied rule before marking the corresponding task complete.
+- Track local and hosted evidence separately. After opening or updating a PR, follow checks for the pushed revision through completion and report any blocked or pending checks. For tasks requiring hosted CI or branch protection, record the run URL and revision or verify the applied rule before marking the corresponding task complete.
 
 Tests use xUnit and are organized by package. Name test classes after the component and test methods after the behavior and expected outcome, such as `Resolve_RejectsUnknownIdentity`. Add focused regression tests for changed behavior. Run a single project with `dotnet test tests/MiniBus.Core.Tests/MiniBus.Core.Tests.csproj`; run the solution suite for cross-package changes. Live Azure Service Bus tests require explicit opt-in and a dedicated namespace. See the test READMEs for infrastructure configuration.
 
