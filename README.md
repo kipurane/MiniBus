@@ -507,6 +507,8 @@ The web UI lists operational records, shows selected record details, and display
 
 MiniBus tracks [development and feature TODOs](openspec/backlog.md#remaining-feature-backlog), [performance work](openspec/backlog.md#throughput-and-operations) and [deferred ideas](openspec/backlog.md#deferred-feature-backlog) in OpenSpec.
 
+Use the [OpenSpec review checklist](openspec/review-checklist.md) to record evidence for each task and review coverage before archiving.
+
 Useful commands:
 
 ```bash

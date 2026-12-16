@@ -38,7 +38,7 @@ See [run isolation, summary and cancellation evidence](changes/consolidate-verif
 - [x] [Report unavailable emulator workflows as xUnit skips](changes/fix-emulator-test-skips/proposal.md). The [offline adapter check](../eng/test_emulator_skips.py) verifies all four skips and required CI rejection. [Local verification](changes/fix-emulator-test-skips/tasks.md#verification) covers selective skips, readiness failure and the running stack.
 - [x] [Verify clean and incremental Release packs in CI](../eng/verify-release.py). The [hosted job](https://github.com/kipurane/MiniBus/actions/runs/49092800542/job/151012923781) passed for the installed CLI, generated Function App, packaged assets and locked installs. See [timings and regression checks](changes/verify-release-packages/tasks.md#verification).
 - [x] [Run required local integration suites](../eng/test-integration.sh) with Podman readiness checks and [verified SQL Server, Azurite and emulator results](changes/run-local-integration-tests/tasks.md#verification).
-- [ ] Add an OpenSpec review checklist that asks reviewers to associate each completed task with the corresponding implementation, test, or verified artifact. Check coverage before marking tasks complete or archiving; keep the final assessment human-reviewed.
+- [x] Add an [OpenSpec review checklist](review-checklist.md) for task evidence, coverage checks before completion and archival, and a final human assessment. See [workflow verification](changes/add-review-checklist/tasks.md#verification).
 
 ### Core and processing architecture
 

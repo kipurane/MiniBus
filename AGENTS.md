@@ -43,4 +43,6 @@ Recent commits use short imperative subjects, sometimes with prefixes such as `f
 
 ## Configuration and OpenSpec
 
+Follow the [OpenSpec review checklist](openspec/review-checklist.md) before marking a task complete and before archiving. Record evidence by task ID and leave the final coverage assessment to a human reviewer.
+
 Keep credentials out of source control and test output. Use environment variables or local settings for connection strings. Check `openspec list` and `openspec status --change <name>` when working on a change, and keep its task checklist aligned with completed work.
