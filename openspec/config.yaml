@@ -2,6 +2,14 @@ schema: spec-driven
 githubCopilot:
   cloudAgent: false
 
+operations:
+  apply:
+    guidance:
+      - Before marking a task complete, use openspec/review-checklist.md to map its ID to evidence for every outcome.
+  archive:
+    guidance:
+      - Use openspec/review-checklist.md to recheck every completed task against the final revision and confirm a human reviewer assessed coverage before archiving.
+
 # Project context (optional)
 # This is shown to AI when creating artifacts.
 # Add your tech stack, conventions, style guides, domain knowledge, etc.
