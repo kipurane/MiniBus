@@ -1,3 +1,4 @@
+using Azure.Messaging.ServiceBus;
 using Azure;
 using MiniBus.Tooling.Cli;
 using MiniBus.Tooling.Core;
@@ -31,16 +32,18 @@ public sealed class MiniBusBrokerCliTests
 
     [Theory]
     [InlineData("broker queues", MiniBusBrokerCli.ManagementSetting)]
+    [InlineData("broker topics", MiniBusBrokerCli.ManagementSetting)]
+    [InlineData("broker subscriptions --topic orders", MiniBusBrokerCli.ManagementSetting)]
+    [InlineData("broker dlq peek --topic orders --subscription billing", MiniBusBrokerCli.PeekSetting)]
     [InlineData("broker dlq peek --queue billing", MiniBusBrokerCli.PeekSetting)]
     public async Task Run_MissingSettingReportsItsName(string args, string setting)
     {
-        var reader = new Reader();
+        using var error = new AsyncWriter();
+        var exit = await MiniBusToolingCliProgram.RunAsync(args.Split(' '), TextWriter.Null, error,
+            getSetting: key => key == setting ? null : "unexpected");
 
-        var result = await Run(args, reader, _ => null);
-
-        Assert.Equal(1, result.ExitCode);
-        Assert.Contains(setting, result.Error, StringComparison.Ordinal);
-        Assert.Null(reader.Destination);
+        Assert.Equal(1, exit);
+        Assert.Contains(setting, error.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -156,13 +159,59 @@ public sealed class MiniBusBrokerCliTests
         Assert.Contains("--limit", error.ToString(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(502, "Could not reach")]
+    [InlineData(503, "Could not reach")]
+    [InlineData(504, "Could not reach")]
+    [InlineData(404, "not found")]
+    [InlineData(403, "denied")]
+    [InlineData(501, "unavailable")]
+    [InlineData(0, "busy")]
+    public async Task Run_ClassifiesSdkFailuresWithoutLeakingDetails(int status, string expected)
+    {
+        var failure = status == 0
+            ? new ServiceBusException("private", ServiceBusFailureReason.ServiceBusy)
+            : new ServiceBusException(true, "private", innerException: new RequestFailedException(status, "private"));
+
+        var result = await Run("broker queues", new Reader { Failure = failure });
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Output);
+        Assert.Contains(expected, result.Error);
+        Assert.DoesNotContain("private", result.Error);
+    }
+
+    [Theory]
+    [InlineData("json")]
+    [InlineData("table")]
+    public async Task Run_EnforcesLimitEvenWhenReaderReturnsExtraMessages(string format)
+    {
+        var reader = new Reader { Messages = [new("first", null, default, 1, null), new("second", null, default, 2, null)] };
+        var result = await Run($"broker dlq peek --queue billing --limit 1 --format {format}", reader);
+
+        Assert.Contains("first", result.Output);
+        Assert.DoesNotContain("second", result.Output);
+    }
+
+    private sealed class AsyncWriter : StringWriter
+    {
+        public override void WriteLine(string? value) => throw new InvalidOperationException("Synchronous write");
+
+        public override async Task WriteLineAsync(ReadOnlyMemory<char> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            GetStringBuilder().AppendLine(buffer.ToString());
+        }
+    }
+
     private static async Task<(int ExitCode, string Output, string Error)> Run(
         string args, Reader reader, Func<string, string?>? settings = null)
     {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        var exitCode = await MiniBusBrokerCli.RunAsync(
-            MiniBusToolingCliParser.Parse(args.Split(' ')), output, error, default,
+        using var output = new AsyncWriter();
+        using var error = new AsyncWriter();
+        var exitCode = await MiniBusToolingCliProgram.RunAsync(
+            args.Split(' '), output, error, default,
             settings ?? (_ => "configured"), _ => reader, _ => reader);
         return (exitCode, output.ToString(), error.ToString());
     }

@@ -14,8 +14,10 @@ public static class ServiceBusInspectionDiagnostics
     public static string Describe(Exception exception) => exception switch
     {
         _ when IsUnsupported(exception) => "This Service Bus operation is unavailable.",
-        ServiceBusException { InnerException: RequestFailedException { Status: 401 or 403 } } =>
-            "Service Bus access was denied. Check the permissions for this command.",
+        ServiceBusException { Reason: ServiceBusFailureReason.ServiceBusy }
+            or RequestFailedException { Status: 429 } => "Service Bus is busy. Try again later.",
+        ServiceBusException { InnerException: RequestFailedException failure }
+            when failure.Status is 0 or 401 or 403 or 404 or 408 or 429 or 502 or 503 or 504 => Describe(failure),
         UnauthorizedAccessException or RequestFailedException { Status: 401 or 403 } =>
             "Service Bus access was denied. Check the permissions for this command.",
         ServiceBusException { Reason: ServiceBusFailureReason.MessagingEntityNotFound }

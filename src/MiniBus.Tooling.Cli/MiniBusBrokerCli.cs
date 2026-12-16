@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using MiniBus.Tooling.AzureServiceBus;
 using MiniBus.Tooling.Core;
 
@@ -18,7 +19,7 @@ internal static class MiniBusBrokerCli
     {
         if (!TryParse(command, out var request, out var usageError))
         {
-            error.WriteLine(usageError);
+            await error.WriteLineAsync(usageError.AsMemory(), cancellationToken).ConfigureAwait(false);
             return 1;
         }
 
@@ -26,7 +27,8 @@ internal static class MiniBusBrokerCli
         var connectionString = (getSetting ?? Environment.GetEnvironmentVariable)(setting);
         if (string.IsNullOrWhiteSpace(connectionString))
         {
-            error.WriteLine($"Set {setting} to use this Service Bus command.");
+            var diagnostic = $"Set {setting} to use this Service Bus command.";
+            await error.WriteLineAsync(diagnostic.AsMemory(), cancellationToken).ConfigureAwait(false);
             return 1;
         }
 
@@ -38,10 +40,11 @@ internal static class MiniBusBrokerCli
                 await using var lifetime = reader as IAsyncDisposable;
                 var messages = await reader.PeekAsync(request.Entity!, request.Topic, request.Limit, cancellationToken)
                     .ConfigureAwait(false);
-                WriteResults(messages, request.Json, output,
+                await WriteResultsAsync(messages.Take(request.Limit).ToArray(), request.Json, output,
                     ["MessageId", "CorrelationId", "EnqueuedUtc", "SequenceNumber", "MessageIdentity"],
                     message => [message.MessageId, message.CorrelationId ?? "", message.EnqueuedUtc.ToString("O"),
-                        message.SequenceNumber.ToString(CultureInfo.InvariantCulture), message.MessageIdentity ?? ""]);
+                        message.SequenceNumber.ToString(CultureInfo.InvariantCulture), message.MessageIdentity ?? ""],
+                    cancellationToken).ConfigureAwait(false);
             }
             else
             {
@@ -56,16 +59,19 @@ internal static class MiniBusBrokerCli
                 switch (request.Operation)
                 {
                     case "topics":
-                        WriteResults(entities, request.Json, output, ["Topic"], entity => [entity.Name]);
+                        await WriteResultsAsync(entities, request.Json, output, ["Topic"], entity => [entity.Name],
+                            cancellationToken).ConfigureAwait(false);
                         break;
                     case "subscriptions":
-                        WriteResults(entities, request.Json, output, ["Topic", "Subscription", "Active", "DeadLetter"],
+                        await WriteResultsAsync(entities, request.Json, output, ["Topic", "Subscription", "Active", "DeadLetter"],
                             entity => [entity.Topic ?? "", entity.Name, FormatCount(entity.ActiveMessageCount),
-                                FormatCount(entity.DeadLetterMessageCount)]);
+                                FormatCount(entity.DeadLetterMessageCount)],
+                            cancellationToken).ConfigureAwait(false);
                         break;
                     default:
-                        WriteResults(entities, request.Json, output, ["Queue", "Active", "DeadLetter"],
-                            entity => [entity.Name, FormatCount(entity.ActiveMessageCount), FormatCount(entity.DeadLetterMessageCount)]);
+                        await WriteResultsAsync(entities, request.Json, output, ["Queue", "Active", "DeadLetter"],
+                            entity => [entity.Name, FormatCount(entity.ActiveMessageCount), FormatCount(entity.DeadLetterMessageCount)],
+                            cancellationToken).ConfigureAwait(false);
                         break;
                 }
             }
@@ -74,7 +80,8 @@ internal static class MiniBusBrokerCli
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
-            error.WriteLine(ServiceBusInspectionDiagnostics.Describe(exception));
+            var diagnostic = ServiceBusInspectionDiagnostics.Describe(exception);
+            await error.WriteLineAsync(diagnostic.AsMemory(), cancellationToken).ConfigureAwait(false);
             return 1;
         }
     }
@@ -144,20 +151,25 @@ internal static class MiniBusBrokerCli
 
     private static string FormatCount(long? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "Unavailable";
 
-    private static void WriteResults<T>(
-        IReadOnlyList<T> records, bool json, TextWriter output, string[] headers, Func<T, string[]> toRow)
+    private static async Task WriteResultsAsync<T>(
+        IReadOnlyList<T> records, bool json, TextWriter output, string[] headers, Func<T, string[]> toRow,
+        CancellationToken cancellationToken)
     {
         if (json)
         {
-            MiniBusToolingCliApplication.WriteObject(records, output, json: true);
+            var data = JsonSerializer.Serialize(records, MiniBusToolingCliApplication.JsonOptions);
+            await output.WriteLineAsync(data.AsMemory(), cancellationToken).ConfigureAwait(false);
         }
         else if (records.Count == 0)
         {
-            output.WriteLine("No results.");
+            await output.WriteLineAsync("No results.".AsMemory(), cancellationToken).ConfigureAwait(false);
         }
         else
         {
-            MiniBusToolingCliApplication.WriteTable(output, headers, records.Select(toRow));
+            foreach (var line in MiniBusToolingCliApplication.FormatTable(headers, records.Select(toRow)))
+            {
+                await output.WriteLineAsync(line.AsMemory(), cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 

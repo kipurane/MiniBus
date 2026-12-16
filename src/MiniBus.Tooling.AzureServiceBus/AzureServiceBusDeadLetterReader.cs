@@ -26,13 +26,21 @@ public sealed class AzureServiceBusDeadLetterReader(ServiceBusClient client) : I
             : client.CreateReceiver(topic, entityName, options);
 
         var messages = await receiver.PeekMessagesAsync(limit, cancellationToken: cancellationToken).ConfigureAwait(false);
-        return messages.Select(message => new MiniBusDeadLetterMessage(
+        return messages.Take(limit).Select(message => new MiniBusDeadLetterMessage(
             message.MessageId,
-            message.CorrelationId,
+            NonBlank(message.CorrelationId) ?? Header(message, MiniBusHeaderNames.CorrelationId),
             message.EnqueuedTime,
             message.SequenceNumber,
-            message.ApplicationProperties.GetValueOrDefault(MiniBusHeaderNames.MessageType) as string)).ToArray();
+            Header(message, MiniBusHeaderNames.MessageType)
+                ?? NonBlank(message.Subject)
+                ?? Header(message, MiniBusHeaderNames.EnclosedMessageTypes)?
+                    .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault())).ToArray();
     }
+
+    private static string? Header(ServiceBusReceivedMessage message, string name) =>
+        NonBlank(message.ApplicationProperties.GetValueOrDefault(name) as string);
+
+    private static string? NonBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
     public ValueTask DisposeAsync() => _ownsClient ? client.DisposeAsync() : ValueTask.CompletedTask;
 }

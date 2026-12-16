@@ -27,6 +27,8 @@ minibus broker dlq peek --queue billing-queue --limit 10
 minibus broker dlq peek --topic domain-events --subscription billing --format json
 ```
 
-The local Billing emulator was verified to enumerate all three entity types, return queue and subscription counts, and peek queue and subscription DLQs. Broker counts are snapshots. When runtime counts are unsupported, the CLI displays `Unavailable` in tables and `null` in JSON. Successful empty queries display `No results.` or `[]`.
+The local Billing emulator was verified to enumerate all three entity types, and peek queue and subscription DLQs. Broker counts are snapshots. The local emulator can omit individual active and dead-letter counts even when it supplies a total. A reported zero displays as `0`. For each omitted or unsupported count, the CLI displays `Unavailable` in tables and `null` in JSON. Successful empty queries display `No results.` or `[]`.
 
-Peek returns up to 20 messages by default and accepts limits from 1 to 100. It shows message ID, correlation ID, enqueue time, sequence number, and MiniBus message identity when available. Peek leaves messages in the DLQ and omits payloads, application properties outside the selected metadata, claim-check references, and free-form dead-letter diagnostics.
+Peek returns up to 20 messages by default and accepts limits from 1 to 100. It shows message ID, correlation ID, enqueue time, sequence number, and MiniBus message identity when available. If broker correlation is blank, peek uses `MiniBus.CorrelationId`. For identity it checks `MiniBus.MessageType`, the broker subject, then the first nonempty semicolon-separated entry in `MiniBus.EnclosedMessageTypes`.
+
+Peek leaves messages in the DLQ and omits payloads, application properties outside the selected metadata, claim-check references, and free-form dead-letter diagnostics.
