@@ -23,6 +23,35 @@ public sealed class DeadLetterReaderTests
         Assert.True(client.Receiver.Disposed);
     }
 
+    [Theory]
+    [InlineData("broker", "primary", "subject", "broker", "primary")]
+    [InlineData(null, null, "subject", "header", "subject")]
+    [InlineData(" ", " ", null, "header", "first")]
+    public async Task Peek_ResolvesOnlySelectedMetadata(
+        string? correlation, string? type, string? subject, string expectedCorrelation, string expectedType)
+    {
+        var client = new Client();
+        var properties = new Dictionary<string, object>
+        {
+            [MiniBusHeaderNames.CorrelationId] = "header",
+            [MiniBusHeaderNames.EnclosedMessageTypes] = "; first ; private",
+            ["other"] = "private"
+        };
+        if (type is not null)
+        {
+            properties[MiniBusHeaderNames.MessageType] = type;
+        }
+
+        client.Receiver.Message = ServiceBusModelFactory.ServiceBusReceivedMessage(
+            correlationId: correlation, subject: subject, properties: properties);
+        await using var reader = new AzureServiceBusDeadLetterReader(client);
+
+        var message = Assert.Single(await reader.PeekAsync("billing", null, 1));
+
+        Assert.Equal(expectedCorrelation, message.CorrelationId);
+        Assert.Equal(expectedType, message.MessageIdentity);
+    }
+
     private sealed class Client : ServiceBusClient
     {
         public Receiver Receiver { get; } = new();
@@ -48,13 +77,15 @@ public sealed class DeadLetterReaderTests
 
         public (int Limit, CancellationToken Token) PeekRequest { get; private set; }
 
+        public ServiceBusReceivedMessage? Message { get; set; }
+
         public bool Disposed { get; private set; }
 
         public override Task<IReadOnlyList<ServiceBusReceivedMessage>> PeekMessagesAsync(
             int maxMessages, long? fromSequenceNumber = null, CancellationToken cancellationToken = default)
         {
             PeekRequest = (maxMessages, cancellationToken);
-            var message = ServiceBusModelFactory.ServiceBusReceivedMessage(
+            var message = Message ?? ServiceBusModelFactory.ServiceBusReceivedMessage(
                 body: BinaryData.FromString("private payload"),
                 messageId: "m1",
                 correlationId: "c1",

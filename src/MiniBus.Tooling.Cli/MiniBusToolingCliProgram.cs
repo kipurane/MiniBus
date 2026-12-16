@@ -10,7 +10,17 @@ public static class MiniBusToolingCliProgram
         TextWriter output,
         TextWriter error,
         CancellationToken cancellationToken = default,
-        Func<string, string?>? getSetting = null)
+        Func<string, string?>? getSetting = null) =>
+        RunAsync(args, output, error, cancellationToken, getSetting, null, null);
+
+    public static Task<int> RunAsync(
+        string[] args,
+        TextWriter output,
+        TextWriter error,
+        CancellationToken cancellationToken,
+        Func<string, string?>? getSetting,
+        Func<string, IMiniBusBrokerInventoryReader>? createInventory,
+        Func<string, IMiniBusDeadLetterReader>? createPeekReader)
     {
         var parsed = MiniBusToolingCliParser.Parse(args);
 
@@ -22,7 +32,8 @@ public static class MiniBusToolingCliProgram
 
         if (string.Equals(parsed.Arguments.FirstOrDefault(), "broker", StringComparison.OrdinalIgnoreCase))
         {
-            return MiniBusBrokerCli.RunAsync(parsed, output, error, cancellationToken);
+            return MiniBusBrokerCli.RunAsync(parsed, output, error, cancellationToken,
+                getSetting, createInventory, createPeekReader);
         }
 
         if (parsed.Options.ContainsKey("connection-string"))

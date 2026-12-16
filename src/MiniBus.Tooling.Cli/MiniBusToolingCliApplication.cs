@@ -8,7 +8,7 @@ public sealed class MiniBusToolingCliApplication
 {
     private const int TableCellMaxLength = 120;
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true
     };
@@ -312,12 +312,22 @@ public sealed class MiniBusToolingCliApplication
         IReadOnlyList<string> headers,
         IEnumerable<IReadOnlyList<string>> rows)
     {
+        foreach (var line in FormatTable(headers, rows))
+        {
+            output.WriteLine(line);
+        }
+    }
+
+    internal static IEnumerable<string> FormatTable(
+        IReadOnlyList<string> headers,
+        IEnumerable<IReadOnlyList<string>> rows)
+    {
         var sanitizedHeaders = headers.Select(SanitizeTableCell).ToArray();
-        output.WriteLine(string.Join(" | ", sanitizedHeaders));
-        output.WriteLine(string.Join("-|-", sanitizedHeaders.Select(header => new string('-', Math.Max(3, header.Length)))));
+        yield return string.Join(" | ", sanitizedHeaders);
+        yield return string.Join("-|-", sanitizedHeaders.Select(header => new string('-', Math.Max(3, header.Length))));
         foreach (var row in rows)
         {
-            output.WriteLine(string.Join(" | ", row.Select(SanitizeTableCell)));
+            yield return string.Join(" | ", row.Select(SanitizeTableCell));
         }
     }
 
