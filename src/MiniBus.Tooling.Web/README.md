@@ -4,6 +4,8 @@ Read-only browser tooling for local MiniBus operational troubleshooting.
 
 `MiniBus.Tooling.Web` packages an ASP.NET Core Minimal API and a React/TypeScript UI in one web app. The first slice is intentionally read-only: it lists inbox, outbox, and saga records, shows record details, and renders best-effort message or correlation timelines from configured tooling providers.
 
+Switching lists clears the rows and selected detail immediately. Inbox rows distinguish endpoints even when the message ID is the same. The timeline follows the latest submitted correlation ID independently of list navigation. Submitting a new search clears the previous result.
+
 ## Configuration
 
 The API denies anonymous requests by default. For direct local development, set `MiniBus__Tooling__AllowLocalAccess=true` and bind to loopback. This allows requests from the local machine with a localhost or loopback host and no forwarding headers. Keep this setting disabled behind a reverse proxy or on shared machines.

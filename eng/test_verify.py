@@ -47,7 +47,7 @@ class VerificationTests(unittest.TestCase):
             (python, "eng/run-integration.py", "--offline-filter"),
             ("dotnet", "test", "MiniBus.sln", "--no-build", "-m:1", "--filter", "offline filter",
              "--", "RunConfiguration.TreatNoTestsAsError=true"),
-            ("npm", "ci"), ("npm", "run", "build"),
+            ("npm", "ci"), ("npm", "test"), ("npm", "run", "build"),
             ("./eng/test-integration.sh", "--isolated"),
             (python, "eng/verify_aspire.py"),
             (python, "eng/verify-release.py"),
@@ -61,7 +61,7 @@ class VerificationTests(unittest.TestCase):
 
     def test_ci_selections(self):
         verify.main(["quick", "client"])
-        self.assertEqual(self.commands(), [("npm", "ci"), ("npm", "run", "build")])
+        self.assertEqual(self.commands(), [("npm", "ci"), ("npm", "test"), ("npm", "run", "build")])
         self.assertEqual(self.run.call_args.kwargs["cwd"], verify.CLIENT)
         self.run.reset_mock()
         verify.main(["quick", "solution", "--check-emulator-skips"])
