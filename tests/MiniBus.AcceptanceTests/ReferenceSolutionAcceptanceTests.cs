@@ -331,6 +331,20 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
     }
 
     [SqlServerFact]
+    public async Task Tier2_ContractCompatibility_ReplaysLegacyOutboxRow()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        await ContractCompatibilityTests.VerifyOutboxAsync(database);
+    }
+
+    [SqlServerFact]
+    public async Task Tier2_ContractCompatibility_ResumesLegacySaga()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        await ContractCompatibilityTests.VerifySagaAsync(database);
+    }
+
+    [SqlServerFact]
     public async Task Tier2_OutgoingMessageMetadata_ClaimCheckedRetryPreservesSiblingIdentityOnSqlReplay()
     {
         await using var database = await _fixture.CreateDatabaseAsync();
