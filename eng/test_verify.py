@@ -11,9 +11,65 @@ from pathlib import Path
 import subprocess
 import signal
 import unittest
+import zipfile
 from unittest.mock import patch
 
 import verify
+import verify_harness_consumer as harness
+
+
+class HarnessConsumerTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def test_selects_one_packaged_redelivery_example(self):
+        package = self.root / "example.nupkg"
+        heading = "# Harness\n## Redeliver a committed message\n"
+        example = "```csharp\nexample\n```\n"
+        for count in (0, 1, 2):
+            with self.subTest(count=count):
+                with zipfile.ZipFile(package, "w") as archive:
+                    archive.writestr("README.md", heading + example * count + "## Other\n" + example)
+                if count == 1:
+                    self.assertEqual(harness.read_example(package), "example\n")
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "one redelivery example"):
+                        harness.read_example(package)
+
+    def test_requires_exactly_one_passing_example(self):
+        trx = self.root / "result.trx"
+        row = f'<UnitTestResult testName="{harness.EXAMPLE}" outcome="Passed"/>'
+        for result in ("", row * 2, row.replace("Passed", "NotExecuted"), row.replace("Passed", "Failed"),
+                       row.replace(harness.EXAMPLE, "OtherTest")):
+            with self.subTest(result=result):
+                trx.write_text(f"<Results>{result}</Results>")
+                with self.assertRaisesRegex(RuntimeError, "pass once"):
+                    harness.check_result(trx)
+
+    def test_cached_archives_cannot_mask_missing_or_different_dependencies(self):
+        packages = self.root / "feed"
+        cache = self.root / "cache"
+        packages.mkdir()
+        (self.root / "obj").mkdir()
+        assets = self.root / "obj/project.assets.json"
+        libraries = {}
+        for name in (harness.HARNESS, "MiniBus.AzureFunctions", "MiniBus.AzureServiceBus", "MiniBus.Core"):
+            filename = f"{name}.1.0.0.nupkg"
+            libraries[f"{name}/1.0.0"] = dict(type="package", path=name)
+            (cache / name).mkdir(parents=True)
+            (cache / name / filename.lower()).write_bytes(b"local")
+            (packages / filename).write_bytes(b"local")
+        assets.write_text(json.dumps(dict(libraries=libraries)))
+        harness.check_restore(self.root, packages, "1.0.0", cache)
+        (packages / "MiniBus.Core.1.0.0.nupkg").write_bytes(b"different")
+        with self.assertRaisesRegex(RuntimeError, "restore the local MiniBus.Core"):
+            harness.check_restore(self.root, packages, "1.0.0", cache)
+        del libraries["MiniBus.Core/1.0.0"]
+        assets.write_text(json.dumps(dict(libraries=libraries)))
+        with self.assertRaisesRegex(RuntimeError, "reference MiniBus.Core"):
+            harness.check_restore(self.root, packages, "1.0.0", cache)
 
 
 class VerificationTests(unittest.TestCase):

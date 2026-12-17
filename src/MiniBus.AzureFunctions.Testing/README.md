@@ -37,11 +37,13 @@ public class DeliveryTests
 
         var message = harness.CreateMessage(new Start("A"));
         await harness.DeliverAsync(message);
-        await harness.DeliverAsync(message);
-
+        Assert.Single(harness.Broker.Settlements);
         var sent = Assert.Single(harness.Broker.Dispatches);
         Assert.Null(sent.Failure);
         Assert.Equal("A", harness.ReadBody<Finished>(sent.Message).Key);
+
+        await harness.DeliverAsync(message);
+        Assert.Same(sent, Assert.Single(harness.Broker.Dispatches));
         Assert.Equal(2, harness.Broker.Settlements.Count);
         Assert.All(harness.Broker.Settlements, attempt =>
         {
