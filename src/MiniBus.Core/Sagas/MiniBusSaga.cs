@@ -39,7 +39,8 @@ public abstract class MiniBusSaga<TData>
             throw new ArgumentOutOfRangeException(nameof(delay), delay, "Saga timeout delay cannot be negative.");
         }
 
-        return RequestTimeout(timeout, DateTimeOffset.UtcNow.Add(delay), context, cancellationToken);
+        ArgumentNullException.ThrowIfNull(context);
+        return RequestTimeout(timeout, context.Clock.GetUtcNow().Add(delay), context, cancellationToken);
     }
 
     protected internal void AttachData(TData data)

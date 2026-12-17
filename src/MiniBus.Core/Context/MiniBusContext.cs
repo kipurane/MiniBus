@@ -4,6 +4,8 @@ namespace MiniBus.Core.Context;
 
 public abstract class MiniBusContext
 {
+    public virtual TimeProvider Clock => TimeProvider.System;
+
     public abstract string EndpointName { get; }
 
     public abstract string MessageId { get; }

@@ -11,7 +11,7 @@ Use this package for direct application handler tests:
 - Outgoing send, publish, and schedule assertions.
 - Header, endpoint, message id, correlation id, and causation id expectations.
 
-Use the runtime package test suites or application integration tests when you need to verify processor behavior, Azure Functions settlement, Azure Service Bus dispatch, SQL persistence, Azure Storage payloads, OpenTelemetry listeners, or live infrastructure.
+Use [MiniBus.AzureFunctions.Testing](https://github.com/kipurane/MiniBus/tree/main/src/MiniBus.AzureFunctions.Testing) for processor scenarios with recorded settlement and manual time. Use integration tests to verify Azure Service Bus dispatch, SQL persistence, Azure Storage payloads, OpenTelemetry listeners, or live infrastructure.
 
 ## Handler example
 

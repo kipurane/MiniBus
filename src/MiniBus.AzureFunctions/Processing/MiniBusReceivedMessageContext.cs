@@ -24,6 +24,7 @@ internal sealed class MiniBusReceivedMessageContext : MiniBusContext
         IServiceProvider serviceProvider,
         MiniBusOutboxOperationCollector? outboxCollector = null)
     {
+        Clock = options.Clock;
         EndpointName = options.EndpointName;
         _sensitiveHeaders = options.SensitiveHeaders;
         MessageId = messageId;
@@ -33,6 +34,8 @@ internal sealed class MiniBusReceivedMessageContext : MiniBusContext
         _serviceProvider = serviceProvider;
         _outboxCollector = outboxCollector;
     }
+
+    public override TimeProvider Clock { get; }
 
     public override string EndpointName { get; }
 

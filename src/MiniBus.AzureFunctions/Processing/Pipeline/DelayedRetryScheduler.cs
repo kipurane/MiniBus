@@ -22,7 +22,7 @@ internal sealed class DelayedRetryScheduler
 
         var messageType = context.MessageType
             ?? throw new InvalidOperationException("A delayed retry requires a resolved message type.");
-        var dueTime = DateTimeOffset.UtcNow.Add(decision.Delay ?? TimeSpan.Zero);
+        var dueTime = context.Options.Clock.GetUtcNow().Add(decision.Delay ?? TimeSpan.Zero);
 
         await scheduler
             .ScheduleRetryAsync(context.Message, messageType, dueTime, context.Headers, cancellationToken)
