@@ -1,8 +1,10 @@
+using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.DependencyInjection;
 using MiniBus.AzureFunctions.Testing;
 using MiniBus.Core.Context;
 using MiniBus.Core.Contracts;
 using MiniBus.Core.Handlers;
+using MiniBus.Core.Recoverability;
 using MiniBus.Core.Sagas;
 
 namespace MiniBus.AzureFunctions.Tests;
@@ -39,6 +41,25 @@ public sealed class ProcessorHarnessTests
     }
 
     [Fact]
+    public async Task RawEnvelopeWithoutId_RedeliveryUsesOneIdentityPerEnvelope()
+    {
+        await using var harness = CreateHarness(true);
+        var template = harness.CreateMessage(new Start("A"));
+        ServiceBusMessage CreateEnvelope() => new(template.Body) { Subject = template.Subject };
+        var first = CreateEnvelope();
+        await harness.DeliverAsync(first);
+        await harness.DeliverAsync(first);
+        Assert.Single(harness.Broker.Dispatches);
+        await harness.DeliverAsync(CreateEnvelope());
+        Assert.Equal(2, harness.Broker.Dispatches.Count);
+        var ids = harness.Broker.Settlements.Select(s => s.Message.MessageId).ToArray();
+        Assert.True(string.IsNullOrEmpty(first.MessageId));
+        Assert.False(string.IsNullOrEmpty(ids[0]));
+        Assert.Equal(ids[0], ids[1]);
+        Assert.NotEqual(ids[0], ids[2]);
+    }
+
+    [Fact]
     public async Task FailedDispatch_SchedulesReplayAndCommitsOriginalIdentityOnlyOnSuccess()
     {
         await using var harness = CreateHarness(true, retry: true);
@@ -55,6 +76,8 @@ public sealed class ProcessorHarnessTests
         Assert.NotEqual(message.MessageId, retry.Message.MessageId);
         harness.Advance(TimeSpan.FromMinutes(1));
         await harness.DeliverAsync(retry.Message);
+        Assert.Equal(3, harness.Broker.Dispatches.Count);
+        Assert.Equal(retry.Message.MessageId, harness.Broker.Settlements[1].Message.MessageId);
         await harness.DeliverAsync(message);
         Assert.Equal(3, harness.Broker.Dispatches.Count);
         Assert.Null(harness.Broker.Dispatches[2].Failure);
@@ -108,12 +131,56 @@ public sealed class ProcessorHarnessTests
     [Fact]
     public async Task ExhaustedFailure_RecordsDeadLetterDetails()
     {
-        await using var harness = CreateHarness(false);
-        harness.Broker.FailNext(BrokerOperation.Send, new TimeoutException("send failed"));
+        await using var harness = CreateHarness(true, retry: true);
+        harness.Broker.FailNext(BrokerOperation.Send, new TimeoutException("first failure"));
+        harness.Broker.FailNext(BrokerOperation.Send, new TimeoutException("retry failed"));
         await harness.DeliverAsync(harness.CreateMessage(new Start("A")));
-        var settlement = Assert.Single(harness.Broker.Settlements);
-        Assert.NotEmpty(settlement.DeadLetterReason!);
-        Assert.Contains("send failed", settlement.Description);
+        Assert.Null(Assert.Single(harness.Broker.Settlements).DeadLetterReason);
+        var retry = harness.Broker.Dispatches[1];
+        harness.Advance(TimeSpan.FromMinutes(1));
+        await harness.DeliverAsync(retry.Message);
+
+        Assert.Equal(3, harness.Broker.Dispatches.Count);
+        Assert.Equal(2, harness.Broker.Settlements.Count);
+        var settlement = harness.Broker.Settlements[1];
+        Assert.Equal(retry.Message.MessageId, settlement.Message.MessageId);
+        Assert.Null(settlement.Failure);
+        Assert.Equal(RecoverabilityDecisionMaker.RetriesExhaustedDeadLetterReason, settlement.DeadLetterReason);
+        Assert.Contains("retry failed", settlement.Description);
+    }
+
+    [Fact]
+    public async Task ImmediateRetryBudget_ResetsWhenScenarioClockReachesWindow()
+    {
+        var window = TimeSpan.FromDays(1);
+        await using var harness = new ProcessorHarness(scenario =>
+        {
+            scenario.Services.AddScoped<IHandleMessages<Start>, Handler>();
+            scenario.Routes.MapEvent<Finished>("events");
+            scenario.ConfigureProcessor = options =>
+            {
+                options.Recoverability.ImmediateRetries = 1;
+                options.Recoverability.ImmediateRetryBudget = new ImmediateRetryBudget(1, window, options.Clock);
+            };
+        });
+
+        async Task FailFirstSend()
+        {
+            harness.Broker.FailNext(BrokerOperation.Send, new TimeoutException());
+            await harness.DeliverAsync(harness.CreateMessage(new Start("A")));
+        }
+
+        await FailFirstSend();
+        harness.Advance(window - TimeSpan.FromTicks(1));
+        await FailFirstSend();
+        harness.Advance(TimeSpan.FromTicks(1));
+        await FailFirstSend();
+
+        Assert.Equal(5, harness.Broker.Dispatches.Count);
+        Assert.Collection(harness.Broker.Settlements,
+            first => Assert.Null(first.DeadLetterReason),
+            second => Assert.Equal(RecoverabilityDecisionMaker.RetriesExhaustedDeadLetterReason, second.DeadLetterReason),
+            third => Assert.Null(third.DeadLetterReason));
     }
 
     [Theory]

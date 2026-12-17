@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.DependencyInjection;
 using MiniBus.AzureFunctions.DependencyInjection;
@@ -27,6 +28,10 @@ public sealed class ProcessorHarness : IAsyncDisposable
 {
     private readonly ServiceProvider _provider;
     private readonly ScenarioClock _clock;
+    private readonly ConditionalWeakTable<ServiceBusMessage, string> _generatedIds = new();
+    private readonly Func<AzureServiceBusMessageFactory> _messageFactory;
+    private readonly Func<IMessageSerializer> _serializer;
+    private readonly Func<MiniBusProcessor> _processor;
 
     public ProcessorHarness(Action<ProcessorScenario> configure)
     {
@@ -66,6 +71,10 @@ public sealed class ProcessorHarness : IAsyncDisposable
             options.Audit.UtcNowProvider = _clock.GetUtcNow;
         });
         _provider = services.BuildServiceProvider(validateScopes: true);
+        // Keep the provider disposable even if a user registration fails on first resolution.
+        _messageFactory = _provider.GetRequiredService<AzureServiceBusMessageFactory>;
+        _serializer = _provider.GetRequiredService<IMessageSerializer>;
+        _processor = _provider.GetRequiredService<MiniBusProcessor>;
     }
 
     public RecordingBroker Broker { get; } = new();
@@ -76,14 +85,13 @@ public sealed class ProcessorHarness : IAsyncDisposable
     public ServiceBusMessage CreateMessage(IMessage message, IReadOnlyDictionary<string, string>? headers = null)
     {
         ArgumentNullException.ThrowIfNull(message);
-        return _provider.GetRequiredService<AzureServiceBusMessageFactory>()
-            .CreateMessage(message, message.GetType(), headers);
+        return _messageFactory().CreateMessage(message, message.GetType(), headers);
     }
 
     public T ReadBody<T>(ServiceBusMessage message) where T : IMessage
     {
         ArgumentNullException.ThrowIfNull(message);
-        return (T)_provider.GetRequiredService<IMessageSerializer>().Deserialize(message.Body, typeof(T));
+        return (T)_serializer().Deserialize(message.Body, typeof(T));
     }
 
     public Task DeliverAsync(ServiceBusMessage message, CancellationToken cancellationToken = default)
@@ -92,23 +100,32 @@ public sealed class ProcessorHarness : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var received = ServiceBusModelFactory.ServiceBusReceivedMessage(
             body: message.Body,
-            messageId: message.MessageId,
+            messageId: string.IsNullOrWhiteSpace(message.MessageId)
+                ? _generatedIds.GetValue(message, static _ => Guid.NewGuid().ToString("N"))
+                : message.MessageId,
             correlationId: message.CorrelationId,
             subject: message.Subject,
             contentType: message.ContentType,
             properties: new Dictionary<string, object>(message.ApplicationProperties));
-        return _provider.GetRequiredService<MiniBusProcessor>().ProcessAsync(received, Broker, cancellationToken);
+        return _processor().ProcessAsync(received, Broker, cancellationToken);
     }
 
     public ValueTask DisposeAsync() => _provider.DisposeAsync();
 
-    private sealed class ScenarioClock(DateTimeOffset start) : TimeProvider
+    private sealed class ScenarioClock : TimeProvider
     {
-        private DateTimeOffset _now = start.ToUniversalTime();
+        private readonly DateTimeOffset _start;
+        private DateTimeOffset _now;
+
+        public ScenarioClock(DateTimeOffset start)
+        {
+            _start = start.ToUniversalTime();
+            _now = _start;
+        }
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
-        public override long GetTimestamp() => (_now - start).Ticks;
+        public override long GetTimestamp() => (_now - _start).Ticks;
 
         public override DateTimeOffset GetUtcNow() => _now;
 
