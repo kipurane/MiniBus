@@ -7,6 +7,7 @@ import {
   SagaRecord,
   ToolingRecord
 } from "./api";
+import { DeadLetterSample } from "./DeadLetterSample";
 import "./styles.css";
 
 type ViewName = "inbox" | "outbox" | "sagas";
@@ -16,6 +17,7 @@ const views: ViewName[] = ["inbox", "outbox", "sagas"];
 export function App() {
   const [view, setView] = useState<ViewName>("inbox");
   const [timelineQuery, setTimelineQuery] = useState("");
+  const [correlation, setCorrelation] = useState("");
   const [timeline, setTimeline] = useState<MessageTimeline | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,6 +33,7 @@ export function App() {
     }
 
     const request = ++latestSearch.current;
+    setCorrelation(query);
     setTimeline(null);
     setError(null);
     try {
@@ -83,7 +86,10 @@ export function App() {
         {error && <div className="notice">{error}</div>}
 
         <RecordList key={view} view={view} title={title} />
-        {timeline && <TimelineView timeline={timeline} />}
+        <div className="comparison">
+          {timeline && <TimelineView timeline={timeline} />}
+          <DeadLetterSample key={correlation} correlation={correlation} />
+        </div>
       </section>
     </main>
   );

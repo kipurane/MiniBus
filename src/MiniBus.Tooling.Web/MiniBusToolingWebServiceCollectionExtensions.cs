@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using MiniBus.Tooling.AzureServiceBus;
 using MiniBus.Tooling.Core;
 using MiniBus.Tooling.Sql;
 
@@ -12,6 +13,12 @@ public static class MiniBusToolingWebServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
+
+        var broker = configuration["MiniBus:Tooling:ServiceBus:ConnectionString"];
+        if (!string.IsNullOrWhiteSpace(broker))
+        {
+            services.TryAddSingleton<IMiniBusDeadLetterReader>(_ => new AzureServiceBusDeadLetterReader(broker));
+        }
 
         var options = new MiniBusToolingWebOptions();
         configuration.GetSection("MiniBus:Tooling:Sql").Bind(options);

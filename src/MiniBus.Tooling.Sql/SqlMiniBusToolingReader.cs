@@ -467,7 +467,7 @@ public sealed class SqlMiniBusToolingReader :
             new MiniBusTimelineSourceAvailability(MiniBusTimelineSource.Inbox, true),
             new MiniBusTimelineSourceAvailability(MiniBusTimelineSource.Outbox, true),
             new MiniBusTimelineSourceAvailability(MiniBusTimelineSource.Saga, true),
-            new MiniBusTimelineSourceAvailability(MiniBusTimelineSource.Broker, false, "Azure Service Bus tooling provider is not configured."),
+            new MiniBusTimelineSourceAvailability(MiniBusTimelineSource.Broker, false, "Broker history is unavailable in SQL timelines."),
             new MiniBusTimelineSourceAvailability(MiniBusTimelineSource.Logs, false, "Structured log tooling provider is not configured."),
             new MiniBusTimelineSourceAvailability(MiniBusTimelineSource.Traces, false, "Trace tooling provider is not configured."),
             new MiniBusTimelineSourceAvailability(MiniBusTimelineSource.Audit, false, "Audit tooling provider is not configured."),

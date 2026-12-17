@@ -27,7 +27,18 @@ For shared use, embed the endpoints in an HTTPS host that authenticates users be
 
 Connection strings and credentials remain application-owned. The web app does not print them in API responses or UI output.
 
-## API
+## Dead-letter samples
+
+Set `MiniBus__Tooling__ServiceBus__ConnectionString` on the server to enable peeks. Use a Listen credential scoped to the destinations operators may inspect. Anyone with access to the tooling API can peek there. Keep credentials out of URLs and the browser. Omitting the setting disables peeks. SQL and Service Bus can each run independently.
+
+Submit a correlation ID with **Timeline**, select a queue or a topic and subscription, then choose **Peek**. Only exact, nonempty matches for the submitted ID are highlighted. Changing that ID resets the form. You can also peek without SQL. A peek samples up to 20 messages by default (1–100) without locking or settling them. Repeating it can show the same messages. An empty sample or missing match cannot establish delivery or rule out other dead letters. SQL history stays separate.
+
+- `GET /api/tooling/dead-letters?queue=billing-queue&limit=20`
+- `GET /api/tooling/dead-letters?topic=domain-events&subscription=inventory`
+
+Each row contains message ID, optional correlation ID, enqueue time, sequence number (decimal text for full precision) and optional message identity. Invalid queries return 400. Missing configuration and broker failures return 503 with a sanitized explanation.
+
+## SQL API
 
 The read-only API lives under `/api/tooling`:
 

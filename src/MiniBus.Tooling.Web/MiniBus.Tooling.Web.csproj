@@ -16,6 +16,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <ProjectReference Include="../MiniBus.Tooling.AzureServiceBus/MiniBus.Tooling.AzureServiceBus.csproj" />
         <ProjectReference Include="../MiniBus.Tooling.Core/MiniBus.Tooling.Core.csproj" />
         <ProjectReference Include="../MiniBus.Tooling.Sql/MiniBus.Tooling.Sql.csproj" />
     </ItemGroup>

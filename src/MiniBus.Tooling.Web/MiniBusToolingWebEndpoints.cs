@@ -1,3 +1,5 @@
+using System.Globalization;
+using MiniBus.Tooling.AzureServiceBus;
 using MiniBus.Tooling.Core;
 using Microsoft.AspNetCore.Mvc;
 
@@ -36,7 +38,57 @@ public static class MiniBusToolingWebEndpoints
         api.MapGet("/timeline/correlation/{correlationId}", GetCorrelationTimelineAsync)
             .WithName("GetMiniBusCorrelationTimeline");
 
+        api.MapGet("/dead-letters", PeekDeadLettersAsync)
+            .WithName("PeekMiniBusDeadLetters");
+
         return endpoints;
+    }
+
+    private static async Task<IResult> PeekDeadLettersAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
+        var query = request.Query;
+        string? queue = query["queue"];
+        string? topic = query["topic"];
+        string? subscription = query["subscription"];
+        var limit = 20;
+        if (query.Any(pair => pair.Value.Count != 1
+                || pair.Key.ToLowerInvariant() is not ("queue" or "topic" or "subscription" or "limit"))
+            || (queue is null
+                ? string.IsNullOrWhiteSpace(topic) || string.IsNullOrWhiteSpace(subscription)
+                : string.IsNullOrWhiteSpace(queue) || topic != null || subscription != null)
+            || (query.TryGetValue("limit", out var rawLimit)
+                && (!int.TryParse(rawLimit, NumberStyles.None, CultureInfo.InvariantCulture, out limit)
+                    || limit is < 1 or > AzureServiceBusDeadLetterReader.MaximumPeekLimit)))
+        {
+            return Results.Problem("Specify a queue or both topic and subscription, with a limit of 1 to 100.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        try
+        {
+            // Resolve lazily so invalid broker settings cannot break SQL or bypass sanitized diagnostics.
+            var reader = request.HttpContext.RequestServices.GetService<IMiniBusDeadLetterReader>();
+            if (reader is null)
+            {
+                return Results.Problem("Service Bus inspection is not configured.", statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            var messages = await reader.PeekAsync(queue ?? subscription!, topic, limit, cancellationToken)
+                .ConfigureAwait(false);
+            return Results.Ok(messages.Take(limit).Select(message => new
+            {
+                message.MessageId,
+                message.CorrelationId,
+                message.EnqueuedUtc,
+                SequenceNumber = message.SequenceNumber.ToString(CultureInfo.InvariantCulture),
+                message.MessageIdentity
+            }));
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return Results.Problem(ServiceBusInspectionDiagnostics.Describe(exception),
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
     }
 
     public static async Task<IResult> ListInboxAsync(
