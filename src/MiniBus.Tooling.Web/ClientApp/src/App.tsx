@@ -1,4 +1,4 @@
-import React, { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import React, { FormEvent, useEffect, useMemo, useState } from "react";
 import {
   getJson,
   InboxRecord,
@@ -8,6 +8,7 @@ import {
   ToolingRecord
 } from "./api";
 import { DeadLetterSample } from "./DeadLetterSample";
+import { useLatestRequest } from "./useLatestRequest";
 import "./styles.css";
 
 type ViewName = "inbox" | "outbox" | "sagas";
@@ -23,7 +24,7 @@ export function App() {
 
   const title = useMemo(() => view.charAt(0).toUpperCase() + view.slice(1), [view]);
 
-  const latestSearch = useRef(0);
+  const search = useLatestRequest();
 
   async function searchTimeline(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -32,17 +33,17 @@ export function App() {
       return;
     }
 
-    const request = ++latestSearch.current;
+    const signal = search.start();
     setCorrelation(query);
     setTimeline(null);
     setError(null);
     try {
-      const result = await getJson<MessageTimeline>(`/api/tooling/timeline/correlation/${encodeURIComponent(query)}`);
-      if (request === latestSearch.current) {
+      const result = await getJson<MessageTimeline>(`/api/tooling/timeline/correlation/${encodeURIComponent(query)}`, signal);
+      if (!signal.aborted) {
         setTimeline(result);
       }
     } catch (reason) {
-      if (request === latestSearch.current) {
+      if (!signal.aborted) {
         setError(reason instanceof Error ? reason.message : "Timeline request failed.");
       }
     }
@@ -101,9 +102,12 @@ function RecordList({ view, title }: { view: ViewName; title: string }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    getJson<ToolingRecord[]>(`/api/tooling/${view}`)
-      .then(setRecords)
-      .catch((reason: Error) => setError(reason.message));
+    const controller = new AbortController();
+    const { signal } = controller;
+    getJson<ToolingRecord[]>(`/api/tooling/${view}`, signal)
+      .then(result => { if (!signal.aborted) setRecords(result); })
+      .catch((reason: Error) => { if (!signal.aborted) setError(reason.message); });
+    return () => controller.abort();
   }, [view]);
 
   return (

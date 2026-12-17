@@ -79,6 +79,29 @@ class VerificationTests(unittest.TestCase):
         ])
         self.assertNotIn(verify.REPORT, self.stage.call_args.args[1])
 
+    def test_browser_blocks_before_pack_when_emulator_management_is_missing(self):
+        with patch("verify_browser.socket.create_connection", side_effect=[contextlib.nullcontext(), OSError()]):
+            with self.assertRaisesRegex(SystemExit, "5300"):
+                verify.main(["browser"])
+        self.stage.assert_not_called()
+
+    def test_browser_failure_propagates_and_removes_only_the_disposable_host(self):
+        def fail_browser(command, env):
+            self.assertNotIn("MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING", env)
+            if command[1].endswith("BrowserSmoke.dll"):
+                self.assertTrue(Path(command[2]).is_dir())
+                raise SystemExit(17)
+
+        self.stage.side_effect = fail_browser
+        with patch("verify_browser.socket.create_connection"), \
+                patch("verify_browser.prepare_host", side_effect=lambda web, packages, host: host.mkdir()):
+            with self.assertRaises(SystemExit) as failure:
+                verify.main(["browser"])
+        self.assertEqual(failure.exception.code, 17)
+        commands = [call.args[0] for call in self.stage.call_args_list]
+        self.assertEqual([cmd[1] for cmd in commands[:2]], ["pack", "build"])
+        self.assertFalse(Path(commands[-1][2]).parent.exists())
+
     def test_rejects_conflicting_options_before_execution(self):
         for args in (["quick", "client", "--check-emulator-skips"], ["audit", "npm", "--expected-rid", "x"],
                      ["full", "--live"]):

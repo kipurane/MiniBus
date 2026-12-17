@@ -21,3 +21,9 @@ Support local diagnosis from a known destination. Keep broker reads explicit and
 ## Migration Plan
 
 Leave broker access disabled without configuration. Removing the server-side setting restores SQL-only operation.
+
+## Verification follow-ups
+
+Use AbortController for each independent request. Check the signal after asynchronous work because a response can arrive during cancellation. Keep the submitted correlation as the key for the peek component.
+
+Run the same packaged browser check locally and in the integration workflow while the emulator is available. Restrict management and messaging to loopback emulator endpoints. Use a unique queue, bounded waits and a separate receiver to test for locks and settlement. Keep release verification independent of broker availability.

@@ -239,6 +239,7 @@ From the repository root, run `python3 eng/verify.py quick` for the solution and
 | `release` | Verify clean and incremental packages, consumers and published assets. |
 | `audit` | Run [dependency audits](#dependency-audits) for NuGet and npm. Select `audit nuget` or `audit npm` for one ecosystem. |
 | `full` | Run the preceding modes in order, using isolated integration. Stop on the first nonzero exit. |
+| `browser` | [Check the packaged Web app](#packaged-browser-check) with Chrome and an already running local emulator. |
 
 Full requires all stage prerequisites, including the container runtime, Functions Core Tools and network access. If you accept the SQL Server and Service Bus emulator license terms, run `ACCEPT_EULA=Y python3 eng/verify.py full`. The isolated runners remove their own services. All modes disable live Azure even when the shell has live credentials. Use the [separate opt-in command](tests/MiniBus.AzureServiceBus.IntegrationTests/README.md) for a dedicated namespace.
 
@@ -312,6 +313,12 @@ python3 eng/verify.py audit npm
 The [NuGet audit](https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages) forces solution restore and checks direct and transitive packages. Aspire selects its Dashboard for the SDK host. CI requires the matching package on Linux x64 and macOS ARM64. To verify a specific host locally, append `--expected-rid linux-x64` or `--expected-rid osx-arm64` to the NuGet command. This checks the resolved platform without changing it.
 
 The npm check reads the tooling client's lockfile, including transitive, development and optional dependencies. It requires no install. Run `python3 eng/test_audit_dependencies.py` for offline policy tests.
+
+### Packaged browser check
+
+Run `python3 eng/verify.py browser` with Google Chrome installed, Node.js 24 and the Billing Service Bus emulator listening on loopback ports 5672 and 5300. Run `python3 eng/verify.py preflight` first to check the emulator. This command uses an existing instance and never starts containers or accepts licenses. The integration workflow runs it after the required suites and before Compose teardown. It stays separate from `full` because that command tears down its isolated emulator after integration.
+
+The check packs Tooling Web, extracts its assembly and assets into a temporary host with matching Release dependencies and drives headless Chrome through Playwright. It verifies the missing-setting error, then creates a uniquely named emulator queue and dead-letters two synthetic messages. Repeated peeks must preserve the metadata, respect the limit and highlight only the exact match. An independent receiver checks that both messages remain available while the host is running. The check deletes its own queue, closes its hosts and removes its workspace. It can run alongside sample consumers. Missing prerequisites fail the command.
 
 ### Run local integration tests
 

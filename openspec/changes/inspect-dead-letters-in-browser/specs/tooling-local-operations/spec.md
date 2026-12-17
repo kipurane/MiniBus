@@ -35,3 +35,21 @@ The web UI SHALL distinguish exact correlation matches in the current sample fro
 #### Scenario: Change selection during a peek
 - **WHEN** the user changes destination or correlation before a peek finishes
 - **THEN** an older response or error cannot overwrite the current selection or show stale matches
+
+#### Scenario: Cancel obsolete requests
+- **WHEN** a peek is superseded, its target or limit changes, the submitted correlation changes, or the view unmounts
+- **THEN** the browser aborts the obsolete request and ignores late results and errors
+- **AND** list navigation and replacement timeline searches cancel only their own obsolete reads
+
+### Requirement: Packaged browser verification
+The repository SHALL provide a repeatable browser check of the packaged Web app against a local Service Bus emulator on pull requests.
+
+#### Scenario: Verify a populated sample
+- **WHEN** the check runs against a disposable queue with two dead letters
+- **THEN** repeated peeks show the same bounded metadata and highlight only the matching correlation
+- **AND** an independent receiver can still receive both messages immediately
+
+#### Scenario: Verify isolation and failure
+- **WHEN** no broker setting is supplied to the app
+- **THEN** a peek reports unavailability
+- **AND** the check fails on missing prerequisites and releases owned resources after success or failure

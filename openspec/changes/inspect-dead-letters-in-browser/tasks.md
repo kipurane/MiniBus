@@ -23,3 +23,20 @@
 - 2.3 — Extracted the Web NuGet assembly and static assets into a temporary Release host with matching dependencies. Chrome submitted two billing-queue peeks without configuration (503, explicit missing settings) and two with the running local emulator (200, zero rows each). Both hosts and the browser exited. The nonempty comparison used fixtures. No live Azure access or broker writes. Existing sample hosts remained running. Local `./eng/test-integration.sh --isolated --solution` stopped before startup because this run lacked EULA acceptance. Shared preflight reported active consumers and an Azurite mapping issue.
 
 Human coverage review remains pending before archival.
+
+## 3. Follow-ups
+
+- [x] 3.1 Abort obsolete browser reads and test cancellation, independent requests and late responses.
+- [x] 3.2 Automate packaged browser verification with missing settings and a populated emulator DLQ. Check bounded repeat peeks, matching, metadata, independent receipt and owned cleanup.
+- [x] 3.3 Integrate the command into pull request checks, document prerequisites and record local verification and PR #15 results.
+
+### Follow-up verification
+
+- 3.1 — Before implementation five React tests failed because fetch received no signal. With useLatestRequest and RecordList cleanup, `npm test` passed all nine. “aborts only obsolete reads” checked list navigation, independent reads, repeat peeks, target and limit edits, timeline replacement, pending state and unmount. Existing reversed-response tests still deliver late successes and failures despite abort. `npm run build` passed TypeScript and Vite.
+- 3.2 — `eng/verify_browser.py` extracts the assembly and static assets from the pack. BrowserSmoke.InspectAsync drove Chrome against Kestrel with settings missing and enabled. A queue containing Order and order showed only the exact match, the same first row at limits 1, 1 and 2, the five allowed fields and no private values. VerifyReceiptAsync received both original messages with their bodies before host shutdown. In separate real subprocess runs a disposable bundle with the match label changed and a SIGTERM after queue creation each exited 1. The intact bundle exited 0. Each run confirmed deletion with QueueExistsAsync. `python3 eng/test_verify.py` passed 13 tests including a missing management endpoint and workspace cleanup after failure.
+
+- 3.3 — The [integration workflow](../../../.github/workflows/integration.yml) runs the [documented command](../../../README.md#packaged-browser-check) after the local suites and before teardown. Local `python3 eng/verify.py browser` passed all three stages and workspace cleanup in 10.75s alongside existing sample consumers. Preflight still found the emulator and sample hosts afterward. `python3 eng/verify.py quick` passed 56 runner tests, 621 offline .NET tests and 9 React tests with no failures or skips. It excluded SQL Server, Azurite, emulator and live Azure integration fixtures. Active consumers, an Azurite mapping issue and no isolated startup license acceptance prevented a local full integration run. `python3 eng/verify.py release` passed clean and incremental packs (41.63s and 4.97s), consumers, publish, lockfile rejection and cleanup. Hosted evidence for the original feature follows.
+
+### Hosted verification for PR #15
+
+The original tasks 1.1–2.3 shipped in [PR #15](https://github.com/kipurane/MiniBus/pull/15) at `dae51efdd27100e5486ae991fa98091e094a0159`. [Build and release](https://github.com/kipurane/MiniBus/actions/runs/50012662387), [integration](https://github.com/kipurane/MiniBus/actions/runs/50012662454), [SQL consumer](https://github.com/kipurane/MiniBus/actions/runs/50012662435) and [audits](https://github.com/kipurane/MiniBus/actions/runs/50012662392) passed. The macOS audit required a retry after hosted runner capacity prevented assignment. These workflows predate the populated browser check.

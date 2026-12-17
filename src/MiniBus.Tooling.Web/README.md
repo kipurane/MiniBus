@@ -4,7 +4,7 @@ Read-only browser tooling for local MiniBus operational troubleshooting.
 
 `MiniBus.Tooling.Web` packages an ASP.NET Core Minimal API and a React/TypeScript UI in one web app. The first slice is intentionally read-only: it lists inbox, outbox, and saga records, shows record details, and renders best-effort message or correlation timelines from configured tooling providers.
 
-Switching lists clears the rows and selected detail immediately. Inbox rows distinguish endpoints even when the message ID is the same. The timeline follows the latest submitted correlation ID independently of list navigation. Submitting a new search clears the previous result.
+Switching lists clears the rows and selected detail immediately. Inbox rows distinguish endpoints even when the message ID is the same. The timeline follows the latest submitted correlation ID independently of list navigation. Submitting a new search clears the previous result. Navigation cancels the previous list request. A new search cancels the previous timeline request. Editing the destination or limit, submitting a different correlation ID or repeating a peek cancels the previous peek.
 
 ## Configuration
 
@@ -37,6 +37,8 @@ Submit a correlation ID with **Timeline**, select a queue or a topic and subscri
 - `GET /api/tooling/dead-letters?topic=domain-events&subscription=inventory`
 
 Each row contains message ID, optional correlation ID, enqueue time, sequence number (decimal text for full precision) and optional message identity. Invalid queries return 400. Missing configuration and broker failures return 503 with a sanitized explanation.
+
+See the [packaged browser check](../../README.md#packaged-browser-check) for automated local verification.
 
 ## SQL API
 

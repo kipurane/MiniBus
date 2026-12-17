@@ -50,7 +50,7 @@ it("clears rows and selection before the next list loads", async () => {
 it("ignores late rows and errors even after returning to inbox", async () => {
   click("outbox");
   click("inbox");
-  expect(fetch).toHaveBeenNthCalledWith(2, "/api/tooling/outbox");
+  expect(fetch).toHaveBeenNthCalledWith(2, "/api/tooling/outbox", { signal: expect.any(AbortSignal) });
   await respond(2, [inbox("Current")]);
   await respond(1, { detail: "obsolete" }, 500);
   await respond(0, [inbox("Old")]);
@@ -62,7 +62,7 @@ it("keeps the newest timeline across competing and repeated searches", async () 
   search("one");
   search("two");
   search("two");
-  expect(fetch).toHaveBeenNthCalledWith(4, "/api/tooling/timeline/correlation/two");
+  expect(fetch).toHaveBeenNthCalledWith(4, "/api/tooling/timeline/correlation/two", { signal: expect.any(AbortSignal) });
   await respond(3, timeline("Current"));
   await respond(2, timeline("Old"));
   await respond(1, { detail: "obsolete" }, 500);
@@ -112,7 +112,7 @@ it("peeks explicitly and highlights only exact nonempty matches beside SQL histo
   change("Queue name", "billing");
   expect(requests).toHaveLength(2);
   click("Peek");
-  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?queue=billing&limit=20");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?queue=billing&limit=20", { signal: expect.any(AbortSignal) });
   await respond(2, [letter("one", "Order1"), letter("two", "order1"), letter("three", null)]);
   expect(screen.getByText("Correlation match").closest("article")?.textContent).toContain("one");
   expect(screen.getByText(/Sample size: 3/)).toBeTruthy();
@@ -144,7 +144,7 @@ it("keeps a subscription sample usable without SQL and ignores obsolete queue re
   change("Subscription", "inventory");
   change("Limit", "1");
   click("Peek");
-  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?topic=domain-events&subscription=inventory&limit=1");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?topic=domain-events&subscription=inventory&limit=1", { signal: expect.any(AbortSignal) });
   await respond(3, [letter("current", "")]);
   await respond(2, [letter("old", "abc")]);
   await respond(1, { detail: "obsolete" }, 503);
@@ -168,4 +168,38 @@ it("discards successes and failures when the submitted correlation changes", asy
   expect(screen.getByText("current")).toBeTruthy();
   expect(screen.getByText("Correlation match")).toBeTruthy();
   expect(screen.queryByText(/old|obsolete/)).toBeNull();
+});
+
+function signal(index: number) {
+  return vi.mocked(fetch).mock.calls[index][1]!.signal!;
+}
+
+it("aborts only obsolete reads on navigation, resubmission, edits and unmount", async () => {
+  search("first");
+  change("Queue name", "billing");
+  click("Peek");
+  click("outbox");
+  expect(signal(0).aborted).toBe(true);
+  expect(signal(1).aborted).toBe(false);
+  expect(signal(2).aborted).toBe(false);
+
+  click("Peek");
+  expect(signal(2).aborted).toBe(true);
+  await respond(2, { detail: "cancelled" }, 503);
+  expect(screen.queryByText(/cancelled/)).toBeNull();
+  expect(screen.getByText(/Loading sample/)).toBeTruthy();
+  change("Limit", "1");
+  expect(signal(4).aborted).toBe(true);
+  click("Peek");
+  change("Queue name", "inventory");
+  expect(signal(5).aborted).toBe(true);
+  click("Peek");
+  search("second");
+  expect(signal(1).aborted).toBe(true);
+  expect(signal(6).aborted).toBe(true);
+  expect(signal(3).aborted).toBe(false);
+  change("Queue name", "billing");
+  click("Peek");
+  cleanup();
+  for (const index of [3, 7, 8]) expect(signal(index).aborted).toBe(true);
 });
