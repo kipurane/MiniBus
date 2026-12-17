@@ -20,6 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../../src/MiniBus.AzureFunctions.Testing/MiniBus.AzureFunctions.Testing.csproj" />
     <ProjectReference Include="..\..\src\MiniBus.AzureFunctions\MiniBus.AzureFunctions.csproj" />
   </ItemGroup>
 
