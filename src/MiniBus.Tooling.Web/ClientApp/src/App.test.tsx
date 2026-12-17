@@ -17,7 +17,9 @@ afterEach(() => {
 });
 
 async function respond(index: number, data: unknown, status = 200) {
-  await act(async () => requests[index](Response.json(data, { status })));
+  await act(async () => requests[index](Response.json(data, {
+    status, headers: status >= 400 ? { "content-type": "application/problem+json" } : {}
+  })));
 }
 
 function click(name: string) {
@@ -93,4 +95,77 @@ it("uses distinct keys and details for one message at two endpoints", async () =
     expect(screen.getByText(/processedUtc/).textContent).toContain(endpoint);
   }
   expect(errors).not.toHaveBeenCalled();
+});
+
+function change(label: string, value: string) {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+}
+
+function letter(messageId: string, correlationId: string | null) {
+  return { messageId, correlationId, enqueuedUtc: "now", messageIdentity: "Order",
+    sequenceNumber: messageId, body: "private" };
+}
+
+it("peeks explicitly and highlights only exact nonempty matches beside SQL history", async () => {
+  search("Order1");
+  await respond(1, timeline("Sent"));
+  change("Queue name", "billing");
+  expect(requests).toHaveLength(2);
+  click("Peek");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?queue=billing&limit=20");
+  await respond(2, [letter("one", "Order1"), letter("two", "order1"), letter("three", null)]);
+  expect(screen.getByText("Correlation match").closest("article")?.textContent).toContain("one");
+  expect(screen.getByText(/Sample size: 3/)).toBeTruthy();
+  expect(screen.queryByText(/private/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /retry|resubmit|replay|settle|complete|abandon/i })).toBeNull();
+  click("Peek");
+  await respond(3, [letter("other", "Order2")]);
+  expect(screen.getByText(/No match for Order1 in this sample/)).toBeTruthy();
+  click("Peek");
+  await respond(4, { detail: "Access denied" }, 503);
+  expect(screen.getByText(/Sample unavailable.*Access denied/)).toBeTruthy();
+  click("Peek");
+  await act(async () => requests[5](new Response("private exception", { status: 500 })));
+  expect(screen.queryByText(/private/)).toBeNull();
+  expect(screen.getByText("Sent")).toBeTruthy();
+  click("Peek");
+  await respond(6, []);
+  expect(screen.getByText(/No messages returned/)).toBeTruthy();
+  expect(screen.queryByText(/Sample unavailable/)).toBeNull();
+});
+
+it("keeps a subscription sample usable without SQL and ignores obsolete queue responses", async () => {
+  await respond(0, { detail: "SQL unavailable" }, 400);
+  change("Queue name", "billing");
+  click("Peek");
+  click("Peek");
+  change("Destination", "subscription");
+  change("Topic", "domain-events");
+  change("Subscription", "inventory");
+  change("Limit", "1");
+  click("Peek");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?topic=domain-events&subscription=inventory&limit=1");
+  await respond(3, [letter("current", "")]);
+  await respond(2, [letter("old", "abc")]);
+  await respond(1, { detail: "obsolete" }, 503);
+  expect(screen.getByText("current")).toBeTruthy();
+  expect(screen.queryByText(/old|obsolete|Correlation match/)).toBeNull();
+  change("Limit", "2");
+  expect(screen.queryByText("current")).toBeNull();
+});
+
+it("discards successes and failures when the submitted correlation changes", async () => {
+  search("first");
+  change("Queue name", "billing");
+  click("Peek");
+  click("Peek");
+  search("second");
+  change("Queue name", "billing");
+  click("Peek");
+  await respond(5, [letter("current", "second")]);
+  await respond(3, { detail: "obsolete" }, 503);
+  await respond(2, [letter("old", "first")]);
+  expect(screen.getByText("current")).toBeTruthy();
+  expect(screen.getByText("Correlation match")).toBeTruthy();
+  expect(screen.queryByText(/old|obsolete/)).toBeNull();
 });

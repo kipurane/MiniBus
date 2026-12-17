@@ -199,3 +199,60 @@ pre {
     min-width: 0;
   }
 }
+
+.comparison {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  overflow-wrap: anywhere;
+}
+
+.workspace,
+.comparison > section {
+  min-width: 0;
+}
+
+.peek form {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.peek label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  max-width: 100%;
+}
+
+.peek :is(input, select, button) {
+  background: white;
+  border: 1px solid #cfd7df;
+  border-radius: 6px;
+  box-sizing: border-box;
+  color: inherit;
+  font: 400 16px system-ui;
+  height: 42px;
+  min-width: 0;
+  padding: 0 12px;
+}
+
+.peek button {
+  background: #22313f;
+  color: white;
+  cursor: pointer;
+  padding: 0 20px;
+}
+
+.peek .match {
+  background: #e8f6ee;
+  border-left: 4px solid #146c43;
+  padding-left: 12px;
+}
+
+.match strong:first-child {
+  color: #146c43;
+}

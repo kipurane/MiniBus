@@ -23,12 +23,14 @@ public sealed class ToolingAccessFilter(IConfiguration configuration) : IEndpoin
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
-        var parameters = context.Arguments.OfType<MiniBusToolingQueryParameters>().Single();
-        var validation = MiniBusToolingQueryFilter.ValidateTimeWindowAndLimit(
-            parameters.From, parameters.To, parameters.Limit);
-        if (!validation.IsValid)
+        if (context.Arguments.OfType<MiniBusToolingQueryParameters>().SingleOrDefault() is { } parameters)
         {
-            return Results.Problem(validation.Error, statusCode: StatusCodes.Status400BadRequest);
+            var validation = MiniBusToolingQueryFilter.ValidateTimeWindowAndLimit(
+                parameters.From, parameters.To, parameters.Limit);
+            if (!validation.IsValid)
+            {
+                return Results.Problem(validation.Error, statusCode: StatusCodes.Status400BadRequest);
+            }
         }
 
         http.Response.Headers.CacheControl = "no-store";
