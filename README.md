@@ -263,7 +263,9 @@ Run the Release package job from the repository root with Git, Python 3, Bash, N
 python3 eng/verify.py release
 ```
 
-The check copies tracked working files into a temporary directory, times clean and incremental solution packs, runs the installed CLI and builds a generated Function App against the clean packages. It changes the client in that copy to verify packaged assets and published HTML. It also checks that the verifier rejects missing, extra and stale assets and that a real pack fails on a mismatched React dependency without rewriting the lockfile. Timings include restore and depend on local caches.
+The check copies tracked working files into a temporary directory, times clean and incremental solution packs, runs the installed CLI and builds a generated Function App against the clean packages. It runs the [processor harness example](src/MiniBus.AzureFunctions.Testing/README.md#redeliver-a-committed-message) from the packaged README in a fresh .NET 10 xUnit project. The example must run and pass, and the restored harness, Functions, Service Bus and Core archives must match the clean packages byte for byte.
+
+The check changes the client in that copy to verify packaged assets and published HTML. It also checks that the verifier rejects missing, extra and stale assets and that a real pack fails on a mismatched React dependency without rewriting the lockfile. Timings include restore and depend on local caches.
 
 Web pack and publish run `npm ci` before Vite, replacing any existing `ClientApp/node_modules`. CI caches npm downloads by lockfile. Ordinary .NET builds still use the checked-in assets.
 

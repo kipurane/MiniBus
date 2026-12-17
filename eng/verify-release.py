@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from verification_report import report
+from verify_harness_consumer import verify_harness_consumer
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -155,6 +156,8 @@ def verify_consumers(root, packages, version):
         restored = Path(env["NUGET_PACKAGES"]) / name.lower() / version / filename.lower()
         if restored.read_bytes() != (packages / filename).read_bytes():
             raise RuntimeError(f"Generated app did not restore the local {filename}")
+
+    verify_harness_consumer(root, packages, version, env)
 
 
 if __name__ == "__main__":

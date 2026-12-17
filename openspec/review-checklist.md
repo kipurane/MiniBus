@@ -5,6 +5,8 @@ Use this checklist before checking off a task and again before archiving the cha
 ## Before marking a task complete
 
 - [ ] Read the whole task against the proposal and applicable spec scenarios. Identify each promised outcome, including failure cases and the entry point being tested.
+- [ ] For multi-step behavior, assert the observable result after each significant transition, before taking the next action. For example, verify that replay publishes once before redelivering the original, then verify that the publish count stays unchanged.
+- [ ] Exercise public entry points with independently constructed inputs. Where a helper supplies metadata, also test missing metadata and verify the documented fallback or rejection. For example, deliver the same ID-less envelope twice, then deliver a separate envelope with the same body.
 - [ ] Map the task ID to specific evidence. Cite the implementation path and symbol, named test, or verified artifact and location. Explain what each reference proves.
 - [ ] Check the result. Record the command and outcome or the manual steps and observation. For required hosted checks, include the run URL and revision. Identify skipped, filtered, blocked or unverified cases.
 - [ ] Check off the task only when the evidence covers every promised outcome. Otherwise leave it open or reopen it and record what remains.
