@@ -1,4 +1,5 @@
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useState } from "react";
+import { useLatestRequest } from "./useLatestRequest";
 
 type DeadLetter = {
   messageId: string;
@@ -13,10 +14,10 @@ export function DeadLetterSample({ correlation }: { correlation: string }) {
   const [messages, setMessages] = useState<DeadLetter[] | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const latest = useRef(0);
+  const request = useLatestRequest();
 
   function clear() {
-    latest.current++;
+    request.cancel();
     setMessages(null);
     setError("");
     setLoading(false);
@@ -26,23 +27,24 @@ export function DeadLetterSample({ correlation }: { correlation: string }) {
     event.preventDefault();
     const query = new URLSearchParams();
     new FormData(event.currentTarget).forEach((value, key) => query.set(key, String(value).trim()));
-    clear();
-    const request = latest.current;
+    const signal = request.start();
+    setMessages(null);
+    setError("");
     setLoading(true);
     try {
-      const response = await fetch(`/api/tooling/dead-letters?${query}`);
+      const response = await fetch(`/api/tooling/dead-letters?${query}`, { signal });
       if (!response.ok) {
         const problem = response.headers.get("content-type")?.startsWith("application/problem+json")
           ? await response.json() : null;
-        if (request === latest.current) setError(problem?.detail || "Check access and server configuration.");
+        if (!signal.aborted) setError(problem?.detail || "Check access and server configuration.");
         return;
       }
       const result: DeadLetter[] = await response.json();
-      if (request === latest.current) setMessages(result);
+      if (!signal.aborted) setMessages(result);
     } catch {
-      if (request === latest.current) setError("Could not load the sample.");
+      if (!signal.aborted) setError("Could not load the sample.");
     } finally {
-      if (request === latest.current) setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }
 

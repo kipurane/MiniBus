@@ -38,6 +38,15 @@ jobs:
           fi
           python3 eng/verify.py integration
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: src/MiniBus.Tooling.Web/ClientApp/package-lock.json
+
+      - name: Verify the packaged browser against the running emulator
+        run: python3 eng/verify.py browser
+
       - name: Remove Billing containers
         if: always()
         env:

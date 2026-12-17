@@ -30,6 +30,7 @@ def parse_args(argv):
     integration.add_argument("--isolated", action="store_true")
     integration.add_argument("--solution", action="store_true")
     modes.add_parser("aspire", help="Verify the isolated reference workflow")
+    modes.add_parser("browser", help="Check packaged Tooling Web with Chrome and the running Billing emulator")
     modes.add_parser("release", help="Verify Release packages and consumers")
     audit = modes.add_parser("audit", help="Audit dependencies")
     audit.add_argument("ecosystem", nargs="?", choices=("nuget", "npm"))
@@ -161,6 +162,10 @@ def main(argv=None):
             stage(mode, "./eng/test-integration.sh", *flags)
         elif mode == "aspire":
             stage(mode, PYTHON, "eng/verify_aspire.py")
+        elif mode == "browser":
+            from verify_browser import verify_browser
+            with summary.stage(mode) as path:
+                verify_browser(ROOT, lambda command: run_stage(command, env), path)
         elif mode == "release":
             stage(mode, PYTHON, "eng/verify-release.py")
         elif mode == "audit":

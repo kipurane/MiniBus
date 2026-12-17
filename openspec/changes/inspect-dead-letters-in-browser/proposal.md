@@ -21,3 +21,7 @@ When Billing dispatches a reservation but Inventory shows no result, a developer
 ## Impact
 
 Tooling Web API, client, package dependencies, tests and local documentation. Namespace inventory, remote hosting, message bodies, retry, resubmission and replay stay out of scope.
+
+## Follow-ups from PR #15
+
+Cancel obsolete browser reads and automate the package smoke test with real dead letters in an owned emulator queue. Keep broker writes confined to the test fixture.
