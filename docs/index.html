@@ -157,7 +157,7 @@
     }
 
     section { margin: 28px 0; }
-    .section-card { padding: 28px; }
+    .section-card { padding: 28px; overflow-wrap: anywhere; }
 
     h2 {
       font-size: clamp(1.6rem, 3vw, 2.3rem);
@@ -536,12 +536,12 @@
           <tr>
             <th scope="row">Troubleshooting</th>
             <td>Inspect broker entities and dead letters with Azure tools. Connect those findings to your own application records.</td>
-            <td>The <a href="#operations">CLI and web UI</a> show SQL inbox, outbox and saga records by correlation ID. The CLI also lists entities and peeks at dead-letter metadata.</td>
+            <td>The <a href="#operations">CLI and web UI</a> show SQL inbox, outbox and saga records by correlation ID. Both can peek at dead-letter metadata. The CLI also lists broker entities.</td>
           </tr>
           <tr class="key-benefit">
             <th scope="row"><span class="badge">Key benefit</span> Unit tests</th>
             <td>Design test doubles or isolate business logic from bindings and SDK clients.</td>
-            <td><strong>Test handlers and sagas without a broker.</strong> <code>TestableMiniBusContext</code> captures sent, published and scheduled messages for assertions.</td>
+            <td><strong>Test handlers and sagas without a broker.</strong> <code>TestableMiniBusContext</code> captures outgoing operations. Use <code>ProcessorHarness</code> to exercise retries, timeouts and settlement failures.</td>
           </tr>
           <tr>
             <th scope="row">Project setup</th>
@@ -608,7 +608,7 @@
 
           <rect x="950" y="30" width="185" height="70" rx="14" fill="#132641" stroke="#2f4b7a"/>
           <text x="1042" y="61" text-anchor="middle" font-weight="700" font-size="15">Optional SQL commit</text>
-          <text x="1042" y="82" text-anchor="middle" fill="#aeb9cf" font-size="12">inbox/outbox/saga</text>
+          <text x="1042" y="82" text-anchor="middle" fill="#aeb9cf" font-size="12">inbox, saga, writes, outbox</text>
 
           <rect x="950" y="130" width="185" height="70" rx="14" fill="#132641" stroke="#2f4b7a"/>
           <text x="1042" y="161" text-anchor="middle" font-weight="700" font-size="15">Outbox dispatcher</text>
@@ -672,16 +672,16 @@
     <section id="projects" class="section-card card">
       <h2>3. Project/package map</h2>
       <p>
-        The arrows show direct project references for the runtime packages and testing helpers. Analyzers and source generators run at build time. The CLI and web app share tooling contracts and SQL readers.
+        The arrows show direct project references for the runtime packages and testing helpers. Analyzers and source generators run at build time. The CLI and web app share tooling contracts, SQL readers and the Service Bus dead-letter reader.
       </p>
 
       <div class="grid-4">
         <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Core/README.md">MiniBus.Core</a></h3><p>Contracts, handlers, context, serialization, recoverability, saga abstractions and persistence abstractions.</p></div>
         <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.AzureFunctions/README.md">MiniBus.AzureFunctions</a></h3><p>Isolated worker adapter and <code>MiniBusProcessor</code> integration for Service Bus triggers.</p></div>
         <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.AzureServiceBus/README.md">MiniBus.AzureServiceBus</a></h3><p>Routes, message factory, transport dispatch, scheduling, header mapping and delayed retry scheduling.</p></div>
-        <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md">MiniBus.Persistence.Sql</a></h3><p>SQL inbox, outbox, saga persistence, schema scripts, transaction escape hatches and dispatcher.</p></div>
+        <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md">MiniBus.Persistence.Sql</a></h3><p>SQL inbox, outbox, saga persistence, scoped handler commands, producer outbox writer and dispatcher.</p></div>
         <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.AzureStorage/README.md">MiniBus.Persistence.AzureStorage</a></h3><p>Blob-backed payload storage, claim-check/DataBus behavior and audit blobs.</p></div>
-        <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Testing/README.md">MiniBus.Testing</a></h3><p>Direct handler and saga handler unit-test helpers.</p></div>
+        <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Testing/README.md">MiniBus.Testing</a></h3><p>Direct handler and saga unit tests. Use <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.AzureFunctions.Testing/README.md">MiniBus.AzureFunctions.Testing</a> for in-process processor tests.</p></div>
         <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.AzureFunctions.SourceGenerators/README.md">SourceGenerators</a> + <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Analyzers/README.md">Analyzers</a></h3><p>Optional generated Azure Function wrappers and compile-time guidance for common mistakes.</p></div>
         <div class="mini-card"><h3><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Templates/README.md">Templates</a> + <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md">Tooling</a></h3><p><code>dotnet new</code> starters and SQL-first local troubleshooting commands.</p></div>
       </div>
@@ -716,6 +716,11 @@
 
           <rect x="880" y="44" width="155" height="54" rx="14" fill="#17243b" stroke="#3a4f7a"/>
           <text x="957" y="77" text-anchor="middle" font-weight="800">Testing</text>
+
+          <rect x="95" y="35" width="284" height="72" rx="14" fill="#17243b" stroke="#3a4f7a"/>
+          <text x="237" y="67" text-anchor="middle" font-weight="800">AzureFunctions.Testing</text>
+          <text x="237" y="89" text-anchor="middle" fill="#aeb9cf" font-size="12">processor harness</text>
+          <line x1="180" y1="107" x2="180" y2="155" stroke="#a7f3d0" stroke-width="2" marker-end="url(#arrow2)"/>
 
           <line x1="237" y1="155" x2="505" y2="107" stroke="#a7f3d0" stroke-width="2" marker-end="url(#arrow2)"/>
           <line x1="477" y1="155" x2="550" y2="107" stroke="#a7f3d0" stroke-width="2" marker-end="url(#arrow2)"/>
@@ -968,6 +973,13 @@ public sealed class BillingSaga :
 
           <p><code>StartsWith</code> lets an invoice event create a workflow. <code>Correlate</code> uses
             the invoice ID to find it. <code>MarkAsComplete</code> prevents later timeouts from running the handler again.</p>
+          <h3>When an event arrives early</h3>
+          <p>By default, a follow-up with no matching saga is ignored. For a follow-up event that may arrive before its starter,
+            configure <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.AzureFunctions/README.md#events-that-arrive-before-the-saga-starts"><code>MissingSagaPolicy.Retry</code></a>
+            on its correlation rule. When supplied with message actions, the processor applies the endpoint’s retry limits.
+            A delayed retry gives the starter time to commit.</p>
+          <p>The entire delivery can repeat, including earlier handlers. Keep their effects idempotent.
+            Completed sagas and unmatched continuing timeouts are still skipped.</p>
         </div>
 
         <div>
@@ -1135,10 +1147,36 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
       </div>
       <p>Outbox alone fails configuration validation. Without a session factory, every valid mode uses direct sends without inbox deduplication.</p>
 
+      <h3>Which SQL transaction owns the write?</h3>
+      <div class="grid-2">
+        <div class="mini-card">
+          <h3>Inside a handler</h3>
+          <p>With the SQL inbox enabled, use <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md#handler-sql-commands"><code>ISqlMiniBusCommandFactory</code></a>
+            for business writes. MiniBus commits those commands with the inbox, saga changes and any captured outbox operations.
+            Separately opened transactions and external calls remain independent.</p>
+        </div>
+        <div class="mini-card">
+          <h3>Inside an HTTP request or worker</h3>
+          <p>Pass the application's SQL transaction to <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md#http-requests-and-workers"><code>SqlMiniBusOutboxWriter.EnqueueAsync</code></a>.
+            Commit the business write and outgoing operation together. No inbox row is created. Deduplicate repeated requests
+            in the application and run a polling dispatcher for the producing endpoint.</p>
+        </div>
+      </div>
+
+      <h3>Upgrade a contract</h3>
+      <p>Deploy readers that understand both versions before changing producers. Message aliases resolve older names,
+        but incompatible JSON needs an explicit conversion. Outbox replay preserves stored bytes, and SQL saga lookup
+        depends on the saga data type and correlation ID. Follow the <a href="https://github.com/kipurane/MiniBus/blob/main/README.md#upgrading-a-contract">upgrade guide</a>
+        and test old queued messages, pending outbox rows and active saga records with
+        <a href="https://github.com/kipurane/MiniBus/blob/main/tests/MiniBus.AcceptanceTests/ContractCompatibilityTests.cs">fixed compatibility examples</a>.</p>
+
       <h3>Trace a missing invoice</h3>
       <p>In <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md">MiniBus.Tooling.Web</a>, open the Billing inbox record, copy its correlation ID into the search field and choose <strong>Timeline</strong>.
         Check whether the Inventory command was dispatched and whether the saga has a scheduled timeout.
         A missing timeline source can leave the view incomplete.</p>
+      <p>With <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#dead-letter-samples">broker access configured</a>,
+        select a queue or a topic and subscription, then choose <strong>Peek</strong>. The browser highlights exact
+        correlation matches in a read-only sample. An empty sample cannot rule out other dead letters.</p>
       <p>With the <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md">CLI</a> installed, set <code>MINIBUS_TOOLING_SQL_CONNECTION_STRING</code> to the local SQL connection string
         and <code>CORRELATION_ID</code> to the value from the inbox record.</p>
       <pre><code>minibus inbox list --endpoint Billing
