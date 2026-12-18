@@ -25,12 +25,19 @@ public sealed class SagaMapper<TData>
     public SagaMapper<TData> Correlate<TMessage>(
         Func<TMessage, string?> correlationId)
         where TMessage : IMessage
+        => Correlate(correlationId, MissingSagaPolicy.Ignore);
+
+    public SagaMapper<TData> Correlate<TMessage>(
+        Func<TMessage, string?> correlationId,
+        MissingSagaPolicy missingSagaPolicy)
+        where TMessage : IMessage
     {
         ArgumentNullException.ThrowIfNull(correlationId);
 
         return AddRule<TMessage>(
             startsSaga: false,
-            (message, _, _) => Task.FromResult(correlationId(message)));
+            (message, _, _) => Task.FromResult(correlationId(message)),
+            missingSagaPolicy);
     }
 
     public SagaMapper<TData> StartsWith<TMessage>(
@@ -43,8 +50,14 @@ public sealed class SagaMapper<TData>
     public SagaMapper<TData> Correlate<TMessage>(
         Expression<Func<TMessage, object?>> messageProperty)
         where TMessage : IMessage
+        => Correlate(messageProperty, MissingSagaPolicy.Ignore);
+
+    public SagaMapper<TData> Correlate<TMessage>(
+        Expression<Func<TMessage, object?>> messageProperty,
+        MissingSagaPolicy missingSagaPolicy)
+        where TMessage : IMessage
     {
-        return Correlate(CompilePropertyAccessor(messageProperty));
+        return Correlate(CompilePropertyAccessor(messageProperty), missingSagaPolicy);
     }
 
     public SagaMapper<TData> FindWith<TMessage>(
@@ -52,11 +65,27 @@ public sealed class SagaMapper<TData>
         bool startsSaga = false)
         where TMessage : IMessage
     {
+        return AddFinder(finder, startsSaga, MissingSagaPolicy.Ignore);
+    }
+
+    public SagaMapper<TData> FindWith<TMessage>(
+        ISagaFinder<TMessage, TData> finder,
+        MissingSagaPolicy missingSagaPolicy)
+        where TMessage : IMessage
+        => AddFinder(finder, false, missingSagaPolicy);
+
+    private SagaMapper<TData> AddFinder<TMessage>(
+        ISagaFinder<TMessage, TData> finder,
+        bool startsSaga,
+        MissingSagaPolicy missingSagaPolicy)
+        where TMessage : IMessage
+    {
         ArgumentNullException.ThrowIfNull(finder);
 
         return AddRule<TMessage>(
             startsSaga,
-            (message, context, cancellationToken) => finder.FindCorrelationId(message, context, cancellationToken));
+            (message, context, cancellationToken) => finder.FindCorrelationId(message, context, cancellationToken),
+            missingSagaPolicy);
     }
 
     public bool TryGetRule(Type messageType, out SagaCorrelationRule rule)
@@ -67,16 +96,22 @@ public sealed class SagaMapper<TData>
 
     private SagaMapper<TData> AddRule<TMessage>(
         bool startsSaga,
-        Func<TMessage, MiniBusContext, CancellationToken, Task<string?>> resolveCorrelationId)
+        Func<TMessage, MiniBusContext, CancellationToken, Task<string?>> resolveCorrelationId,
+        MissingSagaPolicy missingSagaPolicy = MissingSagaPolicy.Ignore)
         where TMessage : IMessage
     {
+        if (!Enum.IsDefined(missingSagaPolicy))
+        {
+            throw new ArgumentOutOfRangeException(nameof(missingSagaPolicy));
+        }
+
         var messageType = typeof(TMessage);
         if (_rules.TryGetValue(messageType, out var existingRule))
         {
             throw new SagaMappingException($"Saga data '{typeof(TData).FullName}' already has a correlation mapping for message type '{messageType.FullName}'. Existing StartsSaga={existingRule.StartsSaga}, requested StartsSaga={startsSaga}.");
         }
 
-        _rules.Add(messageType, new SagaCorrelationRule<TMessage>(startsSaga, resolveCorrelationId));
+        _rules.Add(messageType, new SagaCorrelationRule<TMessage>(startsSaga, missingSagaPolicy, resolveCorrelationId));
         return this;
     }
 

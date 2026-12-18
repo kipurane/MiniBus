@@ -10,16 +10,20 @@ public class SagaCorrelationRule
     internal SagaCorrelationRule(
         Type messageType,
         bool startsSaga,
+        MissingSagaPolicy missingSagaPolicy,
         Func<object, MiniBusContext, CancellationToken, Task<string?>> resolveCorrelationId)
     {
         MessageType = messageType;
         StartsSaga = startsSaga;
+        MissingSagaPolicy = missingSagaPolicy;
         _resolveCorrelationId = resolveCorrelationId;
     }
 
     public Type MessageType { get; }
 
     public bool StartsSaga { get; }
+
+    public MissingSagaPolicy MissingSagaPolicy { get; }
 
     public Task<string?> ResolveCorrelationIdAsync(
         object message,
@@ -43,10 +47,12 @@ public sealed class SagaCorrelationRule<TMessage> : SagaCorrelationRule
 {
     internal SagaCorrelationRule(
         bool startsSaga,
+        MissingSagaPolicy missingSagaPolicy,
         Func<TMessage, MiniBusContext, CancellationToken, Task<string?>> resolveCorrelationId)
         : base(
             typeof(TMessage),
             startsSaga,
+            missingSagaPolicy,
             (message, context, cancellationToken) => resolveCorrelationId((TMessage)message, context, cancellationToken))
     {
     }

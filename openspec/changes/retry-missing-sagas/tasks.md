@@ -1,0 +1,12 @@
+## 1. Missing state
+- [x] 1.1 Add per-mapping recovery and verify defaults, finder configuration and invalid policies.
+- [x] 1.2 Verify delayed success, duplicate suppression, exhaustion, completed events and late or unmatched timeouts through the processor.
+- [x] 1.3 Document configuration and replay risks and verify the solution.
+
+## Verification
+
+- 1.1 — `dotnet test tests/MiniBus.Core.Tests --no-restore --filter FullyQualifiedName~SagaTests` passed 34 cases. `SagaMapper_ConfiguresMissingStatePerContinuingMapping` checks finder opt-in, an independent default rule and invalid enum rejection. `SagaInvoker_IgnoresMissingFollowUpByDefault` checks zero invocations and no stored record. Existing starter and timeout cases passed.
+- 1.2 — `dotnet test tests/MiniBus.AzureFunctions.Tests --no-restore --filter FullyQualifiedName~ProcessorHarnessTests` passed 13 cases. `EarlyEvent_RetriesAfterStarterAndCommitsOnlyOnSuccess` checks the retry route and due time, successful handling after startup, suppression of the original while active, completion and no further dispatch for a fresh late event and both timeout cases. `MissingStarter_DeadLettersAfterLastDelayWithoutExposingKey` checks exactly one scheduled copy and exhaustion with the exception type and no correlation key.
+- Review traced `SagaInvoker.InvokeDefinitionCoreAsync` through `SagaInvocationBehavior` and processor recovery. Missing state fails before handler invocation and commit. Existing recovery owns scheduling and settlement. The harness covers the new flow in process. General integration suites exercise storage and broker behavior separately.
+- 1.3 — Reviewed Core and Azure Functions READMEs for opt-in syntax, retry routing, retention and repeated effects. `python3 eng/verify.py quick` passed 638 .NET, 59 Python and 9 client tests with no failures or skips. Infrastructure and live Azure cases were filtered. The first release copy omitted untracked source files. After staging, `python3 eng/verify.py release` passed including the packaged harness consumer and incremental builds.
+- 1.3 — `python3 eng/verify.py integration --solution --isolated` passed in 100 seconds with 726 passed, zero failed and 11 opt-in live Azure cases skipped. All required suites ran (4 emulator, 12 SQL acceptance, 47 SQL Server, 16 tooling SQL, 9 Azurite). Isolated cleanup passed. Human coverage assessment remains pending before archival.

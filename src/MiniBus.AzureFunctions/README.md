@@ -299,6 +299,19 @@ services.AddSingleton<SagaInvoker>();
 
 `AddMiniBusAzureFunctions` does not register `SagaRegistry` or `SagaInvoker` by default; saga processing is opt-in through `MiniBusProcessorOptions.EnableSagas`. It registers an `UnconfiguredSagaPersistence` placeholder so production apps must choose a real saga store explicitly. `InMemorySagaPersistence` is intended for tests and samples. Production SQL saga persistence is available from `MiniBus.Persistence.Sql`.
 
+### Events that arrive before the saga starts
+
+By default, a continuing message with no matching state is ignored. For a workflow that stays open after its starter, opt individual follow-ups into recovery in `ConfigureHowToFindSaga`.
+
+```csharp
+mapper.StartsWith<CreateInvoice>(m => m.InvoiceId)
+    .Correlate<InvoiceCreated>(m => m.InvoiceId, MissingSagaPolicy.Retry);
+```
+
+For a custom finder use `mapper.FindWith(finder, MissingSagaPolicy.Retry)`. If state is absent, Core throws `MissingSagaException`. The processor applies the endpoint's normal immediate and delayed retry limits. Configure a delay such as `options.Recoverability.DelayedRetries.Add(TimeSpan.FromMinutes(1))` and an endpoint-specific route such as `routes.MapDelayedRetry<InvoiceCreated>("billing-queue")` to give the starter time to commit. Exhaustion dead-letters by default, immediately if no retries are configured.
+
+Recovery repeats the entire delivery, including ordinary handlers and earlier sagas. Enlist effects in the transaction or make them idempotent. Completed records and unmatched continuing `ISagaTimeout` messages are ignored even with retry enabled. Retain completed records through the replay window because after deletion a late event looks like an early one.
+
 ## SQL inbox and outbox persistence
 
 SQL inbox/outbox persistence is opt-in through `MiniBus.Persistence.Sql`. The common SQL Server/Azure SQL setup path uses a connection string:

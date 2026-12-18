@@ -135,6 +135,11 @@ public sealed class SagaInvoker
         var isNew = loaded is null;
         if (isNew && !rule.StartsSaga)
         {
+            if (rule.MissingSagaPolicy == MissingSagaPolicy.Retry && message is not ISagaTimeout)
+            {
+                throw new MissingSagaException(typeof(TSaga), message.GetType());
+            }
+
             return;
         }
 

@@ -157,7 +157,7 @@ These are the highest priority fixes from the [review findings](../docs/architec
 
 - [x] Enlist [handler SQL commands](../src/MiniBus.Persistence.Sql/README.md#handler-sql-commands) in the active MiniBus transaction. [SQL Server verification](changes/enlist-handler-sql/tasks.md#verification) covers atomic rollback of business state, saga data, inbox and outgoing operations, retries and caller ownership.
 - [x] Enqueue [transactional outgoing operations from HTTP requests or workers](../src/MiniBus.Persistence.Sql/README.md#http-requests-and-workers) without an inbound delivery. [SQL Server verification](changes/transactional-sql-producer/tasks.md#verification) covers application-owned commit, rollback and retry after ambiguous dispatch.
-- [ ] Add a configurable missing-saga policy for early follow-up events. Distinguish an absent starter from a completed saga and verify bounded redelivery and late timeout behavior.
+- [x] Add an [opt-in missing-saga policy](../src/MiniBus.AzureFunctions/README.md#events-that-arrive-before-the-saga-starts) for early follow-up events. [Verification](changes/retry-missing-sagas/tasks.md#verification) covers bounded redelivery, completed sagas and late timeouts.
 - [ ] Expose dispatcher health, oldest pending age, claim expiry, retries, quarantine and settlement failures. Trace a single workflow across producer, SQL replay and consumer with bounded metric dimensions.
 
 ### Throughput and operations
