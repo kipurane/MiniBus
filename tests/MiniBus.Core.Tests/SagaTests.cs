@@ -47,6 +47,7 @@ public sealed class SagaTests
 
         Assert.True(mapper.TryGetRule(typeof(OrderBilled), out var continueRule));
         Assert.False(continueRule.StartsSaga);
+        Assert.Equal(MissingSagaPolicy.Ignore, continueRule.MissingSagaPolicy);
         Assert.Equal("order-1", await continueRule.ResolveCorrelationIdAsync(
             new OrderBilled("order-1"),
             new RecordingMiniBusContext(),
@@ -64,6 +65,22 @@ public sealed class SagaTests
             new StartOrder("order-1"),
             new RecordingMiniBusContext(),
             CancellationToken.None));
+    }
+
+    [Fact]
+    public void SagaMapper_ConfiguresMissingStatePerContinuingMapping()
+    {
+        var mapper = new SagaMapper<OrderSagaData>()
+            .FindWith(new OrderFinder(), MissingSagaPolicy.Retry)
+            .Correlate<OrderBilled>(message => message.OrderId);
+
+        Assert.True(mapper.TryGetRule(typeof(StartOrder), out var rule));
+        Assert.False(rule.StartsSaga);
+        Assert.Equal(MissingSagaPolicy.Retry, rule.MissingSagaPolicy);
+        Assert.True(mapper.TryGetRule(typeof(OrderBilled), out var other));
+        Assert.Equal(MissingSagaPolicy.Ignore, other.MissingSagaPolicy);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            mapper.Correlate<OrderTimeout>(message => message.OrderId, (MissingSagaPolicy)99));
     }
 
     [Fact]
@@ -542,6 +559,24 @@ public sealed class SagaTests
         Assert.NotNull(stored);
         Assert.Equal("timed-out", stored.Data.Step);
         Assert.Equal(1, OrderSaga.TimeoutCount);
+    }
+
+    [Fact]
+    public async Task SagaInvoker_IgnoresMissingFollowUpByDefault()
+    {
+        ResetSagaCounters();
+        var persistence = new InMemorySagaPersistence();
+        var invoker = CreateInvoker(persistence);
+
+        await invoker.InvokeAsync(
+            new OrderBilled("missing-order"),
+            new RecordingMiniBusContext(),
+            EmptyServiceProvider.Instance,
+            CancellationToken.None);
+
+        var stored = await persistence.LoadAsync<OrderSagaData>("missing-order");
+        Assert.Null(stored);
+        Assert.Equal(0, OrderSaga.BilledCount);
     }
 
     [Fact]

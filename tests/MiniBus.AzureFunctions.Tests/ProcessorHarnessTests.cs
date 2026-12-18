@@ -210,6 +210,68 @@ public sealed class ProcessorHarnessTests
         Assert.All(harness.Broker.Settlements, s => Assert.Null(s.DeadLetterReason));
     }
 
+    [Fact]
+    public async Task EarlyEvent_RetriesAfterStarterAndCommitsOnlyOnSuccess()
+    {
+        await using var harness = CreateSagaHarness();
+        var original = harness.CreateMessage(new Finished("A"));
+        await harness.DeliverAsync(original);
+        var retry = Assert.Single(harness.Broker.Dispatches);
+        Assert.Equal("retry", retry.Destination);
+        Assert.Equal(harness.UtcNow.AddMinutes(1), retry.DueTime);
+        Assert.Null(Assert.Single(harness.Broker.Settlements).DeadLetterReason);
+
+        await harness.DeliverAsync(harness.CreateMessage(new Start("A")));
+        Assert.Equal(2, harness.Broker.Dispatches.Count);
+        var timeout = harness.Broker.Dispatches[1];
+        Assert.Equal("timeouts", timeout.Destination);
+
+        harness.Advance(TimeSpan.FromMinutes(1));
+        await harness.DeliverAsync(retry.Message);
+        Assert.Equal(3, harness.Broker.Dispatches.Count);
+        Assert.Equal("started-A", harness.ReadBody<Finish>(harness.Broker.Dispatches[2].Message).Value);
+        await harness.DeliverAsync(original);
+        Assert.Equal(3, harness.Broker.Dispatches.Count);
+
+        harness.Advance(TimeSpan.FromMinutes(4));
+        await harness.DeliverAsync(timeout.Message);
+        Assert.Equal(4, harness.Broker.Dispatches.Count);
+        await harness.DeliverAsync(harness.CreateMessage(new Finished("A")));
+        await harness.DeliverAsync(harness.CreateMessage(new Timeout("A")));
+        await harness.DeliverAsync(harness.CreateMessage(new Timeout("missing")));
+        Assert.Equal(4, harness.Broker.Dispatches.Count);
+        Assert.Equal(8, harness.Broker.Settlements.Count);
+        Assert.All(harness.Broker.Settlements, s => Assert.Null(s.DeadLetterReason));
+    }
+
+    [Fact]
+    public async Task MissingStarter_DeadLettersAfterLastDelayWithoutExposingKey()
+    {
+        await using var harness = CreateSagaHarness();
+        await harness.DeliverAsync(harness.CreateMessage(new Finished("private-key")));
+        var retry = Assert.Single(harness.Broker.Dispatches);
+        Assert.Null(Assert.Single(harness.Broker.Settlements).DeadLetterReason);
+
+        harness.Advance(TimeSpan.FromMinutes(1));
+        await harness.DeliverAsync(retry.Message);
+        Assert.Single(harness.Broker.Dispatches);
+        Assert.Equal(2, harness.Broker.Settlements.Count);
+        var exhausted = harness.Broker.Settlements[1];
+        Assert.Equal(RecoverabilityDecisionMaker.RetriesExhaustedDeadLetterReason, exhausted.DeadLetterReason);
+        Assert.Contains(nameof(MissingSagaException), exhausted.Description);
+        Assert.DoesNotContain("private-key", exhausted.Description);
+    }
+
+    private static ProcessorHarness CreateSagaHarness() => new(scenario =>
+    {
+        scenario.EnableInbox = true;
+        scenario.Sagas.Register<Workflow, State>();
+        scenario.Routes.MapScheduledMessage<Timeout>("timeouts");
+        scenario.Routes.MapCommand<Finish>("finish");
+        scenario.Routes.MapDelayedRetry<Finished>("retry");
+        scenario.ConfigureProcessor = options => options.Recoverability.DelayedRetries.Add(TimeSpan.FromMinutes(1));
+    });
+
     private static ProcessorHarness CreateHarness(bool inbox, bool retry = false) => new(scenario =>
     {
         scenario.EnableInbox = inbox;
@@ -241,10 +303,16 @@ public sealed class ProcessorHarnessTests
         public string Value { get; set; } = "";
     }
 
-    public sealed class Workflow : MiniBusSaga<State>, IHandleSagaMessages<Start>, IHandleSagaMessages<Timeout>
+    public sealed class Workflow : MiniBusSaga<State>, IHandleSagaMessages<Start>,
+        IHandleSagaMessages<Finished>, IHandleSagaMessages<Timeout>
     {
         public override void ConfigureHowToFindSaga(SagaMapper<State> mapper)
-            => mapper.StartsWith<Start>(m => m.Key).Correlate<Timeout>(m => m.Key);
+            => mapper.StartsWith<Start>(m => m.Key)
+                .Correlate<Finished>(m => m.Key, MissingSagaPolicy.Retry)
+                .Correlate<Timeout>(m => m.Key, MissingSagaPolicy.Retry);
+
+        public Task Handle(Finished message, MiniBusContext context, CancellationToken token)
+            => context.Send(new Finish(Data.Value), token);
 
         public Task Handle(Start message, MiniBusContext context, CancellationToken token)
         {
