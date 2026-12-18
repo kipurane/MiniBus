@@ -6,7 +6,33 @@ See the [project guide](project.md) for architecture and design decisions.
 
 Track active and completed work here as OpenSpec changes are proposed, implemented and archived. See [throughput and operations](#throughput-and-operations) for performance work and the [deferred feature backlog](#deferred-feature-backlog) for longer-term ideas.
 
-Prioritize [production reliability](#production-reliability) before extending the framework. The [architecture review](../docs/architecture-review.md) records the code paths, local reproductions, comparison with NServiceBus and MassTransit, and measurements behind these TODOs. Unchecked items are proposals for future work.
+Build on the [production reliability fixes](#production-reliability) by tackling [production tooling](#production-tooling) in the order below before extending the framework. The [architecture review](../docs/architecture-review.md) records the code paths, local reproductions, comparison with NServiceBus and MassTransit, and measurements behind these TODOs. Unchecked items are proposals for future work.
+
+### Production tooling
+
+Use the [shared tooling core](#tooling-and-local-operations) for consistent CLI and web results. The names below are proposed OpenSpec change IDs. Keep inspection read-only and expose recovery through separate, explicitly authorized actions.
+
+#### P0 — First production deployment
+
+- [ ] **1. Show outbox recovery states** (`expose-outbox-recovery-state`). Distinguish pending, claimed, retry scheduled, retry due, expired claim, quarantined and dispatched operations in filters, summaries and details. Show endpoint, attempts, next retry, quarantine time, claim age and sanitized failure category. Report expiry as unknown when the dispatcher lease is unavailable.
+- [ ] **2. Monitor dispatcher health** (`monitor-dispatcher-health`). Publish OpenTelemetry metrics with bounded dimensions for backlog growth, oldest eligible age, last successful dispatch, expired claims, retries, quarantine and settlement failures. Supply configurable alerts and example dashboards covering stalled work, dead-letter growth and missing telemetry.
+- [ ] **3. Add an operational health dashboard** (`add-operational-health-dashboard`). Show per-endpoint dispatch progress, queue and subscription depth, dead letters, processing failures, retries and overdue sagas. Link warnings to affected records. Show freshness and distinguish unavailable data from zero in both the UI and `minibus health --format json`.
+- [ ] **4. Check deployed environments** (`validate-deployed-messaging-environment`). Add a read-only `minibus doctor` command to check SQL schema and indexes, broker topology and filters, dispatcher ownership, orphaned endpoints, retry and retention settings, claim-check access, permissions and telemetry. Report checks blocked by missing privileges separately from failures.
+- [ ] **5. Protect recoverable work during cleanup** (`protect-recoverable-work-from-cleanup`). Preview deletion counts and flag scheduled retries and quarantined operations at risk. Protect them by default. Test cleanup during outages and at production volumes, including completed sagas, orphaned payloads, scheduled delivery and inbox replay windows.
+- [ ] **6. Secure shared tooling access** (`secure-shared-tooling-access`). Required for shared hosting. Provide an Entra ID hosting example, managed identities for providers, endpoint-scoped viewer, operator and administrator permissions, visible environment labels and audited sensitive access. Redact exports and keep message bodies and full saga state hidden by default.
+- [ ] **7. Bound operational queries** (`bound-operational-queries`). Measure SQL plans and logical reads for recent records, correlation searches and cleanup before adding indexes or pagination. Bound broker enumeration, add stable cursors and mark truncated results. Support browser filters by endpoint, message type, status and time, message ID search, saved searches, shareable links and sanitized exports.
+- [ ] **8. Recover quarantined outbox operations** (`recover-quarantined-outbox-operations`). Document and test a restricted procedure to requeue one operation after fixing its cause. Preserve dispatch identity and check for concurrent changes. Exercise a crash after broker acceptance and verify how operators detect possible duplicate effects.
+
+For every recovery action, require authorization, a preview, a reason, confirmation, concurrency checks, bounded execution and a durable audit record with per-message outcomes. Define how message identity, inbox deduplication and business idempotency interact before enabling retries.
+
+#### P1 — Incident investigation and recovery
+
+- [ ] **9. Correlate processing diagnostics** (`correlate-processing-diagnostics`). Choose the first local structured log source, such as JSON files or OpenTelemetry collector output. Trace one workflow across producer, SQL replay and consumer using message, correlation, causation, trace and saga IDs. Show attempts, retries and trace links, mark gaps in history and make business identifiers opt-in.
+- [ ] **10. Group dead-letter failures** (`group-dead-letter-failures`). Group by sanitized reason, message type and endpoint. Show observation times, trends, delivery counts where available, representative samples and links to traces and troubleshooting guidance. Distinguish bounded samples from complete counts.
+- [ ] **11. Diagnose stalled sagas** (`diagnose-stalled-sagas`). Compare age and last update with per-type expectations. Show related messages, known timeouts, concurrency conflicts, missing-saga events and application-provided redacted summaries.
+- [ ] **12. Resubmit dead-lettered messages** (`resubmit-dead-letter-messages`). Apply the P0 recovery safeguards to one message at a time. Test duplicate suppression, partial failure and recovery of a failed subscription without repeating work at healthy subscribers.
+
+Exercise incident scenarios across these changes. Stop a dispatcher, interrupt Service Bus, deploy an incompatible contract, exhaust retries and stall a saga. Verify operators can identify affected work and confirm recovery. Interrupt SQL and telemetry separately to check that missing evidence never appears healthy.
 
 ### Development and verification improvements
 
@@ -122,7 +148,7 @@ Basic saga contracts, correlation, invocation, in-memory persistence, SQL persis
 
 ### Tooling and local operations
 
-The first tooling increment should harden a shared model before investing heavily in UI. CLI and UI should reuse the same core services so command output, API responses, and UI screens describe the same MiniBus state.
+The completed local tooling provides the foundation for [production tooling](#production-tooling).
 
 - [x] Create a tooling proposal that defines the shared tooling substrate, package/project boundaries, provider model, and first safe operations.
 - [x] Add a provider-neutral tooling core for read models and action contracts over inbox, outbox, sagas, broker state, and observability sources.
@@ -132,7 +158,6 @@ The first tooling increment should harden a shared model before investing heavil
 - [x] [Verify broker diagnostics through the public CLI](changes/harden-broker-diagnostics/tasks.md#verification). Cover broker-only and missing settings, absent counts versus reported zero, wrapped SDK errors and correlation/type fallbacks. Keep peek output bounded, asynchronous and metadata-only.
 - [x] [Prevent stale responses in the web client and use the full inbox key](changes/keep-tooling-results-current/tasks.md#verification). Test rapid view changes, competing timeline queries and identical message IDs at two endpoints.
 - [x] [Peek at one dead-letter queue beside a SQL timeline](changes/inspect-dead-letters-in-browser/tasks.md#verification). Compare exact correlation matches in a bounded, read-only metadata sample from a queue or subscription.
-- [ ] Decide the first structured log source for local tooling, such as JSON log files, OpenTelemetry collector output, or a MiniBus-native audit/event store.
 - [x] Add a CLI console app over the shared tooling core for local troubleshooting, scripts, and CI diagnostics.
 - [x] Add `MiniBus.Tooling.Web` as a packaged ASP.NET Core Minimal API over the shared tooling core so the UI and future remote tooling use a stable HTTP boundary.
 - [x] Add a React and TypeScript UI served by `MiniBus.Tooling.Web`, focused first on read-only correlated message timelines, inbox/outbox state, saga state, and list/detail troubleshooting views.
@@ -158,17 +183,14 @@ These are the highest priority fixes from the [review findings](../docs/architec
 - [x] Enlist [handler SQL commands](../src/MiniBus.Persistence.Sql/README.md#handler-sql-commands) in the active MiniBus transaction. [SQL Server verification](changes/enlist-handler-sql/tasks.md#verification) covers atomic rollback of business state, saga data, inbox and outgoing operations, retries and caller ownership.
 - [x] Enqueue [transactional outgoing operations from HTTP requests or workers](../src/MiniBus.Persistence.Sql/README.md#http-requests-and-workers) without an inbound delivery. [SQL Server verification](changes/transactional-sql-producer/tasks.md#verification) covers application-owned commit, rollback and retry after ambiguous dispatch.
 - [x] Add an [opt-in missing-saga policy](../src/MiniBus.AzureFunctions/README.md#events-that-arrive-before-the-saga-starts) for early follow-up events. [Verification](changes/retry-missing-sagas/tasks.md#verification) covers bounded redelivery, completed sagas and late timeouts.
-- [ ] Expose dispatcher health, oldest pending age, claim expiry, retries, quarantine and settlement failures. Trace a single workflow across producer, SQL replay and consumer with bounded metric dimensions.
 
 ### Throughput and operations
 
-Use the [local timing method and workload matrix](../docs/architecture-review.md#bottlenecks-and-how-to-measure-them) to establish a baseline before changing defaults.
+Use the [local timing method and workload matrix](../docs/architecture-review.md#bottlenecks-and-how-to-measure-them) to establish a baseline before changing defaults. [Production tooling](#production-tooling) items 5 and 7 cover cleanup and query performance.
 
 - [ ] Benchmark direct and durable delivery under steady load, bursts and dependency failures. Record p50/p95/p99 end-to-end latency, throughput, allocations, pool waits, lock loss, backlog recovery time and duplicate effects across host concurrency and saga key distributions.
 - [ ] Compare sequential dispatch with bounded concurrency, grouped sends and batched SQL writes. Preserve per-row outcomes, scheduling, cancellation and deterministic replay. Verify lease headroom and the timer's ability to catch up.
 - [ ] Measure SQL transaction duration with slow handlers, claim-check reads and writes, and large outgoing batches. Profile serialization, header copies, handler reflection and Blob container checks before optimizing them.
-- [ ] Exercise retention and cleanup at production volumes. Cover completed sagas, orphaned payloads, scheduled delivery and replay windows. Verify cleanup never silently removes work that operators expect to recover.
-- [ ] Bound tooling queries and inventory enumeration. Compare SQL plans and logical reads for recent records, correlation searches and cleanup before adding indexes or pagination.
 
 ---
 
@@ -181,8 +203,14 @@ This list captures capabilities that may become valuable later but should not di
 - [ ] Add request/reply if a workflow needs typed responses. Define correlation, deadlines, fault replies, late responses and outbox behavior first.
 - [ ] Add optional Azure Table Storage inbox and saga persistence if MiniBus needs a SQL-free Azure Storage reliability mode for lightweight/serverless workloads.
 - [ ] Add an optional one-topic-per-event-type topology if the shared topic plus subscription filter model becomes too limiting.
-- [ ] Add browser inventory if [targeted DLQ inspection](#tooling-and-local-operations) and CLI discovery prove insufficient.
-- [ ] Keep manual retries, DLQ resubmission and message replay gated on explicit authorization, audit, idempotency and operator safeguards.
+
+### Deferred tooling
+
+- [ ] Add browser inventory if [targeted DLQ inspection](#tooling-and-local-operations) and CLI discovery prove insufficient. Defer a full Service Bus Explorer replacement until specific gaps justify it.
 - [ ] Add Azure Monitor/Application Insights query integration for hosted UI diagnostics if local structured log reading is not enough.
 - [ ] Add a durable MiniBus-native audit/event store if SQL inbox/outbox/saga state plus logs/traces cannot answer message timeline questions reliably.
 - [ ] Add remote Azure Container Apps or Container Apps Environment deployment templates for the tooling API/UI if local tooling proves useful enough.
+- [ ] Evaluate bounded group retries and historical replay after single-message recovery is proven. Apply the [production recovery safeguards](#production-tooling) to each operation. Keep unrestricted bulk replay out of scope.
+- [ ] Defer general-purpose message composition, sending and arbitrary body editing until a specific operator workflow justifies write access.
+- [ ] Revisit graphical saga design and manual state changes only if read-only saga diagnostics reveal a concrete need. Treat state changes as recovery actions.
+- [ ] Consider custom log aggregation or dedicated hosted monitoring infrastructure only if existing telemetry backends and dashboards cannot meet operational needs.
