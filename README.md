@@ -224,7 +224,15 @@ services.AddMiniBusAzureFunctions(options =>
 
 Primary names and aliases are case-sensitive. Choose names that remain unchanged when CLR types or assemblies move. The first name is written for new messages; aliases are accepted when reading older messages. Unregistered contracts retain assembly-qualified names. Configure the same mappings in consumers, producers, and any separately hosted outbox dispatcher.
 
-Deploy consumers with the mappings before producers emit stable names. Keep old names as aliases until queued, scheduled, and outbox messages have drained, including during rollback. A stable name resolves the contract type; it does not transform incompatible message bodies or provide schema versioning.
+#### Upgrading a contract
+
+1. **Capture old inputs.** Save sanitized examples of queued bodies and headers, pending outbox rows and active saga data before upgrading. Keep the bytes fixed in tests. Check business values as well as successful deserialization. A renamed property can silently become zero or null. See the [compatibility fixtures](tests/MiniBus.AcceptanceTests/ContractCompatibilityTests.cs).
+2. **Deploy readers first.** Teach consumers and dispatchers both names and payload shapes while producers still write the old format. Include scheduled messages, retries and subscription filters. Outbox replay preserves stored bytes and existing message type headers. Verify the old rows reach the intended handler before switching producers.
+3. **Keep a rollback path.** Stop new-format writes first. Roll readers back only to a version that can process everything already emitted and read any updated saga state. Otherwise keep compatible readers running while you drain or migrate the data. Retain aliases through the longest queue, schedule, retry, outbox, quarantine and dead-letter replay window.
+
+An alias selects a CLR type. If `quantity` changes from an object to an integer, register a separate legacy contract and map its units explicitly in a handler, or use a version-aware `IMessageSerializer`. Give incompatible new messages a distinct identity. Test both formats and reject ambiguous conversions. For messages already sharing one identity, the reader must distinguish the shapes before binding them.
+
+SQL saga lookup uses the assembly-qualified data type and correlation ID. Message aliases cannot redirect that lookup. Keep the key stable or pause writers, back up the rows and migrate the type key and JSON together. Check for key collisions, preserve IDs and completion state, then reload with fresh version tokens and verify a follow-up before resuming. Rehearse the reverse migration before deploying if old code must resume those sagas.
 
 ### Verification command
 
