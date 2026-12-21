@@ -215,13 +215,54 @@ public sealed class LiveProcessingIntegrationTests : LiveServiceBusTestBase
         Assert.Null(await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(3)));
     }
 
+    [LiveServiceBusFact]
+    public async Task MalformedInputs_DeadLetterWithRedactedDiagnosticsWithoutInvokingHandler()
+    {
+        var scope = CreateScope("malformed-inputs");
+        var queue = await scope.CreateQueueAsync();
+        await using var receiver = scope.CreateQueueReceiver(queue);
+        await using var deadLetters = scope.CreateDeadLetterReceiver(queue);
+        await using var sender = scope.Client.CreateSender(queue);
+        await using var transport = new AzureServiceBusSender(scope.Client);
+        var serializer = new SystemTextJsonMessageSerializer();
+        var handler = new SuccessfulHandler();
+        await using var provider = BuildProvider(serializer, transport, handler, immediateRetries: 0, redact: true);
+        var processor = provider.GetRequiredService<MiniBusProcessor>();
+
+        await VerifyAsync(BinaryData.FromString("{"), typeof(SuccessfulCommand).AssemblyQualifiedName!,
+            RecoverabilityDecisionMaker.RetriesExhaustedDeadLetterReason, typeof(System.Text.Json.JsonException));
+        await VerifyAsync(serializer.Serialize(new SuccessfulCommand(Guid.NewGuid()), typeof(SuccessfulCommand)),
+            "unknown.live.contract", RecoverabilityDecisionMaker.PermanentFailureDeadLetterReason,
+            typeof(MiniBusMessageTypeResolutionException));
+
+        async Task VerifyAsync(BinaryData body, string identity, string reason, Type error)
+        {
+            var input = new ServiceBusMessage(body) { MessageId = Guid.NewGuid().ToString("N") };
+            input.ApplicationProperties[HeaderNames.MessageType] = identity;
+            await sender.SendMessageAsync(input);
+            var received = await LiveServiceBusWait.ReceiveAsync(receiver, queue, ReceiveTimeout);
+            Assert.Equal(input.MessageId, received.MessageId);
+            await processor.ProcessAsync(received, new ReceiverMessageActions(receiver));
+            Assert.Equal(0, handler.InvocationCount);
+
+            var failed = await LiveServiceBusWait.ReceiveAsync(deadLetters, $"{queue}/$deadletterqueue", ReceiveTimeout);
+            Assert.Equal(input.MessageId, failed.MessageId);
+            Assert.Equal(reason, failed.DeadLetterReason);
+            Assert.Contains($"ExceptionType={error.FullName}", failed.DeadLetterErrorDescription);
+            Assert.Contains("ExceptionMessage=[REDACTED]", failed.DeadLetterErrorDescription);
+            Assert.DoesNotContain(identity, failed.DeadLetterErrorDescription);
+            await deadLetters.CompleteMessageAsync(failed);
+        }
+    }
+
     private static ServiceProvider BuildProvider<TMessage>(
         IMessageSerializer serializer,
         IAzureServiceBusSender sender,
         IHandleMessages<TMessage> handler,
         int immediateRetries,
         string? retryQueue = null,
-        int delayedRetries = 0)
+        int delayedRetries = 0,
+        bool redact = false)
         where TMessage : IMessage
     {
         var services = new ServiceCollection();
@@ -240,6 +281,7 @@ public sealed class LiveProcessingIntegrationTests : LiveServiceBusTestBase
         {
             options.EndpointName = "LiveAzureServiceBus";
             options.Recoverability.ImmediateRetries = immediateRetries;
+            options.Recoverability.RedactExceptionMessages = redact;
             options.Recoverability.DeadLetterAfterRetriesExhausted = true;
             for (var i = 0; i < delayedRetries; i++)
             {

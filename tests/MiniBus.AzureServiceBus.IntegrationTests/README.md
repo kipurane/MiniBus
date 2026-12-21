@@ -6,6 +6,8 @@ Live transport coverage checks stable contract metadata and schedules the same d
 
 The lock-expiration scenario holds the handler open until a second receiver obtains the same message on a queue with a ten-second lock. It checks that failed completion propagates without repeating the handler or scheduling a retry. The exhaustion scenario follows two delayed copies through a duplicate-detecting queue and checks the final dead-letter diagnostics.
 
+Scheduled outbox replay checks that two dispatches yield a single delivery when due. Malformed JSON and an unknown contract each reach the dead-letter queue with redacted diagnostics. The claim-check scenario uses an in-memory payload store and a live queue to verify the reference and restored payload on both deliveries. It requires no Azure Storage account.
+
 ## Prerequisites
 
 Use a dedicated test namespace rather than an application namespace. The connection string must allow:
@@ -47,4 +49,6 @@ Only missing opt-in or missing configuration causes a skip. Once live execution 
 
 The suite does not print connection strings or shared access keys. Keep the connection string in a local secret store or protected CI environment and do not enable verbose environment dumps.
 
-The manual GitHub Actions workflow uses the protected `MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING` secret. Ordinary pull-request validation does not require or run live Azure tests.
+The [live workflow](../../.github/workflows/live-azure-servicebus-tests.yml) runs manually and automatically when a same-repository pull request opens. Fork and Dependabot pull requests are excluded. Later pushes do not repeat the live run. Use manual dispatch to test a newer revision.
+
+Only the test step receives `MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING` from the `live-azure-servicebus-tests` environment. Environment approval rules still apply. A missing secret skips live execution with a notice on pull requests and fails manual runs. The ordinary verification jobs remain independent of Azure credentials.
