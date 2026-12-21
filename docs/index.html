@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MiniBus — Architect & Developer Introduction</title>
+  <title>MiniBus — Reliable messaging for Azure Functions</title>
   <style>
     :root {
       --bg: #0b1020;
@@ -46,12 +46,21 @@
       padding: 36px 0 64px;
     }
 
-    .hero {
-      display: grid;
-      grid-template-columns: 1.25fr .75fr;
-      gap: 26px;
-      align-items: stretch;
-      margin-bottom: 28px;
+    .masthead, .actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 20px;
+      font-weight: 650;
+    }
+    .masthead { justify-content: space-between; }
+    .brand { font-size: 1.4rem; letter-spacing: -.04em; }
+    .brand small { color: var(--accent-2); font-size: .85rem; letter-spacing: 0; margin-left: 8px; }
+    .primary {
+      background: var(--accent);
+      color: var(--bg);
+      padding: 11px 20px;
+      border-radius: 9px;
     }
 
     .card {
@@ -61,103 +70,40 @@
       box-shadow: 0 20px 50px var(--shadow);
     }
 
-    .hero > *, .grid-2 > *, .grid-3 > *, .grid-4 > *, .step > *, .matrix-row > * {
+    .grid-2 > *, .grid-3 > *, .grid-4 > *, .step > *, .matrix-row > * {
       min-width: 0;
       overflow-wrap: anywhere;
     }
 
-    .hero-main {
-      padding: 38px;
-      position: relative;
-      overflow: hidden;
-    }
-
-    .hero-main:after {
-      content: "";
-      position: absolute;
-      width: 360px;
-      height: 360px;
-      border-radius: 999px;
-      right: -130px;
-      top: -130px;
-      background: radial-gradient(circle, rgba(125,211,252,.22), transparent 65%);
-      pointer-events: none;
-    }
-
-    .eyebrow {
-      font-size: .82rem;
-      letter-spacing: .13em;
-      text-transform: uppercase;
-      color: var(--accent-2);
-      font-weight: 700;
-      margin-bottom: 14px;
-    }
-
     h1 {
-      font-size: clamp(2.6rem, 6vw, 5rem);
-      line-height: .95;
-      margin: 0 0 18px;
+      font-size: clamp(2.4rem, 6vw, 4.8rem);
+      line-height: 1.05;
+      margin: 0 0 20px;
       letter-spacing: -.055em;
     }
-
-    .lead {
-      font-size: 1.2rem;
-      color: var(--muted);
-      max-width: 760px;
-      margin: 0 0 24px;
-    }
-
-    .chips { display: flex; flex-wrap: wrap; gap: 10px; }
-    .chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      border: 1px solid rgba(125,211,252,.28);
-      background: rgba(125,211,252,.08);
-      color: #dff7ff;
-      padding: 8px 12px;
-      border-radius: 999px;
-      font-size: .9rem;
-      white-space: nowrap;
-    }
-
-    a.chip { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
-
-    .hero-side {
-      padding: 24px;
-      display: grid;
-      gap: 14px;
-    }
-
-    .stat {
-      padding: 18px;
-      border-radius: 14px;
-      background: rgba(255,255,255,.045);
-      border: 1px solid rgba(255,255,255,.08);
-    }
-    .stat strong { display: block; font-size: 1.45rem; margin-bottom: 2px; }
-    .stat span { color: var(--muted); font-size: .92rem; }
-
-    .toc {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 10px;
-      margin-bottom: 28px;
-    }
-    .toc a {
+    h1 span { display: block; color: var(--accent-2); }
+    #overview { padding: clamp(36px, 5vw, 72px) 0; }
+    .lead { font-size: 1.2rem; max-width: 60ch; margin-bottom: 24px; }
+    .features { margin-top: 48px; }
+    .features a { display: block; color: var(--text); font-size: 1.2rem; font-weight: 650; }
+    .features svg {
       display: block;
-      text-align: center;
-      padding: 12px 10px;
-      border-radius: 14px;
-      background: rgba(255,255,255,.055);
-      border: 1px solid rgba(255,255,255,.08);
-      color: var(--text);
-      font-weight: 650;
-      font-size: .92rem;
+      width: 30px;
+      height: 30px;
+      stroke: var(--accent);
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+      margin-bottom: 12px;
     }
-
-    section { margin: 28px 0; }
-    .section-card { padding: 28px; overflow-wrap: anywhere; }
+    .features p { max-width: 45ch; margin: 6px 0 0; }
+    #guide { border-top: 1px solid var(--line); padding-top: 32px; }
+    details { margin: 10px 0; padding: 0 24px; overflow-wrap: anywhere; scroll-margin-top: 12px; }
+    details[open] { padding-bottom: 24px; }
+    summary { cursor: pointer; color: var(--accent); padding: 16px 0; }
+    summary h3 { display: inline; color: var(--text); margin-left: 8px; }
+    summary:hover h3 { color: var(--accent); }
 
     h2 {
       font-size: clamp(1.6rem, 3vw, 2.3rem);
@@ -349,83 +295,76 @@
     }
 
     @media (max-width: 960px) {
-      .hero, .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
-      .toc { grid-template-columns: repeat(2, 1fr); }
+      .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+      .features { gap: 28px; }
       .matrix-row { grid-template-columns: 1fr; }
     }
 
     @media (max-width: 540px) {
       .shell { width: calc(100vw - 24px); padding-top: 12px; }
-      .section-card, .hero-main, .hero-side { padding: 16px; }
+      details { padding-inline: 14px; }
       .step { gap: 8px; padding: 10px; }
     }
 
     @media print {
       body { background: #fff; color: #111; }
-      .card, .mini-card, .toc a, .step, .matrix-row { box-shadow: none; border-color: #ddd; background: #fff; }
-      p, .muted, .stat span, .step span, .matrix-row span { color: #333; }
-      h1, h2, h3, .stat strong { color: #111; }
+      .card, .mini-card, .step, .matrix-row { box-shadow: none; border-color: #ddd; background: #fff; }
+      p, .muted, .step span, .matrix-row span { color: #333; }
+      h1, h2, h3, h1 span, summary h3 { color: #111; }
       pre { background: #f7f7f7; color: #111; border-color: #ddd; white-space: pre-wrap; }
       .flow svg, .grid-2 .flow svg { min-width: 0; }
       .comparison tr { break-inside: avoid; }
       .comparison .key-benefit strong, .comparison .badge { color: #111; }
       .comparison .key-benefit td:last-child { box-shadow: none; }
       .comparison th, .comparison td { color: #111 !important; background: white !important; }
-      .toc { display: none; }
+      details::details-content { content-visibility: visible; }
     }
   </style>
 </head>
 <body>
   <main class="shell">
-    <header class="hero">
-      <div class="hero-main card">
-        <div class="eyebrow">MiniBus · .NET preview</div>
-        <h1>Reliable messaging for Azure Functions and Azure Service Bus.</h1>
-        <p class="lead">
-          MiniBus is a compact .NET message-processing framework for Azure Functions and Azure Service Bus.
-          It keeps Azure Functions triggers and Azure SDK types at the edge, while business code works with
-          message contracts, handlers, sagas, and <code>MiniBusContext</code>.
-        </p>
-        <div class="chips">
-          <a class="chip" href="https://github.com/kipurane/MiniBus">GitHub repository</a>
-          <a class="chip" href="https://github.com/kipurane/MiniBus/blob/main/README.md#projects">Package guides</a>
-          <span class="chip">Azure Functions isolated worker</span>
-          <span class="chip">Azure Service Bus</span>
-          <span class="chip">Handlers + sagas</span>
-          <span class="chip">SQL inbox/outbox</span>
-          <span class="chip">Blob claim-check/audit</span>
-        </div>
-      </div>
-
-      <aside class="hero-side card">
-        <div class="stat">
-          <strong>Thin adapter</strong>
-          <span>Function triggers delegate to <code>MiniBusProcessor</code>; handlers stay transport-neutral.</span>
-        </div>
-        <div class="stat">
-          <strong>Explicit core</strong>
-          <span>Contracts, routing, persistence and recoverability are configured in application startup.</span>
-        </div>
-        <div class="stat">
-          <strong>Reliability path</strong>
-          <span>Inbox, outbox and saga state can be persisted to SQL; large payloads can use Blob claim-check.</span>
-        </div>
-      </aside>
+    <header class="masthead">
+      <div class="brand">MiniBus <small>.NET preview</small></div>
+      <a href="https://github.com/kipurane/MiniBus">GitHub ↗</a>
     </header>
 
-    <nav class="toc" aria-label="Page sections">
-      <a href="#mental-model">Why MiniBus?</a>
-      <a href="#processing">Processing</a>
-      <a href="#projects">Projects</a>
-      <a href="#handlers">Handlers</a>
-      <a href="#sagas">Sagas</a>
-      <a href="#start">Get started</a>
-      <a href="#startup">Startup code</a>
-      <a href="#operations">Operations</a>
-    </nav>
+    <section id="overview" aria-labelledby="headline">
+      <h1 id="headline">Reliable messaging for <span>Azure Functions</span></h1>
+      <p class="lead">Write your business logic in C# handlers. MiniBus handles routing and retries for Azure Service Bus messages.</p>
+      <nav class="actions" aria-label="Explore MiniBus">
+        <a class="primary" href="#start">Run the sample</a>
+        <a href="#guide">Developer guide ↓</a>
+      </nav>
 
-    <section id="mental-model" class="section-card card">
-      <h2>1. Why use MiniBus with Azure Service Bus?</h2>
+      <div class="features grid-3">
+        <div>
+          <a href="#handlers">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18"/></svg>
+            Test handlers without Azure
+          </a>
+          <p>Pass a typed message straight to your handler in a unit test. No Functions host or broker required.</p>
+        </div>
+        <div>
+          <a href="#operations">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m0 1 2 2 5-5"/></svg>
+            Recover after a crash
+          </a>
+          <p>With the SQL inbox and outbox, MiniBus skips completed work on redelivery and retries pending sends.</p>
+        </div>
+        <div>
+          <a href="#sagas">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="19" cy="19" r="3"/><path d="M8 12h1q3 0 3-3v-1q0-3 4-3M9 12q3 0 3 3v1q0 3 4 3"/></svg>
+            Track long-running workflows
+          </a>
+          <p>Use a saga to follow an invoice across messages and act if payment misses its deadline.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="guide" aria-labelledby="guide-title">
+      <h2 id="guide-title">Developer guide</h2>
+    <details id="mental-model" class="card">
+      <summary><h3>Why use MiniBus with Azure Service Bus?</h3></summary>
       <p>
         <strong>Use Service Bus directly</strong> when a simple trigger and a few sends cover your workflow.
         <strong>Add MiniBus</strong> when several handlers need the same routing, retry or recovery rules.
@@ -632,10 +571,10 @@
         <strong>Design rule:</strong> application handlers should not depend on <code>ServiceBusReceivedMessage</code>,
         <code>ServiceBusMessageActions</code>, Azure Functions binding attributes, or Azure SDK transport details.
       </div>
-    </section>
+    </details>
 
-    <section id="processing" class="section-card card">
-      <h2>2. What happens under the hood</h2>
+    <details id="processing" class="card">
+      <summary><h3>Message processing and retries</h3></summary>
       <div class="grid-2">
         <div>
           <div class="steps">
@@ -667,10 +606,10 @@
             local dispatch timings and a comparison with NServiceBus and MassTransit.</p>
         </div>
       </div>
-    </section>
+    </details>
 
-    <section id="projects" class="section-card card">
-      <h2>3. Project/package map</h2>
+    <details id="projects" class="card">
+      <summary><h3>Projects and packages</h3></summary>
       <p>
         The arrows show direct project references for the runtime packages and testing helpers. Analyzers and source generators run at build time. The CLI and web app share tooling contracts, SQL readers and the Service Bus dead-letter reader.
       </p>
@@ -730,10 +669,10 @@
           <line x1="345" y1="191" x2="370" y2="191" stroke="#a7f3d0" stroke-width="2" marker-end="url(#arrow2)"/>
         </svg>
       </div>
-    </section>
+    </details>
 
-    <section id="handlers" class="section-card card">
-      <h2>4. One invoice handler, two implementations</h2>
+    <details id="handlers" class="card">
+      <summary><h3>Invoice handlers with and without MiniBus</h3></summary>
       <p>Both examples start with a deserialized <code>CreateInvoice</code> command. Each publishes
         <code>InvoiceCreated</code> to the <code>domain-events</code> topic and sends
         <code>ReserveInventory</code> to the <code>inventory-queue</code> queue.
@@ -820,10 +759,10 @@
           <div class="matrix-row"><strong>Test directly</strong><span>Unit test handler logic without Azure Functions host, Service Bus emulator, or Azure SDK objects unless infrastructure behavior is under test.</span></div>
         </div>
       </div>
-    </section>
+    </details>
 
-    <section id="sagas" class="section-card card">
-      <h2>5. One payment timeout, two implementations</h2>
+    <details id="sagas" class="card">
+      <summary><h3>Sagas and payment timeouts</h3></summary>
       <p>When <code>InvoiceCreated</code> arrives, start tracking the invoice and schedule
         <code>InvoicePaymentTimeout</code> for seven days later. When the timeout arrives, find the invoice
         by ID and mark it timed out. Ignore timeouts for unknown or completed invoices.</p>
@@ -1004,10 +943,10 @@ services.AddMiniBusSqlPersistence(connectionString);</code></pre>
           </div>
         </div>
       </div>
-    </section>
+    </details>
 
-    <section id="start" class="section-card card">
-      <h2>6. Starting development</h2>
+    <details id="start" class="card">
+      <summary><h3>Run the sample or start a project</h3></summary>
       <div class="grid-2">
         <div>
           <h3>Run Billing and Inventory locally</h3>
@@ -1056,10 +995,10 @@ python3 eng/verify.py release</code></pre>
           </div>
         </div>
       </div>
-    </section>
+    </details>
 
-    <section id="startup" class="section-card card">
-      <h2>7. Reference startup composition</h2>
+    <details id="startup" class="card">
+      <summary><h3>Startup configuration</h3></summary>
       <p>
         A typical Azure Functions endpoint composes the adapter, serializer, handlers, routes, transport dispatcher, Service Bus client,
         delayed retry scheduler, saga registry and optional SQL persistence.
@@ -1100,10 +1039,10 @@ services.AddSingleton(sagaRegistry);
 services.AddSingleton&lt;SagaInvoker&gt;();
 
 services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
-    </section>
+    </details>
 
-    <section id="operations" class="section-card card">
-      <h2>8. Operational decisions</h2>
+    <details id="operations" class="card">
+      <summary><h3>SQL persistence, recovery and troubleshooting</h3></summary>
       <div class="grid-3">
         <div class="mini-card">
           <h3>Outbox dispatch</h3>
@@ -1185,13 +1124,33 @@ minibus show correlation --correlation-id "$CORRELATION_ID" --format json</code>
         Peek reads metadata and leaves dead-lettered messages in place.</p>
       <pre><code>minibus broker queues
 minibus broker dlq peek --queue billing-queue --limit 10</code></pre>
+    </details>
+
     </section>
 
     <footer class="footer">
       <p>
-        See the <a href="https://github.com/kipurane/MiniBus/blob/main/README.md">setup guide</a> and <a href="https://github.com/kipurane/MiniBus/blob/main/openspec/backlog.md#remaining-feature-backlog">feature and reliability backlog</a>.
+        <a href="#overview">Back to overview ↑</a> · See the <a href="https://github.com/kipurane/MiniBus/blob/main/README.md">setup guide</a>, <a href="https://github.com/kipurane/MiniBus/blob/main/README.md#projects">package guides</a> and <a href="https://github.com/kipurane/MiniBus/blob/main/openspec/backlog.md#remaining-feature-backlog">feature and reliability backlog</a>.
       </p>
     </footer>
   </main>
+  <script>
+    // Reveal bookmarked topics and links into a closed chapter.
+    function showTopic() {
+      const target = document.getElementById(location.hash.slice(1));
+      const topic = target?.closest('details');
+      if (topic) {
+        topic.open = true;
+        target.scrollIntoView();
+      }
+    }
+    // Reopening the current link does not fire hashchange.
+    document.addEventListener('click', event => {
+      const link = event.target.closest('a[href^="#"]');
+      if (link?.hash === location.hash) showTopic();
+    });
+    window.addEventListener('hashchange', showTopic);
+    showTopic();
+  </script>
 </body>
 </html>
