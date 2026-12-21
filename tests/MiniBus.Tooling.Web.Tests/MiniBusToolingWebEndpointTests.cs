@@ -82,22 +82,31 @@ public sealed class MiniBusToolingWebEndpointTests
                     new DateTimeOffset(2026, 5, 27, 10, 0, 0, TimeSpan.Zero),
                     null,
                     null,
-                    0,
-                    null,
-                    MiniBusOutboxStatus.Pending,
+                    3,
+                    "SQL_OUTBOX_DISPATCH_FAILED",
+                    MiniBusOutboxStatus.Quarantined,
                     new Dictionary<string, string>())
+                {
+                    QuarantinedUtc = new DateTimeOffset(2026, 5, 27, 11, 0, 0, TimeSpan.Zero)
+                }
             });
 
         var found = await MiniBusToolingWebEndpoints.GetOutboxDetailAsync(
             "outgoing-1",
-            new MiniBusToolingQueryParameters(),
+            new MiniBusToolingQueryParameters { Status = "Quarantined" },
             reader);
+        Assert.Equal("Quarantined", reader.LastOutboxFilter?.Status);
+        var response = await ExecuteAsync(found);
+        Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
+        Assert.Contains("\"statusName\":\"Quarantined\"", response.Body);
+        Assert.Contains("\"quarantinedUtc\":\"2026-05-27T11:00:00", response.Body);
+        Assert.Contains("SQL_OUTBOX_DISPATCH_FAILED", response.Body);
+
         var missing = await MiniBusToolingWebEndpoints.GetOutboxDetailAsync(
             "missing",
             new MiniBusToolingQueryParameters(),
             reader);
 
-        Assert.Equal(StatusCodes.Status200OK, (await ExecuteAsync(found)).StatusCode);
         Assert.Equal(StatusCodes.Status404NotFound, (await ExecuteAsync(missing)).StatusCode);
         Assert.Equal(1, reader.LastOutboxFilter?.Limit);
     }

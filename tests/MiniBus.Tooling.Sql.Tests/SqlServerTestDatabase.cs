@@ -66,13 +66,16 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
         string correlationId,
         DateTimeOffset? dispatchedUtc,
         string? lastError,
-        DateTimeOffset? createdUtc = null)
+        DateTimeOffset? createdUtc = null,
+        DateTimeOffset? claimedUtc = null,
+        DateTimeOffset? nextAttemptUtc = null,
+        DateTimeOffset? quarantinedUtc = null)
     {
         await ExecuteNonQueryAsync($"""
             INSERT INTO [{SchemaName}].[Outbox]
-                (Id, OutgoingMessageId, EndpointName, IncomingMessageId, OperationKind, MessageType, Body, HeadersJson, CorrelationId, DueTime, CreatedUtc, ClaimedUtc, DispatchedUtc, AttemptCount, LastError)
+                (Id, OutgoingMessageId, EndpointName, IncomingMessageId, OperationKind, MessageType, Body, HeadersJson, CorrelationId, DueTime, CreatedUtc, ClaimedUtc, DispatchedUtc, AttemptCount, LastError, NextAttemptUtc, QuarantinedUtc)
             VALUES
-                (@Id, @OutgoingMessageId, @EndpointName, @IncomingMessageId, @OperationKind, @MessageType, @Body, @HeadersJson, @CorrelationId, NULL, @CreatedUtc, NULL, @DispatchedUtc, @AttemptCount, @LastError);
+                (@Id, @OutgoingMessageId, @EndpointName, @IncomingMessageId, @OperationKind, @MessageType, @Body, @HeadersJson, @CorrelationId, NULL, @CreatedUtc, @ClaimedUtc, @DispatchedUtc, @AttemptCount, @LastError, @NextAttemptUtc, @QuarantinedUtc);
             """,
             Parameter("@Id", Guid.NewGuid()),
             Parameter("@OutgoingMessageId", outgoingMessageId),
@@ -85,7 +88,10 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
             Parameter("@CorrelationId", correlationId),
             Parameter("@CreatedUtc", createdUtc ?? DateTimeOffset.UtcNow),
             Parameter("@DispatchedUtc", dispatchedUtc),
-            Parameter("@AttemptCount", lastError is null ? 0 : 1),
+            Parameter("@ClaimedUtc", claimedUtc),
+            Parameter("@NextAttemptUtc", nextAttemptUtc),
+            Parameter("@QuarantinedUtc", quarantinedUtc),
+            Parameter("@AttemptCount", lastError is null && claimedUtc is null ? 0 : 1),
             Parameter("@LastError", lastError));
     }
 

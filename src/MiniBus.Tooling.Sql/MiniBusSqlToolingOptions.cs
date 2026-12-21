@@ -11,6 +11,8 @@ public sealed class MiniBusSqlToolingOptions
 
     public bool IsUiAvailable { get; set; }
 
+    public int? OutboxClaimLeaseSeconds { get; set; }
+
     public string SchemaName { get; set; } = "MiniBus";
 
     public string InboxTableName { get; set; } = "Inbox";

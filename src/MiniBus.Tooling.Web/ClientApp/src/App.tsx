@@ -97,6 +97,29 @@ export function App() {
 }
 
 function RecordList({ view, title }: { view: ViewName; title: string }) {
+  const [status, setStatus] = useState("");
+  return (
+    <>
+      {view === "outbox" && (
+        <label className="outbox-filter">
+          Recovery state
+          <select value={status} onChange={event => setStatus(event.target.value)}>
+            <option value="">All states</option>
+            {["Pending", "Claimed", "RetryScheduled", "RetryDue", "ExpiredClaim", "Quarantined", "Dispatched", "Failed"]
+              .map(state => <option key={state} value={state}>{stateLabel(state)}</option>)}
+          </select>
+        </label>
+      )}
+      <RecordResults key={status} title={title} path={status ? `${view}?status=${status}` : view} />
+    </>
+  );
+}
+
+function stateLabel(state: string) {
+  return state.replace(/([a-z])([A-Z])/g, (_, end, start) => end + " " + start.toLowerCase());
+}
+
+function RecordResults({ path, title }: { path: string; title: string }) {
   const [records, setRecords] = useState<ToolingRecord[]>([]);
   const [selected, setSelected] = useState<ToolingRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,11 +127,11 @@ function RecordList({ view, title }: { view: ViewName; title: string }) {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    getJson<ToolingRecord[]>(`/api/tooling/${view}`, signal)
+    getJson<ToolingRecord[]>(`/api/tooling/${path}`, signal)
       .then(result => { if (!signal.aborted) setRecords(result); })
       .catch((reason: Error) => { if (!signal.aborted) setError(reason.message); });
     return () => controller.abort();
-  }, [view]);
+  }, [path]);
 
   return (
     <>
@@ -116,7 +139,7 @@ function RecordList({ view, title }: { view: ViewName; title: string }) {
       <div className="content">
         <section className="list" aria-label={`${title} records`}>
           {records.map((record, index) => (
-            <button key={recordKey(record, index)} onClick={() => setSelected(record)} type="button">
+            <button aria-pressed={selected === record} key={recordKey(record, index)} onClick={() => setSelected(record)} type="button">
               <strong>{recordTitle(record)}</strong>
               <span>{recordSubtitle(record)}</span>
             </button>
@@ -132,6 +155,23 @@ function RecordList({ view, title }: { view: ViewName; title: string }) {
 }
 
 function RecordDetail({ record }: { record: ToolingRecord }) {
+  if (isOutbox(record)) {
+    return (
+      <>
+        <h2>{stateLabel(record.statusName)}</h2>
+        <dl className="recovery">
+          <dt>Endpoint</dt><dd>{record.endpointName}</dd>
+          <dt>Attempts</dt><dd>{record.attemptCount}</dd>
+          <dt>Next retry</dt><dd>{record.nextAttemptUtc ?? "—"}</dd>
+          <dt>Quarantined</dt><dd>{record.quarantinedUtc ?? "—"}</dd>
+          <dt>Claim age</dt><dd>{record.claimAge ?? "—"}</dd>
+          <dt>Claim expired</dt><dd>{record.claimAge == null ? "—" : record.claimExpired == null ? "Unknown" : record.claimExpired ? "Yes" : "No"}</dd>
+          <dt>Failure</dt><dd>{record.lastErrorSummary ?? "—"}</dd>
+        </dl>
+        <details><summary>Full record</summary><pre>{JSON.stringify(record, null, 2)}</pre></details>
+      </>
+    );
+  }
   return <pre>{JSON.stringify(record, null, 2)}</pre>;
 }
 
@@ -191,7 +231,8 @@ function recordSubtitle(record: ToolingRecord): string {
   }
 
   if (isOutbox(record)) {
-    return `${record.status} · ${record.endpointName}`;
+    const expiry = record.claimAge != null && record.claimExpired == null ? " · expiry unknown" : "";
+    return `${stateLabel(record.statusName)} · ${record.endpointName} · Attempts ${record.attemptCount}${expiry}`;
   }
 
   return `${record.status} · ${record.dataType}`;

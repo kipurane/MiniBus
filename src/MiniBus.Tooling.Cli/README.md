@@ -32,3 +32,9 @@ The local Billing emulator was verified to enumerate all three entity types, and
 Peek returns up to 20 messages by default and accepts limits from 1 to 100. It shows message ID, correlation ID, enqueue time, sequence number, and MiniBus message identity when available. If broker correlation is blank, peek uses `MiniBus.CorrelationId`. For identity it checks `MiniBus.MessageType`, the broker subject, then the first nonempty semicolon-separated entry in `MiniBus.EnclosedMessageTypes`.
 
 Peek leaves messages in the DLQ and omits payloads, application properties outside the selected metadata, claim-check references, and free-form dead-letter diagnostics.
+
+## Inspect outbox recovery
+
+Apply SQL schema scripts through 005. Use `minibus outbox list --status RetryDue` or `minibus outbox list --message-id ID --format json`. Filters accept Pending, Claimed, RetryScheduled, RetryDue, ExpiredClaim, Quarantined, Dispatched and Failed (legacy errors without recovery timestamps). JSON keeps numeric `status` and adds `statusName`. The retry timestamp is separate from scheduled message delivery.
+
+Set `MINIBUS_TOOLING_OUTBOX_CLAIM_LEASE_SECONDS` to the dispatcher's positive lease in seconds rounded up. Omit it for unknown or mixed leases. Claimed rows then show unknown expiry (null `claimExpired` in JSON), and filtering by ExpiredClaim reports an unsupported query.

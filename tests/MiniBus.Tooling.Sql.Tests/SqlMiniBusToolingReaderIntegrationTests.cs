@@ -16,6 +16,62 @@ public sealed class SqlMiniBusToolingReaderIntegrationTests :
     }
 
     [SqlServerFact]
+    public async Task Outbox_RecoveryFiltersMatchRowsBeforeLimitAndRespectLease()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        var now = DateTimeOffset.UtcNow;
+        var past = now.AddHours(-2);
+        var future = now.AddHours(2);
+        async Task Seed(string id, DateTimeOffset? claim = null, DateTimeOffset? retry = null,
+            DateTimeOffset? quarantine = null, DateTimeOffset? dispatched = null, string? error = null)
+        {
+            await database.InsertOutboxAsync("Billing", "incoming", id, "Send", "Invoice", "order",
+                dispatched, error, now, claim, retry, quarantine);
+        }
+
+        await Seed("RetryScheduled", retry: future, error: "secret");
+        await Seed("RetryDue", retry: past, error: "secret");
+        await Seed("Quarantined", quarantine: past, error: "secret");
+        await Seed("ExpiredClaim", claim: past, retry: past);
+        await Seed("Claimed", claim: now, retry: past);
+        await Seed("Dispatched", dispatched: past);
+        await Seed("Pending");
+        await Seed("Failed", error: "legacy secret");
+
+        IMiniBusOutboxToolingReader reader = new SqlMiniBusToolingReader(new MiniBusSqlToolingOptions
+        {
+            ConnectionString = database.ConnectionString,
+            SchemaName = database.SchemaName,
+            OutboxClaimLeaseSeconds = 3600
+        });
+        var rows = (await reader.ListAsync(new MiniBusToolingQueryFilter())).Records;
+        Assert.Equal(8, rows.Count);
+        foreach (var status in Enum.GetNames<MiniBusOutboxStatus>())
+        {
+            var result = await reader.ListAsync(new MiniBusToolingQueryFilter { Status = status, Limit = 1 });
+            var row = Assert.Single(result.Records);
+            Assert.Equal(status, row.OutgoingMessageId);
+            Assert.Equal(status, row.StatusName);
+            Assert.Contains(rows, item => item.Id == row.Id && item.Status == row.Status);
+        }
+
+        var byId = rows.ToDictionary(row => row.OutgoingMessageId);
+        Assert.Equal(future, byId["RetryScheduled"].NextAttemptUtc);
+        Assert.Equal(past, byId["Quarantined"].QuarantinedUtc);
+        Assert.Equal("SQL_OUTBOX_DISPATCH_FAILED", byId["Quarantined"].LastErrorSummary);
+        Assert.DoesNotContain("secret", JsonSerializer.Serialize(rows));
+        Assert.True(byId["ExpiredClaim"].ClaimExpired);
+        Assert.False(byId["Claimed"].ClaimExpired);
+        Assert.True(byId["ExpiredClaim"].ClaimAge > TimeSpan.FromHours(1));
+
+        IMiniBusOutboxToolingReader unknown = database.CreateReader();
+        var claims = await unknown.ListAsync(new MiniBusToolingQueryFilter { Status = "Claimed" });
+        Assert.Equal(2, claims.Records.Count);
+        Assert.All(claims.Records, row => Assert.Null(row.ClaimExpired));
+        Assert.False((await unknown.ListAsync(new MiniBusToolingQueryFilter { Status = "ExpiredClaim" })).IsSupported);
+    }
+
+    [SqlServerFact]
     public async Task Readers_MapSqlStateAndFilters()
     {
         await using var database = await _fixture.CreateDatabaseAsync();

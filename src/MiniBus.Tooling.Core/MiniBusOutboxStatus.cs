@@ -5,5 +5,9 @@ public enum MiniBusOutboxStatus
     Pending,
     Claimed,
     Dispatched,
-    Failed
+    Failed,
+    RetryScheduled,
+    RetryDue,
+    ExpiredClaim,
+    Quarantined
 }

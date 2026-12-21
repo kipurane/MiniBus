@@ -165,7 +165,8 @@ public sealed class MiniBusToolingCliApplication
             json,
             records => WriteTable(
                 output,
-                new[] { "Status", "Endpoint", "IncomingId", "OutgoingId", "Kind", "Attempts", "CreatedUtc" },
+                new[] { "Status", "Endpoint", "IncomingId", "OutgoingId", "Kind", "Attempts", "CreatedUtc",
+                    "NextAttemptUtc", "QuarantinedUtc", "ClaimAge", "ClaimExpired", "Failure" },
                 records.Select(record => new[]
                 {
                     record.Status.ToString(),
@@ -174,7 +175,12 @@ public sealed class MiniBusToolingCliApplication
                     record.OutgoingMessageId,
                     record.OperationKind,
                     record.AttemptCount.ToString(),
-                    record.CreatedUtc.ToString("O")
+                    record.CreatedUtc.ToString("O"),
+                    record.NextAttemptUtc?.ToString("O") ?? "-",
+                    record.QuarantinedUtc?.ToString("O") ?? "-",
+                    record.ClaimAge?.ToString("c") ?? "-",
+                    record.ClaimExpired?.ToString() ?? (record.ClaimedUtc is null ? "-" : "Unknown"),
+                    record.LastErrorSummary ?? "-"
                 })));
     }
 

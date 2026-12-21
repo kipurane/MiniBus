@@ -34,6 +34,11 @@ public sealed class SqlMiniBusToolingReader :
                 "The default SQL tooling query limit must be within the supported query range.");
         }
 
+        if (options.OutboxClaimLeaseSeconds is <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options.OutboxClaimLeaseSeconds));
+        }
+
         _options = options;
         _tableNames = new SqlToolingTableNames(options);
         _isUiAvailable = options.IsUiAvailable;
@@ -178,16 +183,11 @@ public sealed class SqlMiniBusToolingReader :
             AddParameter(command, "@CorrelationId", filter.CorrelationId);
         }
 
+        AddParameter(command, "@LeaseSeconds", _options.OutboxClaimLeaseSeconds);
         if (status is not null)
         {
-            predicates.Add(status.Value switch
-            {
-                MiniBusOutboxStatus.Dispatched => "DispatchedUtc IS NOT NULL",
-                MiniBusOutboxStatus.Failed => "DispatchedUtc IS NULL AND NULLIF(LTRIM(RTRIM(LastError)), N'') IS NOT NULL",
-                MiniBusOutboxStatus.Claimed => "DispatchedUtc IS NULL AND NULLIF(LTRIM(RTRIM(LastError)), N'') IS NULL AND ClaimedUtc IS NOT NULL",
-                MiniBusOutboxStatus.Pending => "DispatchedUtc IS NULL AND NULLIF(LTRIM(RTRIM(LastError)), N'') IS NULL AND ClaimedUtc IS NULL",
-                _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Unsupported outbox status.")
-            });
+            predicates.Add("RecoveryStatus = @Status");
+            AddParameter(command, "@Status", (int)status.Value);
         }
 
         if (filter.FromUtc is not null)
@@ -204,6 +204,7 @@ public sealed class SqlMiniBusToolingReader :
 
         var whereClause = CreateWhereClause(predicates);
         command.CommandText = $"""
+            DECLARE @Now datetimeoffset = SYSUTCDATETIME();
             SELECT TOP (@Limit)
                 Id,
                 OutgoingMessageId,
@@ -218,8 +219,22 @@ public sealed class SqlMiniBusToolingReader :
                 AttemptCount,
                 LastError,
                 HeadersJson,
-                CorrelationId
+                CorrelationId,
+                NextAttemptUtc,
+                QuarantinedUtc,
+                @Now,
+                RecoveryStatus
             FROM {_tableNames.Outbox}
+            CROSS APPLY (VALUES (CASE
+                WHEN DispatchedUtc IS NOT NULL THEN {(int)MiniBusOutboxStatus.Dispatched}
+                WHEN QuarantinedUtc IS NOT NULL THEN {(int)MiniBusOutboxStatus.Quarantined}
+                WHEN ClaimedUtc < DATEADD(second, -CAST(@LeaseSeconds AS int), @Now) THEN {(int)MiniBusOutboxStatus.ExpiredClaim}
+                WHEN ClaimedUtc IS NOT NULL THEN {(int)MiniBusOutboxStatus.Claimed}
+                WHEN NextAttemptUtc > @Now THEN {(int)MiniBusOutboxStatus.RetryScheduled}
+                WHEN NextAttemptUtc IS NOT NULL THEN {(int)MiniBusOutboxStatus.RetryDue}
+                WHEN NULLIF(LTRIM(RTRIM(LastError)), N'') IS NOT NULL THEN {(int)MiniBusOutboxStatus.Failed}
+                ELSE {(int)MiniBusOutboxStatus.Pending}
+            END)) AS recovery(RecoveryStatus)
             {whereClause}
             ORDER BY CreatedUtc DESC;
             """;
@@ -230,6 +245,8 @@ public sealed class SqlMiniBusToolingReader :
         {
             var headers = DeserializeHeaders(GetStringOrEmpty(reader, 12));
             var lastError = GetNonWhiteSpaceString(reader, 11);
+            DateTimeOffset? claimedUtc = reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8);
+            var recoveryStatus = (MiniBusOutboxStatus)reader.GetInt32(17);
             var record = new MiniBusOutboxRecord(
                 reader.GetGuid(0),
                 reader.GetString(1),
@@ -239,17 +256,20 @@ public sealed class SqlMiniBusToolingReader :
                 reader.GetString(5),
                 reader.IsDBNull(6) ? null : reader.GetFieldValue<DateTimeOffset>(6),
                 reader.GetFieldValue<DateTimeOffset>(7),
-                reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8),
+                claimedUtc,
                 reader.IsDBNull(9) ? null : reader.GetFieldValue<DateTimeOffset>(9),
                 reader.GetInt32(10),
                 SqlToolingTextRedactor.Summarize(lastError),
-                DeriveOutboxStatus(
-                    reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8),
-                    reader.IsDBNull(9) ? null : reader.GetFieldValue<DateTimeOffset>(9),
-                    lastError),
+                recoveryStatus,
                 headers)
             {
-                CorrelationId = GetCorrelationId(reader, 13, headers)
+                CorrelationId = GetCorrelationId(reader, 13, headers),
+                NextAttemptUtc = reader.IsDBNull(14) ? null : reader.GetFieldValue<DateTimeOffset>(14),
+                QuarantinedUtc = reader.IsDBNull(15) ? null : reader.GetFieldValue<DateTimeOffset>(15),
+                ClaimAge = reader.GetFieldValue<DateTimeOffset>(16) - claimedUtc,
+                ClaimExpired = claimedUtc is null || _options.OutboxClaimLeaseSeconds is null
+                    ? null
+                    : recoveryStatus == MiniBusOutboxStatus.ExpiredClaim
             };
 
             records.Add(record);
@@ -431,7 +451,7 @@ public sealed class SqlMiniBusToolingReader :
         return new MiniBusTimelineFragment(
             MiniBusTimelineSource.Outbox,
             record.Status.ToString(),
-            record.DispatchedUtc ?? record.ClaimedUtc ?? record.CreatedUtc,
+            record.DispatchedUtc ?? record.QuarantinedUtc ?? record.ClaimedUtc ?? record.CreatedUtc,
             $"Outbox {record.OperationKind} {record.MessageType}",
             new Dictionary<string, string>
             {
@@ -439,6 +459,12 @@ public sealed class SqlMiniBusToolingReader :
                 ["endpoint"] = record.EndpointName,
                 ["incomingMessageId"] = record.IncomingMessageId,
                 ["outgoingMessageId"] = record.OutgoingMessageId,
+                ["attemptCount"] = record.AttemptCount.ToString(),
+                ["nextAttemptUtc"] = record.NextAttemptUtc?.ToString("O") ?? string.Empty,
+                ["quarantinedUtc"] = record.QuarantinedUtc?.ToString("O") ?? string.Empty,
+                ["claimAge"] = record.ClaimAge?.ToString("c") ?? string.Empty,
+                ["claimExpired"] = record.ClaimExpired?.ToString() ?? (record.ClaimedUtc is null ? "" : "Unknown"),
+                ["lastErrorSummary"] = record.LastErrorSummary ?? string.Empty,
                 ["correlationId"] = record.CorrelationId ?? string.Empty,
                 ["status"] = record.Status.ToString()
             });
@@ -496,7 +522,7 @@ public sealed class SqlMiniBusToolingReader :
             : null;
     }
 
-    private static string? TryGetOutboxStatus(
+    private string? TryGetOutboxStatus(
         MiniBusToolingQueryFilter filter,
         out MiniBusOutboxStatus? status)
     {
@@ -508,11 +534,16 @@ public sealed class SqlMiniBusToolingReader :
 
         if (TryParseNamedEnum(filter.Status, out MiniBusOutboxStatus parsedStatus))
         {
+            if (parsedStatus == MiniBusOutboxStatus.ExpiredClaim && _options.OutboxClaimLeaseSeconds is null)
+            {
+                return "ExpiredClaim requires OutboxClaimLeaseSeconds. Claim expiry is unknown.";
+            }
+
             status = parsedStatus;
             return null;
         }
 
-        return "Outbox records support Pending, Claimed, Dispatched, and Failed status filters.";
+        return $"Supported outbox statuses: {string.Join(", ", Enum.GetNames<MiniBusOutboxStatus>())}.";
     }
 
     private static string? TryGetSagaStatus(
@@ -632,24 +663,6 @@ public sealed class SqlMiniBusToolingReader :
         }
 
         return GetHeader(headers, CorrelationIdHeaderName);
-    }
-
-    private static MiniBusOutboxStatus DeriveOutboxStatus(
-        DateTimeOffset? claimedUtc,
-        DateTimeOffset? dispatchedUtc,
-        string? lastError)
-    {
-        if (dispatchedUtc is not null)
-        {
-            return MiniBusOutboxStatus.Dispatched;
-        }
-
-        if (!string.IsNullOrWhiteSpace(lastError))
-        {
-            return MiniBusOutboxStatus.Failed;
-        }
-
-        return claimedUtc is null ? MiniBusOutboxStatus.Pending : MiniBusOutboxStatus.Claimed;
     }
 
     private static class EnumNameCache<TEnum>
