@@ -4,6 +4,8 @@ This project verifies representative MiniBus transport, scheduling, settlement, 
 
 Live transport coverage checks stable contract metadata and schedules the same delayed attempt twice on a duplicate-detecting queue. A second scenario publishes to two matching subscriptions, fails one handler once and verifies recovery on its queue without redelivery to the healthy subscriber.
 
+The lock-expiration scenario holds the handler open until a second receiver obtains the same message on a queue with a ten-second lock. It checks that failed completion propagates without repeating the handler or scheduling a retry. The exhaustion scenario follows two delayed copies through a duplicate-detecting queue and checks the final dead-letter diagnostics.
+
 ## Prerequisites
 
 Use a dedicated test namespace rather than an application namespace. The connection string must allow:

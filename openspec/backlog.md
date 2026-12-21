@@ -55,6 +55,14 @@ See [run isolation, summary and cancellation evidence](changes/consolidate-verif
 - [x] Produce a consolidated machine-readable report for `full`, including `quick` results. Preserve per-stage timings, test counts, exclusions, cleanup outcomes and sanitized failure reasons. Identify stages that never ran after failure or cancellation.
 - [x] Exercise [the verification command](../eng/verify.py) with real child processes alongside mocked tests. Verify nonzero exit propagation, cancellation during a running stage, completion of owned cleanup and prevention of later stages.
 
+#### Live Azure Service Bus coverage
+
+Add these scenarios to the [opt-in live suite](../tests/MiniBus.AzureServiceBus.IntegrationTests/README.md).
+
+- [ ] **Scheduled outbox replay** (medium). Replay a stored scheduled operation within the duplicate detection window. Verify both dispatches use the same broker ID and only one message arrives when due.
+- [ ] **Malformed incoming messages** (medium). Send invalid JSON and an unknown contract separately. Verify each reaches the dead-letter queue with the expected safe diagnostics and no handler invocation.
+- [ ] **Claim-check round-trip** (low). Verify the payload reference and metadata survive initial delivery and delayed retry, and the handler can retrieve the original payload.
+
 #### Other verification work
 
 - [x] Resolve the [Aspire Dashboard advisory](https://github.com/advisories/GHSA-4g86-54fm-h9h8) in the [sample AppHost](../samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj). [Verification](changes/patch-aspire-dashboard/tasks.md#verification) covers Aspire 13.6.5 on macOS ARM64 and the reference environment on isolated ports.
