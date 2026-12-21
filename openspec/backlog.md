@@ -55,6 +55,14 @@ See [run isolation, summary and cancellation evidence](changes/consolidate-verif
 - [x] Produce a consolidated machine-readable report for `full`, including `quick` results. Preserve per-stage timings, test counts, exclusions, cleanup outcomes and sanitized failure reasons. Identify stages that never ran after failure or cancellation.
 - [x] Exercise [the verification command](../eng/verify.py) with real child processes alongside mocked tests. Verify nonzero exit propagation, cancellation during a running stage, completion of owned cleanup and prevention of later stages.
 
+#### Live Azure Service Bus coverage
+
+The [live Azure run](https://github.com/kipurane/MiniBus/actions/runs/50913025058) at `a760ddf` passed all 16 tests with zero failures or skips. See the [live suite guide](../tests/MiniBus.AzureServiceBus.IntegrationTests/README.md) for automatic PR runs and manual dispatch.
+
+- [x] **Scheduled outbox replay**. [ReplayedScheduledOperation_DeliversOnceWhenDue](../tests/MiniBus.AzureServiceBus.IntegrationTests/LiveOutboxReplayIntegrationTests.cs) verifies two schedules use the same broker ID and only one copy arrives when due.
+- [x] **Malformed incoming messages**. [MalformedInputs_DeadLetterWithRedactedDiagnosticsWithoutInvokingHandler](../tests/MiniBus.AzureServiceBus.IntegrationTests/LiveProcessingIntegrationTests.cs) verifies separate dead-letter reasons and redacted diagnostics for invalid JSON and an unknown contract, with no handler invocation.
+- [x] **Claim-check round-trip**. [DelayedRetry_PreservesClaimCheckReferenceAndRestoresPayloadOnBothDeliveries](../tests/MiniBus.AzureServiceBus.IntegrationTests/LiveClaimCheckIntegrationTests.cs) verifies the live queue preserves the envelope and reference across delayed retry. Both handler attempts receive the original payload from the in-memory store.
+
 #### Other verification work
 
 - [x] Resolve the [Aspire Dashboard advisory](https://github.com/advisories/GHSA-4g86-54fm-h9h8) in the [sample AppHost](../samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj). [Verification](changes/patch-aspire-dashboard/tasks.md#verification) covers Aspire 13.6.5 on macOS ARM64 and the reference environment on isolated ports.

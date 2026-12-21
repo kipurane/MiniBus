@@ -31,12 +31,13 @@ internal sealed class LiveServiceBusScope : IAsyncDisposable
 
     public async Task<string> CreateQueueAsync(
         bool requiresDuplicateDetection = false,
+        TimeSpan? lockDuration = null,
         CancellationToken cancellationToken = default)
     {
         var name = Names.Queue(Scenario);
         var options = new CreateQueueOptions(name)
         {
-            LockDuration = TimeSpan.FromSeconds(30),
+            LockDuration = lockDuration ?? TimeSpan.FromSeconds(30),
             MaxDeliveryCount = 3,
             RequiresDuplicateDetection = requiresDuplicateDetection
         };
