@@ -52,6 +52,7 @@ public static class MiniBusSqlPersistenceServiceCollectionExtensions
         services.AddSingleton<SqlMiniBusOutboxWriter>();
         services.AddSingleton<SqlSagaDataSerializer>();
         services.AddSingleton<SqlMiniBusOutboxMetrics>();
+        services.AddSingleton<SqlMiniBusOutboxHealth>();
         services.TryAddSingleton<SqlMiniBusPersistenceRegistrationMarker>();
         services.AddSingleton<ISqlMiniBusOutboxStore, SqlMiniBusOutboxStore>();
         services.AddSingleton<SqlMiniBusOutboxDispatcher>();

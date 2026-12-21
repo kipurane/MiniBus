@@ -16,6 +16,7 @@ internal sealed class MiniBusProcessingMetrics
     // Stable instrument names, units, descriptions, and tag names are observability contracts.
     public const string ProcessingAttemptsInstrumentName = "minibus.processing.attempts";
     public const string ProcessingOperationsInstrumentName = "minibus.processing.operations";
+    public const string SettlementFailuresInstrumentName = "minibus.processing.settlement_failures";
     public const string ProcessingDurationInstrumentName = "minibus.processing.duration";
     public const string ProcessingRetriesInstrumentName = "minibus.processing.retries";
     public const string ProcessingDeadLettersInstrumentName = "minibus.processing.dead_letters";
@@ -49,6 +50,11 @@ internal sealed class MiniBusProcessingMetrics
         ProcessingOperationsInstrumentName,
         "{operation}",
         "Number of MiniBus audit and settlement operations.");
+
+    private static readonly Counter<long> SettlementFailures = Meter.CreateCounter<long>(
+        SettlementFailuresInstrumentName,
+        FailureUnit,
+        "Number of failed MiniBus completion and dead-letter settlements.");
 
     private static readonly Histogram<double> ProcessingDuration = Meter.CreateHistogram<double>(
         ProcessingDurationInstrumentName,
@@ -108,6 +114,14 @@ internal sealed class MiniBusProcessingMetrics
             tags.Add(MiniBusProcessingMetricTags.MiniBusOperation, operation);
             tags.Add(MiniBusProcessingMetricTags.MiniBusOperationOutcome, outcome);
             ProcessingOperations.Add(1, tags);
+        }
+
+        if (SettlementFailures.Enabled && outcome == MiniBusProcessingMetricOutcomes.Failed &&
+            operation is "complete" or "dead-letter")
+        {
+            var tags = new TagList { { MiniBusProcessingMetricTags.MiniBusOperation, operation } };
+            AddIfNotEmpty(ref tags, MiniBusProcessingMetricTags.MiniBusEndpoint, context.Options.EndpointName);
+            SettlementFailures.Add(1, tags);
         }
     }
 

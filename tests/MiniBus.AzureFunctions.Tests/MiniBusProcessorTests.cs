@@ -1995,6 +1995,17 @@ public sealed partial class MiniBusProcessorTests
 
     private static void AssertOperations(RecordingMeterListener metrics, params (string Operation, string Outcome)[] expected)
     {
+        var failures = metrics.Measurements.Where(m => m.InstrumentName == "minibus.processing.settlement_failures");
+        Assert.Equal(expected.Where(e => e.Outcome == "failed" && e.Operation != "audit").Select(e => e.Operation),
+            failures.Select(m =>
+            {
+                Assert.Equal("{failure}", m.Unit);
+                Assert.Equal(1L, m.Value);
+                Assert.Equal(2, m.Tags.Count);
+                Assert.Equal("Billing", m.Tags["minibus.endpoint"]);
+                return (string)m.Tags["minibus.operation"]!;
+            }));
+
         var operations = metrics.Measurements.Where(m => m.InstrumentName == "minibus.processing.operations");
         Assert.Equal(expected, operations.Select(m =>
         {

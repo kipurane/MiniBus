@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Microsoft.Data.SqlClient;
 using System.Collections.Concurrent;
 using System.Data.Common;
@@ -29,6 +30,75 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
     public SqlServerIntegrationTests(SqlServerFixture fixture)
     {
         _fixture = fixture;
+    }
+
+    [SqlServerFact]
+    public async Task SampleAsync_ReportsOnlyConfiguredOutboxScopeAndEligibleAge()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        await using var provider = new ServiceCollection().AddMiniBusSqlPersistence(options =>
+        {
+            options.SchemaName = database.SchemaName;
+            options.ConnectionFactory = database.CreateConnection;
+            options.DispatcherEndpointName = "Billing";
+            options.OutboxClaimLeaseDuration = TimeSpan.FromSeconds(60);
+        }).BuildServiceProvider();
+        var health = provider.GetRequiredService<SqlMiniBusOutboxHealth>();
+        var values = new Dictionary<string, long>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Meter.Name == "MiniBus.Persistence.Sql" && instrument is Gauge<long>)
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+        {
+            var tag = Assert.Single(tags.ToArray());
+            Assert.Equal("minibus.endpoint", tag.Key);
+            Assert.Equal("Billing", tag.Value);
+            Assert.Equal(instrument.Name.EndsWith("_time") || instrument.Name.EndsWith("_age")
+                ? "s" : "{operation}", instrument.Unit);
+            values.Add(instrument.Name, value);
+        });
+        listener.Start();
+        const string prefix = "minibus.sql_outbox.";
+        await health.SampleAsync();
+        Assert.Equal(7, values.Count);
+        Assert.True(values.Remove(prefix + "sample_time", out var observed));
+        Assert.True(observed > 0);
+        Assert.All(values.Values, value => Assert.Equal(0, value));
+        values.Clear();
+
+        await database.ExecuteNonQueryAsync($"""
+            DECLARE @now datetimeoffset = SYSUTCDATETIME();
+            INSERT INTO {database.OutboxTableName}
+                (Id, OutgoingMessageId, EndpointName, IncomingMessageId, OperationKind, MessageType,
+                 Body, HeadersJson, CreatedUtc, ClaimedUtc, NextAttemptUtc, QuarantinedUtc, DispatchedUtc)
+            SELECT NEWID(), NEWID(), endpoint, NEWID(), 'Send', 'Secret', 0x00, N'[]',
+                DATEADD(second, created, @now), DATEADD(second, claimed, @now),
+                DATEADD(second, retry, @now), DATEADD(second, quarantine, @now), DATEADD(second, sent, @now)
+            FROM (VALUES
+                ('Billing', -10, NULL, NULL, NULL, NULL),
+                ('Billing', -900, -20, NULL, NULL, NULL),
+                ('Billing', -900, -100, NULL, NULL, NULL),
+                ('Billing', -900, NULL, 60, NULL, NULL),
+                ('Billing', -900, NULL, -30, NULL, NULL),
+                ('Billing', -900, NULL, NULL, -90, NULL),
+                ('Billing', -900, NULL, NULL, NULL, -120),
+                ('Billing', -900, NULL, NULL, NULL, -60),
+                ('billing', -900, NULL, NULL, NULL, NULL),
+                ('Billing ', -900, NULL, NULL, NULL, NULL)
+            ) AS rows(endpoint, created, claimed, retry, quarantine, sent);
+            """);
+        await health.SampleAsync();
+        Assert.Equal(5, values[prefix + "backlog"]);
+        Assert.Equal(1, values[prefix + "expired_claims"]);
+        Assert.Equal(2, values[prefix + "retries"]);
+        Assert.Equal(1, values[prefix + "quarantined"]);
+        Assert.InRange(values[prefix + "oldest_eligible_age"], 40, 55);
+        Assert.InRange(values[prefix + "sample_time"] - values[prefix + "last_dispatch_time"], 60, 75);
     }
 
     [SqlServerFact]

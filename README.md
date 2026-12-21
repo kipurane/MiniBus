@@ -19,6 +19,7 @@ The goal is to hide repetitive messaging infrastructure concerns while keeping b
 - SQL Server/Azure SQL inbox, outbox, and saga persistence with connection-string setup, deterministic outbox replay ids, explicit schema scripts, and caller-provided `DbConnection` factory escape hatches.
 - Azure Blob Storage payload persistence, claim-check/DataBus behavior for large messages, and optional audit blobs.
 - Structured logs, OpenTelemetry-friendly processing traces, and provider-neutral processing/outbox metrics.
+- [Dispatcher health metrics, alerts and dashboards](docs/monitoring/README.md).
 - `MiniBus.Testing` helpers for direct handler and saga handler unit tests.
 - Optional source-generated Azure Functions Service Bus trigger wrappers that delegate to `MiniBusProcessor`.
 

@@ -9,6 +9,28 @@ namespace MiniBus.Persistence.Sql.Tests;
 public sealed class SqlMiniBusOutboxDispatcherMetricsTests
 {
     [Fact]
+    public async Task SampleAsync_SkipsUnobservedSqlAndPropagatesFailuresWithoutPublishing()
+    {
+        var calls = 0;
+        var health = new SqlMiniBusOutboxHealth(new MiniBusSqlPersistenceOptions
+        {
+            ConnectionFactory = () =>
+            {
+                calls++;
+                throw new InvalidOperationException("offline");
+            }
+        });
+        await health.SampleAsync();
+        Assert.Equal(0, calls);
+        using var listener = new RecordingMeterListener("MiniBus.Persistence.Sql");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => health.SampleAsync(new CancellationToken(true)));
+        Assert.Equal(0, calls);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => health.SampleAsync());
+        Assert.Equal(1, calls);
+        Assert.Empty(listener.Measurements);
+    }
+
+    [Fact]
     public async Task DispatchPendingAsync_EmitsBatchAndOperationMetrics()
     {
         using var metrics = new RecordingMeterListener(SqlMiniBusOutboxMetrics.MeterName);
