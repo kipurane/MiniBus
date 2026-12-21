@@ -57,11 +57,11 @@ See [run isolation, summary and cancellation evidence](changes/consolidate-verif
 
 #### Live Azure Service Bus coverage
 
-Add these scenarios to the [opt-in live suite](../tests/MiniBus.AzureServiceBus.IntegrationTests/README.md).
+The [live Azure run](https://github.com/kipurane/MiniBus/actions/runs/50913025058) at `a760ddf` passed all 16 tests with zero failures or skips. See the [live suite guide](../tests/MiniBus.AzureServiceBus.IntegrationTests/README.md) for automatic PR runs and manual dispatch.
 
-- [ ] **Scheduled outbox replay** (medium). Replay a stored scheduled operation within the duplicate detection window. Verify both dispatches use the same broker ID and only one message arrives when due.
-- [ ] **Malformed incoming messages** (medium). Send invalid JSON and an unknown contract separately. Verify each reaches the dead-letter queue with the expected safe diagnostics and no handler invocation.
-- [ ] **Claim-check round-trip** (low). Verify the payload reference and metadata survive initial delivery and delayed retry, and the handler can retrieve the original payload.
+- [x] **Scheduled outbox replay**. [ReplayedScheduledOperation_DeliversOnceWhenDue](../tests/MiniBus.AzureServiceBus.IntegrationTests/LiveOutboxReplayIntegrationTests.cs) verifies two schedules use the same broker ID and only one copy arrives when due.
+- [x] **Malformed incoming messages**. [MalformedInputs_DeadLetterWithRedactedDiagnosticsWithoutInvokingHandler](../tests/MiniBus.AzureServiceBus.IntegrationTests/LiveProcessingIntegrationTests.cs) verifies separate dead-letter reasons and redacted diagnostics for invalid JSON and an unknown contract, with no handler invocation.
+- [x] **Claim-check round-trip**. [DelayedRetry_PreservesClaimCheckReferenceAndRestoresPayloadOnBothDeliveries](../tests/MiniBus.AzureServiceBus.IntegrationTests/LiveClaimCheckIntegrationTests.cs) verifies the live queue preserves the envelope and reference across delayed retry. Both handler attempts receive the original payload from the in-memory store.
 
 #### Other verification work
 
