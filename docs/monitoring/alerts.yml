@@ -1,0 +1,33 @@
+groups:
+  - name: minibus-billing
+    rules:
+      - alert: MiniBusSampleMissing
+        expr: absent(minibus_sql_outbox_sample_time_seconds{minibus_endpoint="Billing"}) or (time() - minibus_sql_outbox_sample_time_seconds{minibus_endpoint="Billing"} > 180)
+        for: 2m
+        annotations:
+          summary: Check Billing sampler, SQL connectivity and telemetry export
+      - alert: MiniBusDispatchStalled
+        expr: |
+          minibus_sql_outbox_oldest_eligible_age_seconds{minibus_endpoint="Billing"} > 300
+          and (time() - minibus_sql_outbox_last_dispatch_time_seconds > 300 or minibus_sql_outbox_last_dispatch_time_seconds == 0)
+          and time() - minibus_sql_outbox_sample_time_seconds < 180
+        for: 2m
+        annotations:
+          summary: Check Billing dispatcher ownership and broker connectivity
+      - alert: MiniBusBacklogGrowing
+        expr: delta(minibus_sql_outbox_backlog{minibus_endpoint="Billing"}[10m]) > 100
+        for: 2m
+        annotations:
+          summary: Check Billing throughput and retries
+      - alert: MiniBusSettlementFailures
+        expr: sum(increase(minibus_processing_settlement_failures_total{minibus_endpoint="Billing"}[10m])) > 2
+        annotations:
+          summary: Check Billing message locks and possible redelivery
+      - alert: MiniBusDeadLettersGrowing
+        expr: delta(servicebus_dead_letter_messages{minibus_endpoint="Billing"}[10m]) > 5
+        annotations:
+          summary: Inspect Billing dead-letter reasons and queue depth
+      - alert: MiniBusBrokerTelemetryMissing
+        expr: absent_over_time(servicebus_dead_letter_messages{minibus_endpoint="Billing"}[5m])
+        annotations:
+          summary: Check Billing broker depth exporter

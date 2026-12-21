@@ -10,6 +10,7 @@ It includes:
 - Optional hosted-service SQL outbox dispatch for single-process hosts.
 - Stable outgoing message IDs across dispatch retries.
 - Claim lease recovery and failure metadata for outbox retry.
+- Optional [dispatcher health sampling, alert rules and Grafana dashboards](https://github.com/kipurane/MiniBus/tree/main/docs/monitoring).
 - Cleanup APIs for expired inbox and outbox rows.
 - SQL-backed `ISagaPersistence` with optimistic concurrency.
 - Explicit SQL schema scripts packaged under `contentFiles/any/any/Schema/`.

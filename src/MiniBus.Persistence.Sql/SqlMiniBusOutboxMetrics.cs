@@ -28,7 +28,7 @@ internal sealed class SqlMiniBusOutboxMetrics
         Justification = "The shared Meter is process-lifetime diagnostic infrastructure and must not be disposed by individual dispatchers.")]
     private static readonly string MeterVersion = GetMeterVersion();
 
-    private static readonly Meter Meter = new(MeterName, MeterVersion);
+    internal static readonly Meter Meter = new(MeterName, MeterVersion);
 
     private static readonly Counter<long> DispatchBatches = Meter.CreateCounter<long>(
         DispatchBatchesInstrumentName,

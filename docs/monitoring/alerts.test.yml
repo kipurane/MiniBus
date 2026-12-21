@@ -1,0 +1,62 @@
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'minibus_sql_outbox_sample_time_seconds{minibus_endpoint="Billing"}'
+        values: '0+60x10'
+      - series: 'minibus_sql_outbox_oldest_eligible_age_seconds{minibus_endpoint="Billing"}'
+        values: '0+60x10'
+      - series: 'minibus_sql_outbox_last_dispatch_time_seconds{minibus_endpoint="Billing"}'
+        values: '0+0x10'
+      - series: 'minibus_sql_outbox_backlog{minibus_endpoint="Billing"}'
+        values: '0+20x10'
+      - series: 'servicebus_dead_letter_messages{minibus_endpoint="Billing"}'
+        values: '0+1x10'
+      - series: 'minibus_processing_settlement_failures_total{minibus_endpoint="Billing",minibus_operation="complete"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MiniBusSampleMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: MiniBusDispatchStalled
+        exp_alerts:
+          - exp_labels: {minibus_endpoint: Billing}
+            exp_annotations: {summary: Check Billing dispatcher ownership and broker connectivity}
+      - eval_time: 10m
+        alertname: MiniBusBacklogGrowing
+        exp_alerts:
+          - exp_labels: {minibus_endpoint: Billing}
+            exp_annotations: {summary: Check Billing throughput and retries}
+      - eval_time: 10m
+        alertname: MiniBusSettlementFailures
+        exp_alerts:
+          - exp_annotations: {summary: Check Billing message locks and possible redelivery}
+      - eval_time: 10m
+        alertname: MiniBusDeadLettersGrowing
+        exp_alerts:
+          - exp_labels: {minibus_endpoint: Billing}
+            exp_annotations: {summary: Inspect Billing dead-letter reasons and queue depth}
+  - interval: 1m
+    input_series:
+      - series: 'minibus_sql_outbox_sample_time_seconds{minibus_endpoint="Billing"}'
+        values: '0+0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MiniBusSampleMissing
+        exp_alerts:
+          - exp_labels: {minibus_endpoint: Billing}
+            exp_annotations: {summary: "Check Billing sampler, SQL connectivity and telemetry export"}
+      - eval_time: 10m
+        alertname: MiniBusBrokerTelemetryMissing
+        exp_alerts:
+          - exp_labels: {minibus_endpoint: Billing}
+            exp_annotations: {summary: Check Billing broker depth exporter}
+  - interval: 1m
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MiniBusSampleMissing
+        exp_alerts:
+          - exp_labels: {minibus_endpoint: Billing}
+            exp_annotations: {summary: "Check Billing sampler, SQL connectivity and telemetry export"}

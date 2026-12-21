@@ -1,0 +1,74 @@
+{
+  "title": "MiniBus \u00b7 Settlement",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Settlement failures over 10m",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (minibus_operation) (increase(minibus_processing_settlement_failures_total{minibus_endpoint=\"Billing\"}[10m]))",
+          "legendFormat": "{{minibus_operation}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Dead letters",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "servicebus_dead_letter_messages{minibus_endpoint=\"Billing\"}",
+          "legendFormat": "Broker depth"
+        },
+        {
+          "refId": "B",
+          "expr": "delta(servicebus_dead_letter_messages{minibus_endpoint=\"Billing\"}[10m])",
+          "legendFormat": "Net growth over 10m"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(increase(minibus_processing_dead_letters_total{minibus_endpoint=\"Billing\"}[10m]))",
+          "legendFormat": "Processor dead letters over 10m"
+        },
+        {
+          "refId": "D",
+          "expr": "absent_over_time(servicebus_dead_letter_messages{minibus_endpoint=\"Billing\"}[5m])",
+          "legendFormat": "Broker series missing"
+        }
+      ]
+    }
+  ]
+}

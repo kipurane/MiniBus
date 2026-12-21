@@ -235,6 +235,7 @@ Processing instruments:
 
 - `minibus.processing.attempts` with unit `{attempt}`
 - `minibus.processing.operations` with unit `{operation}`
+- `minibus.processing.settlement_failures` with unit `{failure}`, tagged only by configured `minibus.endpoint` and `minibus.operation` (complete or dead-letter)
 - `minibus.processing.duration` with unit `s`
 - `minibus.processing.retries` with unit `{retry}`
 - `minibus.processing.dead_letters` with unit `{message}`
