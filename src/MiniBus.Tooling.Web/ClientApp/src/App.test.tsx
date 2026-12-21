@@ -203,3 +203,21 @@ it("aborts only obsolete reads on navigation, resubmission, edits and unmount", 
   cleanup();
   for (const index of [3, 7, 8]) expect(signal(index).aborted).toBe(true);
 });
+
+it("filters outbox recovery on the server and clears the previous claim details", async () => {
+  click("outbox");
+  const row = { outgoingMessageId: "invoice", endpointName: "Billing", attemptCount: 2 };
+  await respond(1, [{ ...row, status: 1, statusName: "Claimed", claimAge: "00:05:00", claimExpired: null }]);
+  click("invoice");
+  expect(screen.getByText("Unknown")).toBeTruthy();
+  expect(screen.getByText("00:05:00")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Recovery state"), { target: { value: "RetryScheduled" } });
+  expect(screen.queryByText("invoice")).toBeNull();
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/outbox?status=RetryScheduled", { signal: expect.any(AbortSignal) });
+  await respond(2, [{ ...row, statusName: "RetryScheduled", nextAttemptUtc: "2030-01-01T10:00:00Z",
+    lastErrorSummary: "SQL_OUTBOX_DISPATCH_FAILED" }]);
+  click("invoice");
+  expect(screen.getByText("Retry scheduled · Billing · Attempts 2")).toBeTruthy();
+  expect(screen.getByText("2030-01-01T10:00:00Z")).toBeTruthy();
+  expect(screen.getByText("SQL_OUTBOX_DISPATCH_FAILED")).toBeTruthy();
+});

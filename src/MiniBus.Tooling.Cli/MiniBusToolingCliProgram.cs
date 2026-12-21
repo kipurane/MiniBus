@@ -49,9 +49,24 @@ public static class MiniBusToolingCliProgram
             return Task.FromResult(1);
         }
 
+        const string leaseSetting = "MINIBUS_TOOLING_OUTBOX_CLAIM_LEASE_SECONDS";
+        var lease = (getSetting ?? Environment.GetEnvironmentVariable)(leaseSetting);
+        int? leaseSeconds = null;
+        if (!string.IsNullOrWhiteSpace(lease))
+        {
+            if (!int.TryParse(lease, out var seconds) || seconds <= 0)
+            {
+                error.WriteLine($"Set {leaseSetting} to a positive integer or omit it.");
+                return Task.FromResult(1);
+            }
+
+            leaseSeconds = seconds;
+        }
+
         var sqlOptions = new MiniBusSqlToolingOptions
         {
             ConnectionString = connectionString,
+            OutboxClaimLeaseSeconds = leaseSeconds,
             SchemaName = parsed.Options.GetValueOrDefault("schema") ?? "MiniBus"
         };
         var sqlReader = new SqlMiniBusToolingReader(sqlOptions);

@@ -37,6 +37,8 @@ internal static class MiniBusToolingCliHelp
           --message-id ID
           --correlation-id ID
           --status STATUS
+            Outbox: Pending, Claimed, RetryScheduled, RetryDue, ExpiredClaim, Quarantined, Dispatched, Failed
+            Expiry requires MINIBUS_TOOLING_OUTBOX_CLAIM_LEASE_SECONDS
           --from UTC
           --to UTC
           --limit N

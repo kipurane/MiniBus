@@ -256,3 +256,43 @@ pre {
 .match strong:first-child {
   color: #146c43;
 }
+
+.outbox-filter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.outbox-filter select {
+  font: inherit;
+  background: white;
+  padding: 8px 12px;
+  border: 1px solid #cfd7df;
+  border-radius: 6px;
+}
+
+.list {
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+
+.list button[aria-pressed="true"] {
+  background: #edf5ff;
+  border-color: #376ca6;
+}
+
+.recovery {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px 24px;
+}
+
+.recovery dt {
+  color: #526074;
+}
+
+.recovery dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

@@ -62,3 +62,9 @@ Common query parameters are `endpoint`, `messageId`, `correlationId`, `status`, 
 The first web slice does not expose outbox drain, retry, DLQ resubmit, message replay, destructive broker operations, or other state-changing actions. Full message bodies, full saga data, and credentials are not shown by default.
 
 Aspire local orchestration for the reference stack lives under `samples/MiniBus.Samples.AppHost`. Aspire is not a runtime dependency of this package.
+
+## Inspect outbox recovery
+
+Apply SQL schema scripts through 005. Open **Outbox**, choose a recovery state and select an operation for its attempts, retry and quarantine timestamps, claim age and failure code. The API accepts filters such as `GET /api/tooling/outbox?status=RetryDue`. JSON includes `statusName` alongside numeric `status`.
+
+Set `MiniBus__Tooling__Sql__OutboxClaimLeaseSeconds` to the dispatcher lease rounded up to whole seconds only when it applies to all inspected rows. Otherwise leave it unset. The UI shows unknown expiry for claims and the API rejects the ExpiredClaim filter with HTTP 400. Reopen the view for a fresh snapshot.

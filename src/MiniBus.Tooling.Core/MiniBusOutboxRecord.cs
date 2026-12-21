@@ -16,5 +16,15 @@ public sealed record MiniBusOutboxRecord(
     MiniBusOutboxStatus Status,
     IReadOnlyDictionary<string, string> Headers)
 {
+    public string StatusName => Status.ToString();
+
+    public DateTimeOffset? NextAttemptUtc { get; init; }
+
+    public DateTimeOffset? QuarantinedUtc { get; init; }
+
+    public TimeSpan? ClaimAge { get; init; }
+
+    public bool? ClaimExpired { get; init; }
+
     public string? CorrelationId { get; init; }
 }

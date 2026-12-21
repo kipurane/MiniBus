@@ -5,6 +5,27 @@ namespace MiniBus.Tooling.Cli.Tests;
 
 public sealed class MiniBusToolingCliProgramTests
 {
+    [Theory]
+    [InlineData(null, 2, "expiry is unknown")]
+    [InlineData("0", 1, "positive integer")]
+    [InlineData("invalid", 1, "positive integer")]
+    public async Task Outbox_ReportsMissingOrInvalidLeaseBeforeOpeningSql(string? lease, int code, string reason)
+    {
+        using var error = new StringWriter();
+        var result = await MiniBusToolingCliProgram.RunAsync(
+            ["outbox", "list", "--status", "ExpiredClaim"], TextWriter.Null, error,
+            getSetting: name => name switch
+            {
+                "MINIBUS_TOOLING_SQL_CONNECTION_STRING" => "Password=marker",
+                "MINIBUS_TOOLING_OUTBOX_CLAIM_LEASE_SECONDS" => lease,
+                _ => null
+            });
+
+        Assert.Equal(code, result);
+        Assert.Contains(reason, error.ToString());
+        Assert.DoesNotContain("marker", error.ToString());
+    }
+
     [Fact]
     public async Task RunAsync_LoadsSqlFromProtectedSetting()
     {

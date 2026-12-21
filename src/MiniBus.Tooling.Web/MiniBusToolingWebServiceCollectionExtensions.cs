@@ -30,6 +30,7 @@ public static class MiniBusToolingWebServiceCollectionExtensions
                 {
                     ConnectionString = options.ConnectionString,
                     IsUiAvailable = true,
+                    OutboxClaimLeaseSeconds = options.OutboxClaimLeaseSeconds,
                     SchemaName = string.IsNullOrWhiteSpace(options.SchemaName)
                         ? "MiniBus"
                         : options.SchemaName

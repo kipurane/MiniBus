@@ -153,6 +153,7 @@ public sealed class MiniBusToolingCliApplicationTests
             error);
 
         Assert.Equal(0, exitCode);
+        Assert.Contains("\"statusName\": \"Pending\"", output.ToString(), StringComparison.Ordinal);
         Assert.Contains("\"outgoingMessageId\"", output.ToString(), StringComparison.Ordinal);
         Assert.Contains("\"status\"", output.ToString(), StringComparison.Ordinal);
         Assert.Equal("Pending", outbox.LastFilter?.Status);

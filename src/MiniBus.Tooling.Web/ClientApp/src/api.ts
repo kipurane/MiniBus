@@ -35,7 +35,12 @@ export type OutboxRecord = {
   createdUtc: string;
   attemptCount: number;
   lastErrorSummary?: string | null;
-  status: string;
+  status: number;
+  statusName: string;
+  nextAttemptUtc?: string | null;
+  quarantinedUtc?: string | null;
+  claimAge?: string | null;
+  claimExpired?: boolean | null;
   correlationId?: string | null;
   headers: Record<string, string>;
 };
