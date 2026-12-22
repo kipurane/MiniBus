@@ -9,11 +9,12 @@ import {
 } from "./api";
 import { DeadLetterSample } from "./DeadLetterSample";
 import { useLatestRequest } from "./useLatestRequest";
+import { Health } from "./Health";
 import "./styles.css";
 
-type ViewName = "inbox" | "outbox" | "sagas";
+type ViewName = "inbox" | "outbox" | "sagas" | "health";
 
-const views: ViewName[] = ["inbox", "outbox", "sagas"];
+const views: ViewName[] = ["inbox", "outbox", "sagas", "health"];
 
 export function App() {
   const [view, setView] = useState<ViewName>("inbox");
@@ -86,10 +87,13 @@ export function App() {
 
         {error && <div className="notice">{error}</div>}
 
-        <RecordList key={view} view={view} title={title} />
+        {view === "health"
+          ? <Health records={(path, heading) => <RecordResults key={path} path={path} title={heading} />}
+              timeline={result => <TimelineView timeline={result} />} />
+          : <RecordList key={view} view={view} title={title} />}
         <div className="comparison">
           {timeline && <TimelineView timeline={timeline} />}
-          <DeadLetterSample key={correlation} correlation={correlation} />
+          {view !== "health" && <DeadLetterSample key={correlation} correlation={correlation} />}
         </div>
       </section>
     </main>

@@ -13,6 +13,15 @@ namespace MiniBus.Tooling.Web.Tests;
 
 public sealed class DeadLetterEndpointTests
 {
+    [Fact]
+    public async Task Health_UnconfiguredSourcesAreNullAndProtectedByAccessFilter()
+    {
+        await using var app = CreateApp();
+        var result = await GetAsync(app, "", path: "/api/tooling/health");
+        Assert.Equal(200, result.Status);
+        Assert.Equal("""{"sql":null,"broker":null,"processing":null}""", result.Body);
+    }
+
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -118,10 +127,10 @@ public sealed class DeadLetterEndpointTests
     }
 
     private static async Task<(int Status, string Body)> GetAsync(WebApplication app, string query,
-        CancellationToken token = default)
+        CancellationToken token = default, string path = "/api/tooling/dead-letters")
     {
         var route = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
-            .OfType<RouteEndpoint>().Single(endpoint => endpoint.RoutePattern.RawText == "/api/tooling/dead-letters");
+            .OfType<RouteEndpoint>().Single(endpoint => endpoint.RoutePattern.RawText == path);
         var http = new DefaultHttpContext { RequestServices = app.Services, RequestAborted = token };
         http.Connection.RemoteIpAddress = IPAddress.Loopback;
         http.Request.Host = new HostString("localhost");

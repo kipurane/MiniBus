@@ -1,6 +1,7 @@
 using System.Globalization;
 using MiniBus.Tooling.AzureServiceBus;
 using MiniBus.Tooling.Core;
+using MiniBus.Tooling.Sql;
 using Microsoft.AspNetCore.Mvc;
 
 namespace MiniBus.Tooling.Web;
@@ -17,6 +18,13 @@ public static class MiniBusToolingWebEndpoints
         var api = endpoints.MapGroup("/api/tooling")
             .WithTags("MiniBus Tooling")
             .AddEndpointFilter<ToolingAccessFilter>();
+
+        api.MapGet("/health", (HttpContext http, IConfiguration configuration, CancellationToken token) =>
+            MiniBusHealth.ReadAsync(
+                async ct => http.RequestServices.GetService<SqlMiniBusToolingReader>() is { } sql
+                    ? await sql.ReadHealthAsync(ct).ConfigureAwait(false) : null,
+                () => http.RequestServices.GetService<IMiniBusBrokerInventoryReader>(),
+                configuration["MiniBus:Tooling:ProcessingFile"], token));
 
         api.MapGet("/inbox", ListInboxAsync)
             .WithName("ListMiniBusInboxRecords");

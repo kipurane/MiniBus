@@ -16,6 +16,34 @@ public sealed class SqlMiniBusToolingReaderIntegrationTests :
     }
 
     [SqlServerFact]
+    public async Task Health_GroupsExactEndpointsAndCountsOnlyIdleActiveSagas()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        var reader = database.CreateReader();
+        var empty = await reader.ReadHealthAsync();
+        Assert.Empty(empty.Endpoints);
+        Assert.Equal(0, empty.OverdueSagas);
+
+        var old = DateTimeOffset.UtcNow.AddDays(-2);
+        await database.InsertSagaAsync("Saga", "idle", false, old);
+        await database.InsertSagaAsync("Saga", "done", true, old);
+        await database.InsertSagaAsync("Saga", "recent", false);
+        await database.InsertOutboxAsync("Billing", "in", "sent", "Send", "Invoice", "order", old, null);
+        await database.InsertOutboxAsync("Billing", "in", "retry", "Send", "Invoice", "order",
+            null, "private", old, null, old);
+        await database.InsertOutboxAsync("Billing", "in", "held", "Send", "Invoice", "order",
+            null, "private", old, null, old, old);
+        await database.InsertOutboxAsync("billing", "in", "new", "Send", "Invoice", "order", null, null);
+
+        var result = await reader.ReadHealthAsync();
+        Assert.Equal(1, result.OverdueSagas);
+        Assert.Equal("idle", result.OverdueCorrelationId);
+        Assert.Collection(result.Endpoints,
+            row => Assert.Equal(new DispatchHealth("Billing", 1, old, 1, "retry", 1, "held"), row),
+            row => Assert.Equal(new DispatchHealth("billing", 1, null, 0, null, 0, null), row));
+    }
+
+    [SqlServerFact]
     public async Task Outbox_RecoveryFiltersMatchRowsBeforeLimitAndRespectLease()
     {
         await using var database = await _fixture.CreateDatabaseAsync();

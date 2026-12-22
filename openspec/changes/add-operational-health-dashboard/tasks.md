@@ -1,0 +1,14 @@
+## 1. Operational health
+
+- [x] 1.1 Aggregate SQL dispatch and overdue sagas with mixed-state SQL tests.
+- [x] 1.2 Compose timestamped observations, document configuration and verify public CLI JSON with missing and failing providers.
+- [x] 1.3 Serve protected health and verify browser refresh, warning navigation and unavailable counts with API and React tests.
+
+## Verification
+
+- 1.1 — The focused SQL Server test `Health_GroupsExactEndpointsAndCountsOnlyIdleActiveSagas` passed against Billing SQL using a disposable test database. It covers empty results, exact case, retained dispatch, retry and quarantine precedence, representative IDs and old, recent and completed sagas.
+- 1.2 — All 60 CLI tests passed. `Health_PreservesSourceTimeZeroAndMissingCountsWhenSqlFails` exercises the public command, invalid SQL, broker inventory, processing JSON projection, failed inventory and invalid samples. `Health_RejectsInvalidFormatAndPropagatesCancellation` covers usage and cancellation. The [CLI guide](../../../src/MiniBus.Tooling.Cli/README.md#operational-health) defines the optional host export.
+- 1.3 — All 40 Web tests passed. `Health_UnconfiguredSourcesAreNullAndProtectedByAccessFilter` covers missing sources and no-store. `ApiSurface_RejectsAnonymousRequestsOnEveryRouteByDefault` covers all ten routes. All 12 React tests and the TypeScript/Vite build passed. The two health cases in App.test.tsx check reversed responses, timestamps, zero versus unavailable, encoded SQL filters, processing examples and subscription peek. Review added the observation cutoff to exclude recently updated sagas sharing a correlation. A Chromium check with synthetic data confirmed queue preselection and no page overflow at 375px. See the [desktop screenshot](health.png).
+- 1.2 and 1.3 — Ran the built CLI with `health --format json` and GET /api/tooling/health on a temporary loopback host using Billing SQL, emulator management and the Billing row from the documented file. Both returned one SQL endpoint, eight broker entities and one processing endpoint. Compared JSON after excluding independent SQL and broker read timestamps. Values matched and the API returned no-store. The host was stopped.
+- 1.1–1.3 — `./eng/test-integration.sh --isolated --solution` passed in 188 seconds with 736 passed, 0 failed and 16 opt-in live Azure skips. All 91 required cases passed (48 SQL, 18 SQL tooling, 12 SQL acceptance, 4 emulator and 9 storage). Cleanup passed. Podman showed the original Billing containers running and the isolated network removed.
+- 1.1–1.3 — After the final client changes, `python3 eng/verify.py quick` passed 645 offline .NET, 59 runner and 12 client tests with no failures or skips. Infrastructure and live Azure were filtered out. AppHost reported ASPIRE010 for its disabled CLI bundle. `python3 eng/verify.py release` passed in 95 seconds including cleanup. Strict OpenSpec validation passed. Human coverage review and archival remain pending.
