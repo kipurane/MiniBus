@@ -1,0 +1,200 @@
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using MiniBus.Tooling.AzureServiceBus;
+using MiniBus.Tooling.Core;
+using MiniBus.Tooling.Sql;
+
+namespace MiniBus.Tooling.Web.Tests;
+
+public sealed class SharedToolingTests
+{
+    [Fact]
+    public async Task ManagedIdentity_ResolvesReadersWithoutKeys()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration["MiniBus:Tooling:ServiceBus:FullyQualifiedNamespace"] = "example.servicebus.windows.net";
+        builder.Configuration["MiniBus:Tooling:Sql:ConnectionString"] =
+            "Server=example.database.windows.net;Database=MiniBus;Authentication=Active Directory Managed Identity;Encrypt=True";
+        builder.Services.AddMiniBusToolingWeb(builder.Configuration);
+        await using var app = builder.Build();
+        Assert.IsType<SqlMiniBusToolingReader>(app.Services.GetRequiredService<IMiniBusInboxToolingReader>());
+        Assert.IsType<AzureServiceBusDeadLetterReader>(app.Services.GetRequiredService<IMiniBusDeadLetterReader>());
+        Assert.IsType<AzureServiceBusInventoryReader>(app.Services.GetRequiredService<IMiniBusBrokerInventoryReader>());
+    }
+
+    [Theory]
+    [InlineData("inbox")]
+    [InlineData("inbox/{messageId}")]
+    [InlineData("outbox")]
+    [InlineData("outbox/{messageId}")]
+    public async Task Viewer_ConstrainsQueryAndRedactsProviderResults(string route)
+    {
+        var probe = new Probe();
+        var result = await ReadAsync(probe, route);
+        Assert.Equal(200, result.Status);
+        Assert.Contains("visible", result.Body);
+        Assert.DoesNotContain("private", result.Body);
+        Assert.Equal("Billing", probe.Endpoint);
+        Assert.Equal("actor", probe.Access?.Actor);
+        Assert.Equal("Production", probe.Access?.Environment);
+        Assert.Equal("Viewer", probe.Access?.Role);
+    }
+
+    [Theory]
+    [InlineData("inbox", "Viewer.Billing", "?endpoint=Other")]
+    [InlineData("inbox", "Viewer.Other", "")]
+    [InlineData("inbox", "Operator", "")]
+    [InlineData("inbox", "Viewer.Billing", "", false)]
+    [InlineData("health", "Administrator.Billing", "")]
+    [InlineData("sagas", "Administrator.Billing", "")]
+    [InlineData("timeline/message/{messageId}", "Administrator.Billing", "")]
+    [InlineData("export/outbox", "Operator.Billing", "")]
+    [InlineData("dead-letters", "Viewer.Billing", "?queue=bills")]
+    [InlineData("dead-letters", "Operator.Billing", "?queue=other")]
+    [InlineData("dead-letters", "Administrator.Billing", "?topic=other&subscription=bills")]
+    public async Task Denied_NeverReads(string route, string role, string query, bool https = true)
+    {
+        var probe = new Probe();
+        Assert.Equal(403, (await ReadAsync(probe, route, role, query, https)).Status);
+        Assert.Null(probe.Endpoint);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MissingOrFailedAudit_BlocksRead(bool register)
+    {
+        var probe = new Probe { Fail = true };
+        var result = await ReadAsync(probe, "inbox", register: register);
+        Assert.Equal(503, result.Status);
+        Assert.DoesNotContain("private", result.Body);
+        Assert.Null(probe.Endpoint);
+    }
+
+    [Theory]
+    [InlineData(null, "?queue=bills", 200)]
+    [InlineData("events", "?topic=events&subscription=bills", 200)]
+    [InlineData("events", "?topic=other&subscription=bills", 403)]
+    [InlineData("events", "?queue=bills", 403)]
+    public async Task Operator_PeeksOnlyMappedDestinationAfterAudit(string? topic, string query, int expected)
+    {
+        var probe = new Probe();
+        Assert.Equal(expected, (await ReadAsync(probe, "dead-letters", "Operator.Billing", query, topic: topic)).Status);
+        if (expected == 403)
+        {
+            Assert.Null(probe.Endpoint);
+            return;
+        }
+        Assert.Equal("bills", probe.Endpoint);
+        Assert.Equal("Peek", probe.Access?.Operation);
+    }
+
+    [Fact]
+    public async Task Administrator_ExportsOnlySafeColumns()
+    {
+        var probe = new Probe();
+        var result = await ReadAsync(probe, "export/outbox", "Administrator.Billing");
+        Assert.Equal(200, result.Status);
+        Assert.Equal("ExportOutbox", probe.Access?.Operation);
+        using var json = JsonDocument.Parse(result.Body);
+        var row = Assert.Single(json.RootElement.EnumerateArray());
+        Assert.Equal(["statusName", "createdUtc", "attemptCount", "dispatchedUtc"],
+            row.EnumerateObject().Select(field => field.Name));
+    }
+
+    [Fact]
+    public async Task Session_ReportsScope()
+    {
+        var result = await ReadAsync(new Probe(), "session");
+        Assert.Equal(200, result.Status);
+        Assert.Contains("Production", result.Body);
+        Assert.Contains("Billing", result.Body);
+        Assert.Contains("\"canPeek\":false", result.Body);
+    }
+
+    private static async Task<(int Status, string Body)> ReadAsync(Probe probe, string path,
+        string role = "Viewer.Billing", string query = "", bool https = true, bool register = true, string? topic = null)
+    {
+        var builder = WebApplication.CreateBuilder();
+        var shared = builder.Configuration.GetSection("MiniBus:Tooling:Shared");
+        shared["Endpoint"] = "Billing";
+        shared["Environment"] = "Production";
+        shared["Entity"] = "bills";
+        shared["Topic"] = topic;
+        builder.Configuration["MiniBus:Tooling:AllowLocalAccess"] = "true";
+        if (register) builder.Services.AddSingleton<IMiniBusToolingAudit>(probe);
+        builder.Services.AddSingleton<IMiniBusOutboxToolingReader>(probe);
+        builder.Services.AddSingleton<IMiniBusInboxToolingReader>(probe);
+        builder.Services.AddSingleton<IMiniBusDeadLetterReader>(probe);
+        builder.Services.AddMiniBusToolingWeb(builder.Configuration);
+        await using var app = builder.Build();
+        app.MapMiniBusToolingWebApi();
+        var route = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>().Single(endpoint => endpoint.RoutePattern.RawText == "/api/tooling/" + path);
+        var http = new DefaultHttpContext { RequestServices = app.Services };
+        http.SetEndpoint(route);
+        http.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
+        http.Request.Host = new HostString("localhost");
+        http.Request.Method = "GET";
+        http.Request.IsHttps = https;
+        http.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("oid", "actor"), new Claim(ClaimTypes.Role, "MiniBus." + role)], "test"));
+        http.Request.QueryString = new QueryString(query);
+        http.Request.RouteValues["messageId"] = "visible";
+        using var stream = new MemoryStream();
+        http.Response.Body = stream;
+        await route.RequestDelegate!(http);
+        Assert.Equal("no-store", http.Response.Headers.CacheControl.ToString());
+        return (http.Response.StatusCode, System.Text.Encoding.UTF8.GetString(stream.ToArray()));
+    }
+
+    private sealed class Probe : IMiniBusToolingAudit, IMiniBusInboxToolingReader, IMiniBusOutboxToolingReader,
+        IMiniBusDeadLetterReader
+    {
+        public MiniBusToolingAccess? Access { get; private set; }
+        public string? Endpoint { get; private set; }
+        public bool Fail { get; init; }
+
+        public Task RecordAsync(MiniBusToolingAccess access, CancellationToken cancellationToken)
+        {
+            if (Fail) throw new IOException("private");
+            Access = access;
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<MiniBusDeadLetterMessage>> PeekAsync(
+            string entityName, string? topic, int limit, CancellationToken cancellationToken)
+        {
+            Assert.NotNull(Access);
+            Endpoint = entityName;
+            return Task.FromResult<IReadOnlyList<MiniBusDeadLetterMessage>>([]);
+        }
+
+        public Task<MiniBusToolingQueryResult<MiniBusInboxRecord>> ListAsync(
+            MiniBusToolingQueryFilter filter, CancellationToken cancellationToken)
+        {
+            Assert.NotNull(Access);
+            Endpoint = filter.EndpointName;
+            var row = new MiniBusInboxRecord("Billing", "visible", default, null,
+                new Dictionary<string, string> { ["key"] = "private" });
+            return Task.FromResult(MiniBusToolingQueryResult<MiniBusInboxRecord>.Success(
+                [row with { EndpointName = "billing", CorrelationId = "private" }, row]));
+        }
+
+        Task<MiniBusToolingQueryResult<MiniBusOutboxRecord>> IMiniBusOutboxToolingReader.ListAsync(
+            MiniBusToolingQueryFilter filter, CancellationToken cancellationToken)
+        {
+            Assert.NotNull(Access);
+            Endpoint = filter.EndpointName;
+            var row = new MiniBusOutboxRecord(Guid.Empty, "visible", "Billing", "incoming", "Send", "type",
+                null, default, null, null, 2, "private", MiniBusOutboxStatus.Pending,
+                new Dictionary<string, string> { ["key"] = "private" });
+            return Task.FromResult(MiniBusToolingQueryResult<MiniBusOutboxRecord>.Success(
+                [row with { EndpointName = "Billing ", CorrelationId = "private" }, row]));
+        }
+    }
+}

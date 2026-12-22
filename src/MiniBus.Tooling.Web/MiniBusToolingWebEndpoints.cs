@@ -19,6 +19,21 @@ public static class MiniBusToolingWebEndpoints
             .WithTags("MiniBus Tooling")
             .AddEndpointFilter<ToolingAccessFilter>();
 
+        api.MapGet("/session", (HttpContext http) =>
+        {
+            var scope = http.Items[typeof(SharedToolingAccess)] as SharedToolingAccess;
+            return Results.Ok(new
+            {
+                Environment = scope?.Environment ?? "Local",
+                scope?.Endpoint,
+                Role = scope?.Role.ToString(),
+                CanPeek = scope is null || (scope.Role >= ToolingRole.Operator && !string.IsNullOrWhiteSpace(scope.Entity))
+            });
+        }).WithMetadata(new SharedRead("Session"));
+
+        api.MapGet("/export/outbox", ExportOutboxAsync)
+            .WithMetadata(new SharedRead("ExportOutbox", ToolingRole.Administrator));
+
         api.MapGet("/health", (HttpContext http, IConfiguration configuration, CancellationToken token) =>
             MiniBusHealth.ReadAsync(
                 async ct => http.RequestServices.GetService<SqlMiniBusToolingReader>() is { } sql
@@ -27,13 +42,17 @@ public static class MiniBusToolingWebEndpoints
                 configuration["MiniBus:Tooling:ProcessingFile"], token));
 
         api.MapGet("/inbox", ListInboxAsync)
+            .WithMetadata(new SharedRead("ListInbox"))
             .WithName("ListMiniBusInboxRecords");
         api.MapGet("/inbox/{messageId}", GetInboxDetailAsync)
+            .WithMetadata(new SharedRead("GetInboxDetail"))
             .WithName("GetMiniBusInboxRecord");
 
         api.MapGet("/outbox", ListOutboxAsync)
+            .WithMetadata(new SharedRead("ListOutbox"))
             .WithName("ListMiniBusOutboxRecords");
         api.MapGet("/outbox/{messageId}", GetOutboxDetailAsync)
+            .WithMetadata(new SharedRead("GetOutboxDetail"))
             .WithName("GetMiniBusOutboxRecord");
 
         api.MapGet("/sagas", ListSagasAsync)
@@ -47,6 +66,7 @@ public static class MiniBusToolingWebEndpoints
             .WithName("GetMiniBusCorrelationTimeline");
 
         api.MapGet("/dead-letters", PeekDeadLettersAsync)
+            .WithMetadata(new SharedRead("Peek", ToolingRole.Operator))
             .WithName("PeekMiniBusDeadLetters");
 
         return endpoints;
@@ -99,6 +119,40 @@ public static class MiniBusToolingWebEndpoints
         }
     }
 
+    private static async Task<IResult> ExportOutboxAsync(
+        [AsParameters] MiniBusToolingQueryParameters parameters,
+        [FromServices] IMiniBusOutboxToolingReader reader,
+        CancellationToken cancellationToken)
+    {
+        var result = await reader.ListAsync(parameters.ToFilter(), cancellationToken);
+        if (!result.IsSupported) return Results.BadRequest();
+        return Results.Ok(result.Records
+            .Where(row => parameters.SharedEndpoint is null || row.EndpointName == parameters.SharedEndpoint)
+            .Select(row => new { row.StatusName, row.CreatedUtc, row.AttemptCount, row.DispatchedUtc }));
+    }
+
+    private static MiniBusToolingQueryResult<T> Protect<T>(
+        MiniBusToolingQueryResult<T> result, MiniBusToolingQueryParameters parameters)
+    {
+        if (parameters.SharedEndpoint is not { } endpoint) return result;
+        if (!result.IsSupported) return MiniBusToolingQueryResult<T>.Unsupported("Unsupported query.");
+
+        var records = new List<T>();
+        foreach (var record in result.Records)
+        {
+            object? safe = record switch
+            {
+                MiniBusInboxRecord inbox when inbox.EndpointName == endpoint =>
+                    inbox with { Headers = new Dictionary<string, string>() },
+                MiniBusOutboxRecord outbox when outbox.EndpointName == endpoint =>
+                    outbox with { Headers = new Dictionary<string, string>(), LastErrorSummary = null },
+                _ => null
+            };
+            if (safe is T item) records.Add(item);
+        }
+        return MiniBusToolingQueryResult<T>.Success(records);
+    }
+
     public static async Task<IResult> ListInboxAsync(
         [AsParameters]
         MiniBusToolingQueryParameters parameters,
@@ -107,7 +161,7 @@ public static class MiniBusToolingWebEndpoints
         CancellationToken cancellationToken = default)
     {
         var result = await reader.ListAsync(parameters.ToFilter(), cancellationToken).ConfigureAwait(false);
-        return ToQueryResult(result);
+        return ToQueryResult(Protect(result, parameters));
     }
 
     public static async Task<IResult> GetInboxDetailAsync(
@@ -122,7 +176,7 @@ public static class MiniBusToolingWebEndpoints
                 parameters.ToFilter() with { MessageId = messageId, Limit = 1 },
                 cancellationToken)
             .ConfigureAwait(false);
-        return ToDetailResult(result, record => string.Equals(record.MessageId, messageId, StringComparison.Ordinal));
+        return ToDetailResult(Protect(result, parameters), record => string.Equals(record.MessageId, messageId, StringComparison.Ordinal));
     }
 
     public static async Task<IResult> ListOutboxAsync(
@@ -133,7 +187,7 @@ public static class MiniBusToolingWebEndpoints
         CancellationToken cancellationToken = default)
     {
         var result = await reader.ListAsync(parameters.ToFilter(), cancellationToken).ConfigureAwait(false);
-        return ToQueryResult(result);
+        return ToQueryResult(Protect(result, parameters));
     }
 
     public static async Task<IResult> GetOutboxDetailAsync(
@@ -149,7 +203,7 @@ public static class MiniBusToolingWebEndpoints
                 cancellationToken)
             .ConfigureAwait(false);
         return ToDetailResult(
-            result,
+            Protect(result, parameters),
             record => string.Equals(record.OutgoingMessageId, messageId, StringComparison.Ordinal)
                       || string.Equals(record.IncomingMessageId, messageId, StringComparison.Ordinal));
     }

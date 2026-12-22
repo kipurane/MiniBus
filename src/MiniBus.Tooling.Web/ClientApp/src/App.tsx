@@ -16,7 +16,14 @@ type ViewName = "inbox" | "outbox" | "sagas" | "health";
 
 const views: ViewName[] = ["inbox", "outbox", "sagas", "health"];
 
-export function App() {
+export type Session = {
+  environment: string;
+  endpoint?: string;
+  role?: string;
+  canPeek: boolean;
+};
+
+export function App({ session }: { session?: Session }) {
   const [view, setView] = useState<ViewName>("inbox");
   const [timelineQuery, setTimelineQuery] = useState("");
   const [correlation, setCorrelation] = useState("");
@@ -54,8 +61,12 @@ export function App() {
     <main className="shell">
       <aside className="sidebar">
         <div className="brand">MiniBus</div>
+        {session && <div className="scope">
+          <strong>{session.environment}</strong>
+          {session.endpoint && <span>{session.endpoint} · {session.role}</span>}
+        </div>}
         <nav aria-label="Tooling views">
-          {views.map((name) => (
+          {views.filter(name => !session?.endpoint || name === "inbox" || name === "outbox").map((name) => (
             <button
               className={name === view ? "active" : ""}
               key={name}
@@ -74,7 +85,7 @@ export function App() {
             <p className="eyebrow">Read-only operational tooling</p>
             <h1>{title}</h1>
           </div>
-          <form className="timeline-search" onSubmit={searchTimeline}>
+          {!session?.endpoint && <form className="timeline-search" onSubmit={searchTimeline}>
             <input
               aria-label="Correlation id"
               onChange={(event) => setTimelineQuery(event.target.value)}
@@ -82,7 +93,9 @@ export function App() {
               value={timelineQuery}
             />
             <button type="submit">Timeline</button>
-          </form>
+          </form>}
+          {session?.role === "Administrator" && view === "outbox" &&
+            <a href="/api/tooling/export/outbox" download="outbox.json">Export latest 100 · redacted JSON</a>}
         </header>
 
         {error && <div className="notice">{error}</div>}
@@ -93,7 +106,7 @@ export function App() {
           : <RecordList key={view} view={view} title={title} />}
         <div className="comparison">
           {timeline && <TimelineView timeline={timeline} />}
-          {view !== "health" && <DeadLetterSample key={correlation} correlation={correlation} />}
+          {view !== "health" && session?.canPeek !== false && <DeadLetterSample key={correlation} correlation={correlation} />}
         </div>
       </section>
     </main>

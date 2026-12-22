@@ -16,7 +16,7 @@ public sealed class ToolingAccessFilterTests
     [InlineData("127.0.0.1", "external.example", false, false, null, 403)]
     [InlineData("127.0.0.1", "localhost", true, false, null, 403)]
     [InlineData("192.0.2.1", "localhost", false, false, null, 403)]
-    [InlineData("192.0.2.1", "shared.example", false, true, null, 200)]
+    [InlineData("192.0.2.1", "shared.example", false, true, null, 403)]
     public async Task Filter_ChecksAccessAndLimitsBeforeReading(
         string ip, string host, bool forwarded, bool authorized, int? limit, int expected)
     {
@@ -36,7 +36,7 @@ public sealed class ToolingAccessFilterTests
         var filter = new ToolingAccessFilter(settings);
         static ValueTask<object?> Next(EndpointFilterInvocationContext _) => ValueTask.FromResult<object?>(Results.Ok());
         var secureDefault = await filter.InvokeAsync(context, Next);
-        Assert.Equal(authorized ? 200 : 403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(secureDefault).StatusCode);
+        Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(secureDefault).StatusCode);
         settings["MiniBus:Tooling:AllowLocalAccess"] = "true";
         var result = await filter.InvokeAsync(context, Next);
         Assert.Equal(expected, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);

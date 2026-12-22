@@ -9,7 +9,9 @@ public sealed class ToolingAccessFilter(IConfiguration configuration) : IEndpoin
     {
         var http = context.HttpContext;
         var request = http.Request;
-        var local = configuration.GetValue<bool>("MiniBus:Tooling:AllowLocalAccess")
+        http.Response.Headers.CacheControl = "no-store";
+        var shared = configuration.GetSection("MiniBus:Tooling:Shared");
+        var local = !shared.Exists() && configuration.GetValue<bool>("MiniBus:Tooling:AllowLocalAccess")
             && http.Connection.RemoteIpAddress is { } address
             && IPAddress.IsLoopback(address)
             && (request.Host.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
@@ -17,13 +19,33 @@ public sealed class ToolingAccessFilter(IConfiguration configuration) : IEndpoin
             && !request.Headers.Keys.Any(key => key.Equals("Forwarded", StringComparison.OrdinalIgnoreCase)
                 || key.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase));
 
-        if (!local && !(request.IsHttps && http.User.Identity?.IsAuthenticated == true
-            && http.User.IsInRole("MiniBus.Operator")))
+        var parameters = context.Arguments.OfType<MiniBusToolingQueryParameters>().SingleOrDefault();
+        if (!local)
         {
-            return Results.StatusCode(StatusCodes.Status403Forbidden);
+            var read = http.GetEndpoint()?.Metadata.GetMetadata<SharedRead>();
+            var scope = SharedToolingAccess.Resolve(http, shared);
+            if (scope is null || read is null || scope.Role < read.Minimum
+                || (parameters?.Endpoint is { } endpoint && endpoint != scope.Endpoint)
+                || (read.Operation == "Peek" && !scope.AllowsDestination(request.Query)))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+            var audit = http.RequestServices.GetService<IMiniBusToolingAudit>();
+            if (audit is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            try
+            {
+                await audit.RecordAsync(new(DateTimeOffset.UtcNow, scope.Actor, scope.Environment,
+                    scope.Endpoint, scope.Role.ToString(), read.Operation), http.RequestAborted);
+            }
+            catch (Exception) when (!http.RequestAborted.IsCancellationRequested)
+            {
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+
+            http.Items[typeof(SharedToolingAccess)] = scope;
+            if (parameters != null) parameters.SharedEndpoint = scope.Endpoint;
         }
 
-        if (context.Arguments.OfType<MiniBusToolingQueryParameters>().SingleOrDefault() is { } parameters)
+        if (parameters != null)
         {
             var validation = MiniBusToolingQueryFilter.ValidateTimeWindowAndLimit(
                 parameters.From, parameters.To, parameters.Limit);
@@ -33,7 +55,6 @@ public sealed class ToolingAccessFilter(IConfiguration configuration) : IEndpoin
             }
         }
 
-        http.Response.Headers.CacheControl = "no-store";
         return await next(context);
     }
 }

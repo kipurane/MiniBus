@@ -10,7 +10,7 @@ Switching lists clears the rows and selected detail immediately. Inbox rows dist
 
 The API denies anonymous requests by default. For direct local development, set `MiniBus__Tooling__AllowLocalAccess=true` and bind to loopback. This allows requests from the local machine with a localhost or loopback host and no forwarding headers. Keep this setting disabled behind a reverse proxy or on shared machines.
 
-For shared use, embed the endpoints in an HTTPS host that authenticates users before endpoint execution and assigns the `MiniBus.Operator` role. The standalone app includes no identity provider. Configure a read-only SQL identity through a secret provider or `MiniBus__Tooling__Sql__ConnectionString`. The following example uses integrated authentication.
+For shared use, follow the [Entra hosting example](#shared-host-with-entra-id). The former global `MiniBus.Operator` grant no longer authorizes API access. The standalone app includes no identity provider. Configure a read-only SQL identity through a secret provider or `MiniBus__Tooling__Sql__ConnectionString`. The following example uses integrated authentication.
 
 ```json
 {
@@ -29,7 +29,7 @@ Connection strings and credentials remain application-owned. The web app does no
 
 ## Dead-letter samples
 
-Set `MiniBus__Tooling__ServiceBus__ConnectionString` on the server to enable peeks. Use a Listen credential scoped to the destinations operators may inspect. Anyone with access to the tooling API can peek there. Keep credentials out of URLs and the browser. Omitting the setting disables peeks. SQL and Service Bus can each run independently.
+Set `MiniBus__Tooling__ServiceBus__ConnectionString` on the server to enable peeks. Use a Listen credential scoped to the destinations operators may inspect. Local readers can peek there. Shared reads also require a mapped destination and operator permission. Keep credentials out of URLs and the browser. Omitting the setting disables peeks. SQL and Service Bus can each run independently.
 
 Submit a correlation ID with **Timeline**, select a queue or a topic and subscription, then choose **Peek**. Only exact, nonempty matches for the submitted ID are highlighted. Changing that ID resets the form. You can also peek without SQL. A peek samples up to 20 messages by default (1–100) without locking or settling them. Repeating it can show the same messages. An empty sample or missing match cannot establish delivery or rule out other dead letters. SQL history stays separate.
 
@@ -78,3 +78,82 @@ Choose **Health** and use **Refresh** to take a new snapshot. The protected `GET
 - Set `MiniBus__Tooling__ProcessingFile` to a trusted local file using the [processing export format](../MiniBus.Tooling.Cli/README.md#operational-health). The host supplies the export. Failure and retry counts open an example message timeline. A failed attempt can have no SQL history.
 
 Records can change or expire between observation and inspection. Refresh to see the latest counts.
+
+## Shared host with Entra ID
+
+Deploy one HTTPS host per environment and logical endpoint. Use a single-tenant [Entra app registration with app roles](https://learn.microsoft.com/en-us/entra/identity-platform/howto-add-app-roles-in-apps) per host. Assign users the least privilege needed. The endpoint suffix must match exactly.
+
+| Role value | Cumulative access |
+| --- | --- |
+| `MiniBus.Viewer.Billing` | Session, inbox and outbox metadata including message and correlation IDs |
+| `MiniBus.Operator.Billing` | Also peek the configured dead-letter destination |
+| `MiniBus.Administrator.Billing` | Also download a redacted outbox sample |
+
+The .NET 10 example was compiled with Microsoft.Identity.Web 4.19.0 and an explicit Microsoft.Bcl.Cryptography 10.0.16 reference to address [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg). Use patched dependencies in the embedding ASP.NET Core app. Copy the built client into its wwwroot and configure AzureAd with the tenant ID, instance, client ID, callback path and a certificate or secret from a secure provider. Register the HTTPS sign-in callback in Entra. The example uses unmapped token claims and a host-supplied audit writer.
+
+```csharp
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.Identity.Web;
+using MiniBus.Tooling.Web;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
+    .AddMicrosoftIdentityWebApp(builder.Configuration.GetSection("AzureAd"));
+builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
+{
+    options.MapInboundClaims = false;
+    options.TokenValidationParameters.RoleClaimType = "roles";
+});
+builder.Services.AddAuthorizationBuilder().SetFallbackPolicy(
+    new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser().Build());
+builder.Services.AddSingleton<IMiniBusToolingAudit, AccessJournal>();
+builder.Services.AddMiniBusToolingWeb(builder.Configuration);
+var app = builder.Build();
+app.UseHttpsRedirection();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseDefaultFiles();
+app.UseStaticFiles();
+app.MapMiniBusToolingWebApi();
+app.MapFallbackToFile("index.html");
+app.Run();
+
+// Single-instance example. Provision a persistent, access-controlled volume outside wwwroot.
+sealed class AccessJournal : IMiniBusToolingAudit
+{
+    private readonly SemaphoreSlim gate = new(1);
+
+    public async Task RecordAsync(MiniBusToolingAccess access, CancellationToken token)
+    {
+        await gate.WaitAsync(token);
+        try
+        {
+            await File.AppendAllTextAsync("/var/log/minibus/access.jsonl",
+                System.Text.Json.JsonSerializer.Serialize(access) + "\n", token);
+        }
+        finally { gate.Release(); }
+    }
+}
+```
+
+Record authorized attempts before provider reads. Each event includes UTC time, actor (oid or name identifier), environment, endpoint, role and operation. An event does not establish a successful response. Missing or failing audit storage returns 503. For replicas use a centralized append-only sink. Protect logs, configure retention and suppress raw request paths and query strings in host logging.
+
+```json
+{
+  "MiniBus": {
+    "Tooling": {
+      "AllowLocalAccess": false,
+      "Shared": { "Environment": "Production", "Endpoint": "Billing", "Entity": "billing-queue" },
+      "Sql": {
+        "ConnectionString": "Server=example.database.windows.net;Database=MiniBus;Authentication=Active Directory Managed Identity;Encrypt=True"
+      },
+      "ServiceBus": { "FullyQualifiedNamespace": "example.servicebus.windows.net" }
+    }
+  }
+}
+```
+
+Enable the host's system-assigned identity. Grant [Azure SQL](https://learn.microsoft.com/en-us/sql/connect/ado-net/sql/azure-active-directory-authentication) SELECT only on the necessary inbox and outbox data. Grant [Service Bus Data Receiver](https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-managed-service-identity) only on the endpoint's queue or subscription. Remove both broker connection strings before setting the namespace. For a subscription set Shared:Topic to its parent and Shared:Entity to the subscription name. Omit Entity to disable shared peeks. Never map a destination containing unrelated endpoints' traffic.
+
+GET /api/tooling/session supplies the environment, endpoint and role label. Keep these settings fixed for the deployment. Shared requests cannot use health, saga or timeline views because ownership cannot be proven across all their sources. Shared record responses strip headers and error text. GET /api/tooling/export/outbox accepts outbox filters and returns only status, creation and dispatch times and attempt count. The browser link requests the latest 100 across all states. Treat interactive IDs as sensitive even though exports omit them. No role grants message bodies, full saga state or recovery actions.
