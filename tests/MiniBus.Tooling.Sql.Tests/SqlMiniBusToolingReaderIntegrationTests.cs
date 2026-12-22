@@ -16,6 +16,30 @@ public sealed class SqlMiniBusToolingReaderIntegrationTests :
     }
 
     [SqlServerFact]
+    public async Task Doctor_DetectsSchemaDriftAndOnlyUndispatchedOrphans()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        Task<IReadOnlyList<DeploymentCheck>> Inspect() =>
+            SqlDeploymentInspector.ReadAsync(db.ConnectionString, db.SchemaName, ["Billing"]);
+
+        await db.InsertOutboxAsync("Old", "in", "sent", "Send", "Invoice", "order", DateTimeOffset.UtcNow, null);
+        await db.InsertOutboxAsync("Billing", "in", "new", "Send", "Invoice", "order", null, null);
+        var healthy = await Inspect();
+        Assert.Equal(4, healthy.Count);
+        Assert.All(healthy, c => Assert.Equal("pass", c.Status));
+
+        await db.InsertOutboxAsync("billing", "in", "case", "Send", "Invoice", "order", null, null);
+        Assert.Equal("sql.orphans", Assert.Single(await Inspect(), c => c.Status == "fail").Check);
+        await db.ExecuteNonQueryAsync($"""
+            ALTER TABLE [{db.SchemaName}].Outbox DROP COLUMN NextAttemptUtc;
+            ALTER INDEX IX_MiniBus_Outbox_Pending ON [{db.SchemaName}].Outbox DISABLE;
+            """);
+        var drift = await Inspect();
+        Assert.Contains(drift, c => c.Check == "sql.columns" && c.Detail.Contains("NextAttemptUtc"));
+        Assert.Contains(drift, c => c.Check == "sql.indexes" && c.Detail.Contains("ClaimedUtc"));
+    }
+
+    [SqlServerFact]
     public async Task Health_GroupsExactEndpointsAndCountsOnlyIdleActiveSagas()
     {
         await using var database = await _fixture.CreateDatabaseAsync();

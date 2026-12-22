@@ -11,6 +11,7 @@ internal static class MiniBusToolingCliHelp
           minibus broker <command> [--format table|json]
 
         Commands:
+          doctor [--format table|json]  Inspect deployment using MINIBUS_TOOLING_DEPLOYMENT_FILE
           health [--format json]        Show operational health and source times
           inbox list                    List SQL inbox records
           outbox list                   List SQL outbox records

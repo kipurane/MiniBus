@@ -1,0 +1,15 @@
+# Tasks
+
+## 1. Deployment checks
+
+- [x] 1.1 Inspect SQL columns, indexes, read permission and orphaned work with disposable database tests.
+- [x] 1.2 Verify topology, rule sets, container access and denial handling with SDK doubles.
+- [x] 1.3 Document the deployment file and exercise public doctor output, ownership, retry, retention, telemetry, safe errors and cancellation.
+
+## Verification
+
+- 1.1 — `dotnet test tests/MiniBus.Tooling.Sql.Tests --no-restore --filter FullyQualifiedName~Doctor` passed (1/1 with Billing SQL). `Doctor_DetectsSchemaDriftAndOnlyUndispatchedOrphans` checks the shipped schema and SELECT access, ignores historical dispatch, distinguishes case-sensitive pending work, then detects a missing retry column and disabled pending index. `SqlDeploymentInspector.ReadAsync` uses SELECT statements only. The metadata permission guard was reviewed in code. The local SQL identity had full access.
+- 1.2 — `Doctor_DistinguishesDeniedMissingAndUnexpectedRules` exercises wrapped management denial, missing topic, unsupported subscription read, matching rules, extra default rule, changed expression and Blob properties success, denial and absence. The built CLI read the Billing queue, domain-events topic, billing subscription and default SQL rule on the local emulator. An earlier Azurite probe correctly reported the missing minibus-payloads container. The success and denial paths for storage use SDK doubles.
+- 1.3 — `dotnet test tests/MiniBus.Tooling.Cli.Tests --no-restore` passed all 64 tests. `Doctor_ReportsIndependentChecksAndSanitizesInvalidInputs` covers the public JSON command, independent failures, missing settings, stale telemetry, invalid ownership, retry and retention, and redaction. `Deployment_FlagsOverlappingOwnersAndAccountsForCappedBackoff` checks duplicate ownership and both sides of the delay bound. `Doctor_HandlesMissingSettingsUsageAndCancellation` covers table output, rejected options and cancellation. The [CLI guide](../../../src/MiniBus.Tooling.Cli/README.md#deployment-doctor) documents required fields and limits. With synthetic Billing settings, current counts and claim-check disabled, all 14 table checks passed against Billing SQL and the emulator during isolated verification. Adding Inventory without its counts produced a telemetry failure and exit 1 in JSON.
+- 1.1–1.3 — `./eng/test-integration.sh --isolated --solution` passed in 191 seconds with 741 passed, 0 failed and 16 live Azure tests skipped. All 92 required cases ran (48 SQL, 19 SQL tooling, 12 SQL acceptance, 4 emulator and 9 storage). Cleanup passed. Podman confirmed the isolated containers and network were gone and the original three Billing services remained up.
+- 1.1–1.3 — `python3 eng/verify.py quick` passed 649 offline .NET, 59 runner and 12 client tests with no failures or skips. Infrastructure and live Azure were excluded. The build reported the existing ASPIRE010 disabled bundle warning. `python3 eng/verify.py release` passed in 77 seconds including CLI package installation and cleanup. Strict OpenSpec validation passed. Human coverage assessment and archival remain pending.

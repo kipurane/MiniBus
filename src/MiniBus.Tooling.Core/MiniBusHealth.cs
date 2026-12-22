@@ -38,27 +38,30 @@ public sealed record MiniBusHealth(SqlHealth? Sql, BrokerHealth? Broker, Process
 
             return new BrokerHealth(observed, entities);
         }, cancellationToken);
-        var processing = await ObserveAsync(async () =>
-        {
-            if (string.IsNullOrWhiteSpace(processingFile)) return null;
-
-            await using var file = File.OpenRead(processingFile);
-            var data = await JsonSerializer.DeserializeAsync<ProcessingHealth>(
-                file, JsonSerializerOptions.Web, cancellationToken).ConfigureAwait(false);
-            if (data?.Endpoints is null || data.ObservedUtc == default || data.ObservedUtc > DateTimeOffset.UtcNow
-                || data.Endpoints.Any(row => row is null || string.IsNullOrWhiteSpace(row.EndpointName)
-                    || row.Failures < 0 || row.Retries < 0
-                    || row.Failures > 0 && string.IsNullOrWhiteSpace(row.FailedMessageId)
-                    || row.Retries > 0 && string.IsNullOrWhiteSpace(row.RetryMessageId))
-                || data.Endpoints.DistinctBy(row => row.EndpointName).Count() != data.Endpoints.Count)
-            {
-                return null;
-            }
-
-            return data;
-        }, cancellationToken).ConfigureAwait(false);
+        var processing = await ObserveAsync(() => string.IsNullOrWhiteSpace(processingFile)
+            ? Task.FromResult<ProcessingHealth?>(null)
+            : ReadProcessingAsync(processingFile, cancellationToken), cancellationToken).ConfigureAwait(false);
 
         return new(await sql.ConfigureAwait(false), await broker.ConfigureAwait(false), processing);
+    }
+
+    public static async Task<ProcessingHealth?> ReadProcessingAsync(string processingFile,
+        CancellationToken cancellationToken = default)
+    {
+        await using var file = File.OpenRead(processingFile);
+        var data = await JsonSerializer.DeserializeAsync<ProcessingHealth>(
+            file, JsonSerializerOptions.Web, cancellationToken).ConfigureAwait(false);
+        if (data?.Endpoints is null || data.ObservedUtc == default || data.ObservedUtc > DateTimeOffset.UtcNow
+            || data.Endpoints.Any(row => row is null || string.IsNullOrWhiteSpace(row.EndpointName)
+                || row.Failures < 0 || row.Retries < 0
+                || row.Failures > 0 && string.IsNullOrWhiteSpace(row.FailedMessageId)
+                || row.Retries > 0 && string.IsNullOrWhiteSpace(row.RetryMessageId))
+            || data.Endpoints.DistinctBy(row => row.EndpointName).Count() != data.Endpoints.Count)
+        {
+            return null;
+        }
+
+        return data;
     }
 
     private static async Task<T?> ObserveAsync<T>(Func<Task<T?>> read, CancellationToken token) where T : class
