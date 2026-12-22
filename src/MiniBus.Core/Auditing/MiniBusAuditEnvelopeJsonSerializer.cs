@@ -27,9 +27,7 @@ public static class MiniBusAuditEnvelopeJsonSerializer
             record.AuditedUtc,
             record.ReceivedUtc,
             record.Headers,
-            record.Body is null
-                ? null
-                : Convert.ToBase64String(record.Body.ToArray()),
+            record.Body?.ToMemory(),
             record.BodyCaptureMode.ToString(),
             record.ClaimCheck,
             record.DeadLetterReason,
@@ -42,7 +40,7 @@ public static class MiniBusAuditEnvelopeJsonSerializer
                 record.SourceContentType,
                 record.SourceDeliveryCount));
 
-        return BinaryData.FromString(JsonSerializer.Serialize(envelope, Options));
+        return new BinaryData(JsonSerializer.SerializeToUtf8Bytes(envelope, Options));
     }
 
     private sealed record MiniBusAuditEnvelope(
@@ -56,7 +54,7 @@ public static class MiniBusAuditEnvelopeJsonSerializer
         DateTimeOffset AuditedUtc,
         DateTimeOffset? ReceivedUtc,
         IReadOnlyDictionary<string, string> Headers,
-        string? BodyBase64,
+        ReadOnlyMemory<byte>? BodyBase64,
         string BodyCaptureMode,
         MiniBusAuditClaimCheckReference? ClaimCheck,
         string? DeadLetterReason,

@@ -1,4 +1,7 @@
 using System.Reflection;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using MiniBus.Core.Context;
 using MiniBus.Core.Contracts;
@@ -32,6 +35,23 @@ public sealed class CoreMessageProcessingTests
 
         var roundTripped = Assert.IsType<TestCommand>(deserialized);
         Assert.Equal(original, roundTripped);
+    }
+
+    [Fact]
+    public void SystemTextJsonSerializer_PreservesConfiguredUtf8WireFormat()
+    {
+        var options = new JsonSerializerOptions
+        {
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+            Converters = { new JsonStringEnumConverter<DayOfWeek>() }
+        };
+        var serializer = new SystemTextJsonMessageSerializer(options);
+        var message = new { DisplayName = "Häme \"北\"\n", Day = DayOfWeek.Friday };
+
+        var body = serializer.Serialize(message, message.GetType());
+
+        Assert.Equal("""{"display_name":"Häme \"北\"\n","day":"Friday"}"""u8.ToArray(), body.ToArray());
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Azure.Storage.Blobs;
 using MiniBus.Core.Auditing;
 using MiniBus.Core.ClaimCheck;
@@ -290,6 +291,31 @@ public sealed class AzureStoragePayloadStoreTests
         Assert.Contains("\"messageId\":\"message-1\"", json, StringComparison.Ordinal);
         Assert.Contains("\"outcome\":\"Completed\"", json, StringComparison.Ordinal);
         Assert.Contains("\"bodyBase64\":\"aGVsbG8=\"", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AuditEnvelopeSerializer_OmitsUncapturedBody()
+    {
+        var record = MiniBusAuditRecordTestData.Create();
+
+        using var json = JsonDocument.Parse(MiniBusAuditEnvelopeJsonSerializer.Serialize(record).ToMemory());
+
+        Assert.False(json.RootElement.TryGetProperty("bodyBase64", out _));
+        Assert.Equal("None", json.RootElement.GetProperty("bodyCaptureMode").GetString());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("+/8A")]
+    public void AuditEnvelopeSerializer_PreservesCapturedBytes(string base64)
+    {
+        var bytes = Convert.FromBase64String(base64);
+        var record = MiniBusAuditRecordTestData.Create(body: new BinaryData(bytes));
+
+        using var json = JsonDocument.Parse(MiniBusAuditEnvelopeJsonSerializer.Serialize(record).ToMemory());
+
+        Assert.Equal(bytes, json.RootElement.GetProperty("bodyBase64").GetBytesFromBase64());
+        Assert.Equal("InlineBody", json.RootElement.GetProperty("bodyCaptureMode").GetString());
     }
 
     [Fact]
