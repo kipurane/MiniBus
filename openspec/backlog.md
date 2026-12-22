@@ -200,6 +200,12 @@ Use the [local timing method and workload matrix](../docs/architecture-review.md
 - [ ] Compare sequential dispatch with bounded concurrency, grouped sends and batched SQL writes. Preserve per-row outcomes, scheduling, cancellation and deterministic replay. Verify lease headroom and the timer's ability to catch up.
 - [ ] Measure SQL transaction duration with slow handlers, claim-check reads and writes, and large outgoing batches. Profile serialization, header copies, handler reflection and Blob container checks before optimizing them.
 
+See the [Core performance review](../docs/performance-review.md#serialization-before-and-after) for benchmark results, regression tests and reproduction steps.
+
+- [x] **Reduce inline audit allocations** (`stream-audit-envelope-json`). Encode body memory directly as Base64 in UTF-8 JSON. At 256 KiB, allocated bytes fell 91.5% and encoding time fell 89.0%.
+- [x] **Serialize messages directly to UTF-8** (`serialize-messages-to-utf8`). Preserve the declared type and configured JSON options. At 64 KiB, allocated bytes fell 67.9% and serialization time fell 55.3%.
+- [ ] **Reuse saga lookup results** (`cache-saga-fallback-lookups`). For endpoints with frequent misses or derived messages, evaluate bounded caching per registry snapshot. Preserve exact-match precedence, distinct results and visibility of new registrations under concurrent reads. Recheck hits and misses at 1, 16 and 64 mapped types.
+
 ---
 
 ## Deferred feature backlog
