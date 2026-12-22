@@ -273,7 +273,7 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
             """);
     }
 
-    private async Task ExecuteNonQueryAsync(string commandText, params SqlParameter[] parameters)
+    public async Task ExecuteNonQueryAsync(string commandText, params SqlParameter[] parameters)
     {
         await using var connection = new SqlConnection(ConnectionString);
         await connection.OpenAsync();

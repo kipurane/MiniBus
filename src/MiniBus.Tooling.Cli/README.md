@@ -60,3 +60,37 @@ Run `minibus health --format json` (optionally with `--schema MiniBus`). The com
 Use a trusted, access-controlled path and replace the file atomically. Include only safe endpoint names and IDs. Missing counts remain unknown. Invalid JSON, duplicate endpoints, negative counts, missing required samples or missing or future observation times make processing unavailable. Old observations retain their original timestamp. Compare it to your export interval to detect stale data.
 
 Each invocation scans retained SQL history and enumerates broker inventory. Times for those reads mark the beginning of each observation. The providers can change independently. Compare successive snapshots to assess progress and tune polling to your deployment size.
+
+## Deployment doctor
+
+Run `minibus doctor` or `minibus doctor --format json --schema MiniBus` before enabling traffic. The command only reads metadata, pending endpoint names and local files. It never creates containers, receives messages, starts dispatchers or changes grants. Exit 0 means all requested checks passed. Exit 1 means a failure or invalid usage. Exit 2 means incomplete evidence without a confirmed failure. Each JSON row contains `check`, `status` and `detail`. A `blocked` check indicates denied access. An `unavailable` check lacks a prerequisite or provider support.
+
+Set `MINIBUS_TOOLING_DEPLOYMENT_FILE` to a trusted local JSON export from the deployed host configuration and intended routing plan. Refresh it on every rollout. Include all fields, keep credentials out of the file and supply connection settings through the environment. For example, a deployment with one logical dispatcher and a filtered subscription could use
+
+```json
+{
+  "endpoints": ["Billing"],
+  "dispatchers": { "billing-worker": ["Billing"] },
+  "maxAttempts": 10,
+  "initialRetrySeconds": 30,
+  "replaySeconds": 86400,
+  "scheduleSeconds": 3600,
+  "inboxRetentionSeconds": 172800,
+  "failedOutboxRetentionSeconds": null,
+  "payloadRetentionSeconds": 172800,
+  "claimCheckContainer": "minibus-payloads",
+  "queues": ["billing-queue"],
+  "subscriptions": [
+    { "topic": "domain-events", "name": "billing", "sqlRules": { "paid": "paid = 1" } }
+  ]
+}
+```
+
+- List every SQL outbox endpoint exactly once across logical dispatcher groups. Combine replicas of the same worker. Doctor checks assignments, not worker liveness. Compare the [health report](#operational-health) for dispatch progress.
+- Use effective whole seconds. Set a positive replay window covering redelivery and manual replay. Keep inbox entries at least that long. Any configured failed-outbox expiry is flagged because cleanup can remove recoverable work. Payload retention must cover maximum scheduled delay, the sum of SQL retry delays (doubling up to 64 times the initial delay) and replay. Add margin for outages and processing time. Use `null` for the container and 0 for payload retention when claim-check is off.
+- `MINIBUS_TOOLING_SQL_CONNECTION_STRING` needs schema or database VIEW DEFINITION and SELECT on Inbox, Outbox and Sagas. Doctor checks column names through script 005, enabled unfiltered key sequences and uniqueness. It does not compare types, included columns or defaults. It counts undeclared endpoints with undispatched rows including quarantine. This can scan the outbox.
+- `MINIBUS_TOOLING_SERVICEBUS_MANAGEMENT_CONNECTION_STRING` uses the management access above. Declare at least one queue or subscription. Doctor checks active entities and exact named SQL expressions, including unexpected default rules. Array positions start at zero. Correlation filters are unsupported and fail comparison. Rule actions and unrelated entities are outside the comparison.
+- `MINIBUS_TOOLING_STORAGE_CONNECTION_STRING` needs permission to read claim-check container properties when enabled. This verifies the diagnostic identity's metadata access only. Verify application send, receive and payload read/write rights separately.
+- `MINIBUS_TOOLING_PROCESSING_FILE` uses the [health export](#operational-health). Include failure and retry counts for each endpoint observed within five minutes. A positive count is valid evidence of telemetry. Investigate it separately.
+
+Without a usable deployment file, SQL catalog checks can still run. The report remains incomplete and omits checks dependent on the file.

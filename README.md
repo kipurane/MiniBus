@@ -509,6 +509,8 @@ minibus show correlation --correlation-id correlation-1 --format json
 
 The CLI defaults to compact table output and supports `--format json` for scripts and CI diagnostics. Common filters include `--endpoint`, `--message-id`, `--correlation-id`, `--status`, `--from`, `--to`, and `--limit`.
 
+Run [`minibus doctor`](src/MiniBus.Tooling.Cli/README.md#deployment-doctor) to check a deployment against SQL metadata, Service Bus routes and filters, claim-check access, exported host settings and recent processing telemetry.
+
 The CLI also inspects Azure Service Bus independently of SQL. Use `minibus broker queues`, `minibus broker topics`, or `minibus broker subscriptions --topic domain-events` to list entities and available counts. Use `minibus broker dlq peek --queue billing-queue --limit 10` to peek at dead-letter message metadata. See the [CLI README](src/MiniBus.Tooling.Cli/README.md#azure-service-bus-inspection) for connection settings, permissions, and subscription peek.
 
 The first explicit action is bounded SQL outbox draining. The action model and SQL implementation reuse `SqlMiniBusOutboxDispatcher`; dispatch still requires an application-configured transport dispatcher, routes, serializer, and message assemblies. The standalone CLI exposes the command shape but reports that drain is unsupported unless a host supplies those dispatch dependencies:
