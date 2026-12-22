@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using Azure;
 using MiniBus.Tooling.Cli;
@@ -8,6 +9,55 @@ namespace MiniBus.Tooling.Cli.Tests;
 
 public sealed class MiniBusBrokerCliTests
 {
+    [Fact]
+    public async Task Health_PreservesSourceTimeZeroAndMissingCountsWhenSqlFails()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(path, """
+                {"observedUtc":"2026-01-02T03:04:05Z","endpoints":[
+                  {"endpointName":"Billing","failures":2,"failedMessageId":"invoice","retries":0,"body":"private"}]}
+                """);
+            var reader = new Reader { Entities = [new("Orders", ActiveMessageCount: 0)] };
+            var result = await Run("health --format json", reader, key => key switch
+            {
+                "MINIBUS_TOOLING_PROCESSING_FILE" => path,
+                MiniBusBrokerCli.ManagementSetting => "configured",
+                "MINIBUS_TOOLING_SQL_CONNECTION_STRING" => "private",
+                _ => null
+            });
+            Assert.Equal(0, result.ExitCode);
+            Assert.Empty(result.Error);
+            Assert.DoesNotContain("private", result.Output);
+            var health = JsonSerializer.Deserialize<MiniBusHealth>(result.Output, JsonSerializerOptions.Web)!;
+            Assert.Null(health.Sql);
+            Assert.Equal("Orders", reader.Destination);
+            Assert.Equal(0, health.Broker!.Entities[0].ActiveMessageCount);
+            Assert.Null(health.Broker.Entities[0].DeadLetterMessageCount);
+            Assert.Equal(DateTimeOffset.Parse("2026-01-02T03:04:05Z"), health.Processing!.ObservedUtc);
+            Assert.Equal(new ProcessingEndpoint("Billing", 2, "invoice", 0, null), Assert.Single(health.Processing.Endpoints));
+
+            await File.WriteAllTextAsync(path, """{"observedUtc":"2026-01-02T03:04:05Z","endpoints":[{"endpointName":"A","failures":1}]}""");
+            var failed = await Run("health", new Reader { Failure = new Exception("private") },
+                key => key == "MINIBUS_TOOLING_PROCESSING_FILE" ? path : "private");
+            Assert.Equal("""{"sql":null,"broker":null,"processing":null}""", failed.Output.Trim());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task Health_RejectsInvalidFormatAndPropagatesCancellation()
+    {
+        Assert.Equal(1, (await Run("health --format csv", new Reader())).ExitCode);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            MiniBusToolingCliProgram.RunAsync(["health"], TextWriter.Null, TextWriter.Null,
+                new CancellationToken(true), _ => null));
+    }
+
     [Theory]
     [InlineData("broker queues", MiniBusBrokerCli.ManagementSetting, "queues")]
     [InlineData("broker topics", MiniBusBrokerCli.ManagementSetting, "topics")]

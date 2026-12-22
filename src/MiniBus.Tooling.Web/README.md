@@ -68,3 +68,13 @@ Aspire local orchestration for the reference stack lives under `samples/MiniBus.
 Apply SQL schema scripts through 005. Open **Outbox**, choose a recovery state and select an operation for its attempts, retry and quarantine timestamps, claim age and failure code. The API accepts filters such as `GET /api/tooling/outbox?status=RetryDue`. JSON includes `statusName` alongside numeric `status`.
 
 Set `MiniBus__Tooling__Sql__OutboxClaimLeaseSeconds` to the dispatcher lease rounded up to whole seconds only when it applies to all inspected rows. Otherwise leave it unset. The UI shows unknown expiry for claims and the API rejects the ExpiredClaim filter with HTTP 400. Reopen the view for a fresh snapshot.
+
+## Operational health
+
+Choose **Health** and use **Refresh** to take a new snapshot. The protected `GET /api/tooling/health` route returns the same observations as [minibus health](../MiniBus.Tooling.Cli/README.md#operational-health). Check each UTC timestamp. Missing sources and unknown counts display as unavailable, while measured zero stays visible.
+
+- Configure SQL as above and apply scripts through 005. Inspect a highlighted retry or quarantine count for an example outgoing message. Overdue sagas are active records idle for at least 24 hours across the schema. The linked search uses a representative correlation ID.
+- Set `MiniBus__Tooling__ServiceBus__ManagementConnectionString` on the server for queue and subscription inventory. Use a namespace management credential only in a trusted host. Selecting a dead-letter count fills in the destination. **Peek** requires the separate Listen setting under [Dead-letter samples](#dead-letter-samples).
+- Set `MiniBus__Tooling__ProcessingFile` to a trusted local file using the [processing export format](../MiniBus.Tooling.Cli/README.md#operational-health). The host supplies the export. Failure and retry counts open an example message timeline. A failed attempt can have no SQL history.
+
+Records can change or expire between observation and inspection. Refresh to see the latest counts.

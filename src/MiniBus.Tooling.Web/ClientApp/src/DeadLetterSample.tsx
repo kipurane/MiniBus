@@ -9,8 +9,8 @@ type DeadLetter = {
   messageIdentity: string | null;
 };
 
-export function DeadLetterSample({ correlation }: { correlation: string }) {
-  const [subscription, setSubscription] = useState(false);
+export function DeadLetterSample({ correlation, target }: { correlation: string; target?: { name: string; topic: string | null } }) {
+  const [subscription, setSubscription] = useState(!!target?.topic);
   const [messages, setMessages] = useState<DeadLetter[] | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -62,9 +62,9 @@ export function DeadLetterSample({ correlation }: { correlation: string }) {
           </select>
         </label>
         {subscription ? <>
-          <label>Topic<input name="topic" required /></label>
-          <label>Subscription<input name="subscription" required /></label>
-        </> : <label key="queue">Queue name<input name="queue" required /></label>}
+          <label>Topic<input name="topic" defaultValue={target?.topic ?? ""} required /></label>
+          <label>Subscription<input name="subscription" defaultValue={target?.topic ? target.name : ""} required /></label>
+        </> : <label key="queue">Queue name<input name="queue" defaultValue={target?.topic ? "" : target?.name} required /></label>}
         <label>Limit<input name="limit" type="number" min="1" max="100" defaultValue="20" required /></label>
         <button type="submit">Peek</button>
       </form>

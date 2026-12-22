@@ -38,3 +38,25 @@ Peek leaves messages in the DLQ and omits payloads, application properties outsi
 Apply SQL schema scripts through 005. Use `minibus outbox list --status RetryDue` or `minibus outbox list --message-id ID --format json`. Filters accept Pending, Claimed, RetryScheduled, RetryDue, ExpiredClaim, Quarantined, Dispatched and Failed (legacy errors without recovery timestamps). JSON keeps numeric `status` and adds `statusName`. The retry timestamp is separate from scheduled message delivery.
 
 Set `MINIBUS_TOOLING_OUTBOX_CLAIM_LEASE_SECONDS` to the dispatcher's positive lease in seconds rounded up. Omit it for unknown or mixed leases. Claimed rows then show unknown expiry (null `claimExpired` in JSON), and filtering by ExpiredClaim reports an unsupported query.
+
+## Operational health
+
+Run `minibus health --format json` (optionally with `--schema MiniBus`). The command always emits JSON. Exit 0 means the snapshot was produced. Check each source and its `observedUtc` before using the counts. With no settings the result is `{"sql":null,"broker":null,"processing":null}`. A null source means unavailable, including failed reads. A null count means unknown. Zero is a measurement.
+
+- `MINIBUS_TOOLING_SQL_CONNECTION_STRING` reads the outbox and sagas through schema 005. Each exact endpoint has a retained last dispatch time (null if none remains) and an undispatched backlog excluding quarantine. Retries include all backlog rows with a next attempt time, including claimed or due retries. Quarantine is counted separately. Incomplete sagas idle for 24 hours or more count as overdue across the schema. This threshold is an investigation aid. Check business deadlines separately.
+- `MINIBUS_TOOLING_SERVICEBUS_MANAGEMENT_CONNECTION_STRING` reads queues and all topic subscriptions using the management access above. Match physical destinations to endpoint names using your deployment configuration. A failed inventory read makes the entire broker observation unavailable.
+- `MINIBUS_TOOLING_PROCESSING_FILE` points to an optional host-generated local JSON file. The inbox records successful processing only. Export observed failures and processing retries from your own telemetry over a consistent window, for example the last five minutes. Include one affected message ID for each positive count. An example file follows.
+
+```json
+{
+  "observedUtc": "2026-01-02T03:04:05Z",
+  "endpoints": [
+    { "endpointName": "Billing", "failures": 2, "failedMessageId": "invoice-17", "retries": 0 },
+    { "endpointName": "Inventory", "failures": null, "retries": 1, "retryMessageId": "stock-3" }
+  ]
+}
+```
+
+Use a trusted, access-controlled path and replace the file atomically. Include only safe endpoint names and IDs. Missing counts remain unknown. Invalid JSON, duplicate endpoints, negative counts, missing required samples or missing or future observation times make processing unavailable. Old observations retain their original timestamp. Compare it to your export interval to detect stale data.
+
+Each invocation scans retained SQL history and enumerates broker inventory. Times for those reads mark the beginning of each observation. The providers can change independently. Compare successive snapshots to assess progress and tune polling to your deployment size.

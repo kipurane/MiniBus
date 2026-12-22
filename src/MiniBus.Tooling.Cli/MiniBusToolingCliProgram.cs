@@ -1,3 +1,5 @@
+using System.Text.Json;
+using MiniBus.Tooling.AzureServiceBus;
 using MiniBus.Tooling.Core;
 using MiniBus.Tooling.Sql;
 
@@ -42,6 +44,12 @@ public static class MiniBusToolingCliProgram
             return Task.FromResult(1);
         }
 
+        if (string.Equals(parsed.Arguments.FirstOrDefault(), "health", StringComparison.OrdinalIgnoreCase))
+        {
+            return HealthAsync(parsed, output, error, getSetting ?? Environment.GetEnvironmentVariable,
+                createInventory, cancellationToken);
+        }
+
         var connectionString = (getSetting ?? Environment.GetEnvironmentVariable)("MINIBUS_TOOLING_SQL_CONNECTION_STRING");
         if (string.IsNullOrWhiteSpace(connectionString))
         {
@@ -79,6 +87,35 @@ public static class MiniBusToolingCliProgram
                 "Standalone CLI drain requires an application-configured SqlMiniBusOutboxDispatcher and transport dispatcher."));
 
         return app.RunAsync(parsed, output, error, cancellationToken);
+    }
+
+    private static async Task<int> HealthAsync(MiniBusToolingCliParsedCommand command,
+        TextWriter output, TextWriter error, Func<string, string?> setting,
+        Func<string, IMiniBusBrokerInventoryReader>? createInventory, CancellationToken token)
+    {
+        if (command.Arguments.Count != 1 || command.DuplicateOptions.Count != 0
+            || command.Options.Any(option => string.IsNullOrWhiteSpace(option.Value)
+                || option.Key.ToLowerInvariant() is not ("format" or "schema"))
+            || !string.Equals(command.Options.GetValueOrDefault("format", "json"), "json", StringComparison.OrdinalIgnoreCase))
+        {
+            await error.WriteLineAsync("Usage: minibus health [--format json] [--schema MiniBus]".AsMemory(), token).ConfigureAwait(false);
+            return 1;
+        }
+
+        var sql = setting("MINIBUS_TOOLING_SQL_CONNECTION_STRING");
+        var broker = setting(MiniBusBrokerCli.ManagementSetting);
+        var health = await MiniBusHealth.ReadAsync(
+            async ct => string.IsNullOrWhiteSpace(sql) ? null : await new SqlMiniBusToolingReader(new MiniBusSqlToolingOptions
+            {
+                ConnectionString = sql,
+                SchemaName = command.Options.GetValueOrDefault("schema") ?? "MiniBus"
+            }).ReadHealthAsync(ct).ConfigureAwait(false),
+            () => string.IsNullOrWhiteSpace(broker) ? null
+                : createInventory?.Invoke(broker) ?? new AzureServiceBusInventoryReader(broker),
+            setting("MINIBUS_TOOLING_PROCESSING_FILE"), token).ConfigureAwait(false);
+        var json = JsonSerializer.Serialize(health, JsonSerializerOptions.Web);
+        await output.WriteLineAsync(json.AsMemory(), token).ConfigureAwait(false);
+        return 0;
     }
 
     private sealed class UnsupportedOutboxDrainAction : IMiniBusOutboxDrainAction

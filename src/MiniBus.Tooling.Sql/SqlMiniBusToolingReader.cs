@@ -44,6 +44,46 @@ public sealed class SqlMiniBusToolingReader :
         _isUiAvailable = options.IsUiAvailable;
     }
 
+    public async Task<SqlHealth> ReadHealthAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = _options.CreateConnection();
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        var observed = DateTimeOffset.UtcNow;
+        AddParameter(command, "@Cutoff", observed.AddHours(-24));
+        command.CommandText = $"""
+            SELECT EndpointName COLLATE Latin1_General_100_BIN2 AS Endpoint,
+                   COUNT_BIG(CASE WHEN DispatchedUtc IS NULL AND QuarantinedUtc IS NULL THEN 1 END),
+                   MAX(DispatchedUtc),
+                   COUNT_BIG(CASE WHEN NextAttemptUtc IS NOT NULL AND QuarantinedUtc IS NULL
+                                  AND DispatchedUtc IS NULL THEN 1 END),
+                   MIN(CASE WHEN NextAttemptUtc IS NOT NULL AND QuarantinedUtc IS NULL
+                            AND DispatchedUtc IS NULL THEN OutgoingMessageId END),
+                   COUNT_BIG(CASE WHEN QuarantinedUtc IS NOT NULL AND DispatchedUtc IS NULL THEN 1 END),
+                   MIN(CASE WHEN QuarantinedUtc IS NOT NULL AND DispatchedUtc IS NULL THEN OutgoingMessageId END)
+            FROM {_tableNames.Outbox}
+            GROUP BY EndpointName COLLATE Latin1_General_100_BIN2, DATALENGTH(EndpointName)
+            ORDER BY Endpoint, DATALENGTH(EndpointName);
+
+            SELECT COUNT_BIG(*), MIN(CorrelationId)
+            FROM {_tableNames.Saga}
+            WHERE IsCompleted = 0 AND UpdatedUtc <= @Cutoff;
+            """;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var endpoints = new List<DispatchHealth>();
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            endpoints.Add(new(reader.GetString(0), reader.GetInt64(1),
+                reader.IsDBNull(2) ? null : reader.GetFieldValue<DateTimeOffset>(2),
+                reader.GetInt64(3), reader.IsDBNull(4) ? null : reader.GetString(4),
+                reader.GetInt64(5), reader.IsDBNull(6) ? null : reader.GetString(6)));
+        }
+
+        await reader.NextResultAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        return new(observed, endpoints, reader.GetInt64(0), reader.IsDBNull(1) ? null : reader.GetString(1));
+    }
+
     public async Task<MiniBusToolingQueryResult<MiniBusInboxRecord>> ListAsync(
         MiniBusToolingQueryFilter filter,
         CancellationToken cancellationToken = default)

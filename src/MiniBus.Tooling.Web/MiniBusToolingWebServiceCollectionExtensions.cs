@@ -14,6 +14,12 @@ public static class MiniBusToolingWebServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
+        var management = configuration["MiniBus:Tooling:ServiceBus:ManagementConnectionString"];
+        if (!string.IsNullOrWhiteSpace(management))
+        {
+            services.TryAddSingleton<IMiniBusBrokerInventoryReader>(_ => new AzureServiceBusInventoryReader(management));
+        }
+
         var broker = configuration["MiniBus:Tooling:ServiceBus:ConnectionString"];
         if (!string.IsNullOrWhiteSpace(broker))
         {

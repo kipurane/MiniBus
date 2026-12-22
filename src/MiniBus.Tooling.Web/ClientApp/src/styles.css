@@ -296,3 +296,87 @@ pre {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.health {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  overflow-wrap: anywhere;
+}
+
+.health header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  color: #526074;
+  font-size: 14px;
+}
+
+.health > section {
+  background: white;
+  border: 1px solid #d9e0e7;
+  border-radius: 8px;
+  padding: 18px 22px;
+  overflow-x: auto;
+}
+
+.health h2 {
+  font-size: 18px;
+  color: #162432;
+}
+
+.health table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.health :is(th, td) {
+  padding: 10px;
+  text-align: right;
+  border-bottom: 1px solid #e5e9ef;
+  white-space: nowrap;
+}
+
+.health th:first-child {
+  text-align: left;
+}
+
+.health thead {
+  background: #f4f6f8;
+  color: #526074;
+}
+
+.health p {
+  margin-bottom: 0;
+  font-size: 14px;
+}
+
+.health .missing {
+  color: #526074;
+}
+
+.health > button, .health header button, .health :is(td, p) button {
+  justify-self: start;
+  border: none;
+  border-radius: 5px;
+  color: white;
+  background: #22313f;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+
+.health :is(td, p) button {
+  background: #fff1d9;
+  color: #883b00;
+  padding: 5px 10px;
+  font-weight: 600;
+}
+
+.health :is(td, p) button:hover {
+  text-decoration: underline;
+}

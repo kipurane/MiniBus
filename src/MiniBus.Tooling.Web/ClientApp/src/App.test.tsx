@@ -221,3 +221,55 @@ it("filters outbox recovery on the server and clears the previous claim details"
   expect(screen.getByText("2030-01-01T10:00:00Z")).toBeTruthy();
   expect(screen.getByText("SQL_OUTBOX_DISPATCH_FAILED")).toBeTruthy();
 });
+
+it("keeps the newest health observation and targets affected records", async () => {
+  click("health");
+  click("Refresh");
+  const observedUtc = "2026-01-02T03:04:05Z";
+  await respond(2, {
+    sql: { observedUtc, endpoints: [{ endpointName: "A & B", retries: 2, retryMessageId: "a+b",
+      quarantined: 0, backlog: 3 }], overdueSagas: 1, overdueCorrelationId: "order" },
+    processing: { observedUtc, endpoints: [{ endpointName: "Billing", failures: 4, failedMessageId: "err#1", retries: null }] },
+    broker: { observedUtc, entities: [{ topic: "Orders", name: "Billing", activeMessageCount: 0, deadLetterMessageCount: 3 }] }
+  });
+  await respond(1, {}, 500);
+  expect(screen.getAllByText(/Observed 2026-01-02 03:04:05 UTC/)).toHaveLength(3);
+  expect(screen.getAllByText("0")).toHaveLength(2);
+  expect(screen.getByText("Unavailable")).toBeTruthy();
+  click("2 ↗");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/outbox?endpoint=A+%26+B&messageId=a%2Bb", expect.anything());
+  click("← Back to snapshot");
+  click("1 ↗");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/sagas?correlationId=order&status=Active&to=2026-01-01T03%3A04%3A05Z", expect.anything());
+  click("← Back to snapshot");
+  click("4 ↗");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/timeline/message/err%231", expect.anything());
+  click("← Back to snapshot");
+  click("3 ↗");
+  click("Peek");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?topic=Orders&subscription=Billing&limit=20", expect.anything());
+  click("← Back to snapshot");
+  click("Refresh");
+  expect(screen.queryByText("2 ↗")).toBeNull();
+  await respond(7, { sql: null, processing: null, broker: null });
+  expect(screen.getAllByText("Unavailable")).toHaveLength(3);
+});
+
+it("opens quarantine and processing retry examples independently", async () => {
+  click("health");
+  const observedUtc = "2026-01-02T03:04:05.1234567+00:00";
+  await respond(1, {
+    sql: { observedUtc, endpoints: [{ endpointName: "Orders", retries: 0, quarantined: 1,
+      quarantinedMessageId: "held", backlog: 0 }], overdueSagas: 0 },
+    processing: { observedUtc, endpoints: [{ endpointName: "Orders", failures: 0, retries: 2, retryMessageId: "again" }] },
+    broker: null
+  });
+  click("1 ↗");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/outbox?endpoint=Orders&messageId=held", expect.anything());
+  click("← Back to snapshot");
+  click("2 ↗");
+  await respond(3, timeline("Retry observed"));
+  expect(screen.getByText("Retry observed")).toBeTruthy();
+  await respond(2, {}, 500);
+  expect(screen.getByText("Processing sample · again")).toBeTruthy();
+});
