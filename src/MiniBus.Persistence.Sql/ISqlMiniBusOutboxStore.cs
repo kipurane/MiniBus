@@ -27,6 +27,10 @@ public interface ISqlMiniBusOutboxStore
         Exception exception,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Estimates the next cleanup batch without deleting or reserving rows.</summary>
+    Task<SqlCleanupPreview> PreviewCleanupAsync(CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This store does not support cleanup preview.");
+
     Task<int> CleanupAsync(
         CancellationToken cancellationToken = default);
 }
