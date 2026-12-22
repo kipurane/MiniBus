@@ -16,8 +16,7 @@ public sealed class SystemTextJsonMessageSerializer : IMessageSerializer
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(messageType);
 
-        var json = JsonSerializer.Serialize(message, messageType, _jsonSerializerOptions);
-        return BinaryData.FromString(json);
+        return new BinaryData(JsonSerializer.SerializeToUtf8Bytes(message, messageType, _jsonSerializerOptions));
     }
 
     public object Deserialize(BinaryData body, Type messageType)
