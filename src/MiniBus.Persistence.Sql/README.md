@@ -244,14 +244,29 @@ ORDER BY QuarantinedUtc DESC, NextAttemptUtc, Id;
 
 By default LastError stores only the exception type, including for decode failures. Setting RedactOutboxErrors to false writes sensitive exception details to SQL. This leaves retry timing and quarantine unchanged. On the receiving host, configure the Functions processor's `SensitiveHeaders` and `Recoverability.RedactExceptionMessages` to restrict the inbox header snapshot. These options leave previously stored rows intact.
 
-Inspect `LastError` in a restricted session. Resolve the cause and check for prior broker acceptance before any manual recovery. Preserve the outgoing ID for duplicate detection. Quarantine retains the original row unless an application explicitly enables failed-row cleanup.
+Inspect `LastError` in a restricted session. Resolve the cause and check for prior broker acceptance before any manual recovery. Preserve the outgoing ID for duplicate detection. SQL cleanup retains the original quarantined row.
 
 ## Operating limits
 
 - Dispatchers need routes, contracts and aliases for every row they can claim. [Scope claims by producing endpoint](#sharing-an-outbox-across-endpoints) or use separate tables when routing domains differ.
 - The default batch is 100 operations with a five-minute lease. Sends and status updates run sequentially without automatic renewal. At three seconds per operation a full batch consumes the entire lease. Measure `minibus.sql_outbox.dispatch.batch_duration` under load, including transport retries. Reduce `DispatcherBatchSize` or increase `OutboxClaimLeaseDuration` if slow batches approach the lease. A longer lease delays crash recovery.
 - Alert on quarantine, oldest pending age, repeated attempts and lease expiry. A zero dispatch count alone does not establish an empty outbox.
-- Schedule `ISqlMiniBusOutboxStore.CleanupAsync` explicitly. Keep inbox entries through the replay window. `FailedOutboxRetention` can delete undispatched rows based on creation time. Leave it unset when failed work must remain recoverable.
+
+## Preview and run cleanup
+
+Schedule maintenance explicitly. First inspect the built-in SQL store with SELECT access.
+
+```csharp
+var store = services.GetRequiredService<ISqlMiniBusOutboxStore>();
+var preview = await store.PreviewCleanupAsync(cancellationToken);
+```
+
+`InboxDeletes` and `DispatchedOutboxDeletes` estimate the next batch across all endpoints in the configured tables. Each is capped independently by `CleanupBatchSize`. A null window disables that category. Preview reserves nothing. Call `await store.CleanupAsync(cancellationToken)` separately with DELETE access. It rechecks eligibility and returns the combined number removed. The statements commit independently, so preview again after an interruption. Custom stores must implement preview to support it.
+
+- Keep `InboxRetention` long enough for redelivery and manual replay. Once a reservation expires, the handler can run again. Cleanup also preserves reservations with matching undispatched or future scheduled operations. Inbox maintenance needs SELECT access to the outbox.
+- `DispatchedOutboxRetention` starts at the later of dispatch and scheduled delivery. Undispatched rows always survive cleanup, including expired claims and retries due now.
+- **Upgrade all cleanup jobs before setting `FailedOutboxRetention`.** Older binaries delete unclaimed, undispatched failures by creation age. The new store uses this window only to count all such rows in `RetriesAtRisk` (scheduled or due), `QuarantinedAtRisk` and `OtherFailuresAtRisk`. Null disables this scan and reports zeros. Monitor storage during prolonged outages.
+- Applications own completed saga retention and orphaned claim-check payloads, including writes left behind by SQL rollback. Blob expiry metadata alone cannot establish that deletion is safe. Account for scheduled delivery, outage, quarantine recovery and replay before removing payloads.
 
 ## SQL saga persistence
 

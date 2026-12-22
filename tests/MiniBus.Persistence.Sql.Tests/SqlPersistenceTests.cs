@@ -18,6 +18,21 @@ namespace MiniBus.Persistence.Sql.Tests;
 public sealed class SqlPersistenceTests
 {
     [Fact]
+    public async Task Cleanup_DisabledWindowsNeedNoConnectionAndNegativeWindowsFailBeforeDeletion()
+    {
+        var options = new MiniBusSqlPersistenceOptions();
+        var store = new SqlMiniBusOutboxStore(options, new SqlOutboxOperationSerializer(new RecordingSerializer()));
+        Assert.Equal(new SqlCleanupPreview(0, 0, 0, 0, 0), await store.PreviewCleanupAsync());
+        Assert.Equal(0, await store.CleanupAsync());
+
+        options.InboxRetention = TimeSpan.FromDays(7);
+        options.DispatchedOutboxRetention = TimeSpan.FromDays(-1);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.PreviewCleanupAsync());
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => store.CleanupAsync());
+        Assert.Contains("negative", error.Message);
+    }
+
+    [Fact]
     public void AddMiniBusSqlPersistence_WithConnectionString_ConfiguresSqlConnectionFactory()
     {
         using var serviceProvider = new ServiceCollection()
@@ -1229,7 +1244,7 @@ public sealed class SqlPersistenceTests
         }
     }
 
-    private sealed class RecordingClaimCheckPayloadStore : IMiniBusClaimCheckPayloadStore
+    internal sealed class RecordingClaimCheckPayloadStore : IMiniBusClaimCheckPayloadStore
     {
         public List<(BinaryData Payload, MiniBusClaimCheckPayloadWriteOptions? Options)> Writes { get; } = new();
 

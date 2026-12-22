@@ -209,7 +209,7 @@ services.AddMiniBusSqlPersistence(
     });
 ```
 
-Schedule `ISqlMiniBusOutboxStore.CleanupAsync` explicitly. Keep inbox entries through the redelivery and replay window. Leave `FailedOutboxRetention` unset unless discarding old, undispatched failures is an explicit business decision.
+Schedule `ISqlMiniBusOutboxStore.CleanupAsync` explicitly. Keep inbox entries through the redelivery and replay window. [Preview cleanup](src/MiniBus.Persistence.Sql/README.md#preview-and-run-cleanup) before maintenance. The SQL store preserves all undispatched work. Leave `FailedOutboxRetention` unset until every cleanup job has upgraded.
 
 ### Stable message identities
 

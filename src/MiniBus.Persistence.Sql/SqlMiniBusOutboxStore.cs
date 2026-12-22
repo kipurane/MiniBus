@@ -135,54 +135,13 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
             failures.Count > 0 ? failures[0].Error : null);
     }
 
+    public Task<SqlCleanupPreview> PreviewCleanupAsync(CancellationToken cancellationToken = default)
+        => RunCleanupAsync(preview: true, cancellationToken);
+
     public async Task<int> CleanupAsync(CancellationToken cancellationToken = default)
     {
-        var deleted = 0;
-
-        if (_options.InboxRetention is not null)
-        {
-            deleted += await ExecuteCleanupAsync(
-                    $"""
-                    DELETE TOP (@BatchSize)
-                    FROM {_tableNames.Inbox}
-                    WHERE ProcessedUtc < @CutoffUtc;
-                    """,
-                    DateTimeOffset.UtcNow.Subtract(_options.InboxRetention.Value),
-                    cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        if (_options.DispatchedOutboxRetention is not null)
-        {
-            deleted += await ExecuteCleanupAsync(
-                    $"""
-                    DELETE TOP (@BatchSize)
-                    FROM {_tableNames.Outbox}
-                    WHERE DispatchedUtc IS NOT NULL
-                      AND DispatchedUtc < @CutoffUtc;
-                    """,
-                    DateTimeOffset.UtcNow.Subtract(_options.DispatchedOutboxRetention.Value),
-                    cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        if (_options.FailedOutboxRetention is not null)
-        {
-            deleted += await ExecuteCleanupAsync(
-                    $"""
-                    DELETE TOP (@BatchSize)
-                    FROM {_tableNames.Outbox}
-                    WHERE DispatchedUtc IS NULL
-                      AND ClaimedUtc IS NULL
-                      AND LastError IS NOT NULL
-                      AND CreatedUtc < @CutoffUtc;
-                    """,
-                    DateTimeOffset.UtcNow.Subtract(_options.FailedOutboxRetention.Value),
-                    cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        return deleted;
+        var result = await RunCleanupAsync(preview: false, cancellationToken).ConfigureAwait(false);
+        return result.InboxDeletes + result.DispatchedOutboxDeletes;
     }
 
     public Task<bool> TryMarkDispatchedAsync(
@@ -261,11 +220,22 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is 1;
     }
 
-    private async Task<int> ExecuteCleanupAsync(
-        string commandText,
-        DateTimeOffset cutoffUtc,
-        CancellationToken cancellationToken)
+    private async Task<SqlCleanupPreview> RunCleanupAsync(bool preview, CancellationToken cancellationToken)
     {
+        if (_options.InboxRetention < TimeSpan.Zero || _options.DispatchedOutboxRetention < TimeSpan.Zero)
+        {
+            throw new InvalidOperationException("SQL cleanup retention windows cannot be negative.");
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var inboxCutoff = now - _options.InboxRetention;
+        var dispatchedCutoff = now - _options.DispatchedOutboxRetention;
+        var failedCutoff = preview ? now - _options.FailedOutboxRetention : null;
+        if (inboxCutoff is null && dispatchedCutoff is null && failedCutoff is null)
+        {
+            return new(0, 0, 0, 0, 0);
+        }
+
         if (_options.ConnectionFactory is null)
         {
             throw new InvalidOperationException("MiniBus SQL cleanup requires a SQL Server connection string or DbConnection factory.");
@@ -274,10 +244,56 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
         await using var connection = _options.ConnectionFactory();
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = commandText;
         AddParameter(command, "@BatchSize", _options.CleanupBatchSize);
-        AddParameter(command, "@CutoffUtc", cutoffUtc);
+        AddParameter(command, "@Now", now);
 
-        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        var inbox = await CountOrDeleteAsync("i", inboxCutoff, $"""
+            FROM {_tableNames.Inbox} AS i
+            WHERE i.ProcessedUtc < @CutoffUtc
+              AND NOT EXISTS (
+                  SELECT 1 FROM {_tableNames.Outbox} AS o
+                  WHERE o.EndpointName = i.EndpointName AND o.IncomingMessageId = i.MessageId
+                    AND (o.DispatchedUtc IS NULL OR o.DueTime > @Now))
+            """).ConfigureAwait(false);
+        var dispatched = await CountOrDeleteAsync("o", dispatchedCutoff, $"""
+            FROM {_tableNames.Outbox} AS o
+            WHERE o.DispatchedUtc < @CutoffUtc
+              AND (o.DueTime IS NULL OR o.DueTime < @CutoffUtc)
+            """).ConfigureAwait(false);
+
+        if (failedCutoff is null)
+        {
+            return new(inbox, dispatched, 0, 0, 0);
+        }
+
+        // Match the former failed-row DELETE predicate, without limiting exposure to one batch.
+        command.CommandText = $"""
+            SELECT COUNT_BIG(CASE WHEN QuarantinedUtc IS NULL AND NextAttemptUtc IS NOT NULL THEN 1 END),
+                   COUNT_BIG(QuarantinedUtc),
+                   COUNT_BIG(CASE WHEN QuarantinedUtc IS NULL AND NextAttemptUtc IS NULL THEN 1 END)
+            FROM {_tableNames.Outbox}
+            WHERE DispatchedUtc IS NULL AND ClaimedUtc IS NULL
+              AND LastError IS NOT NULL AND CreatedUtc < @FailedCutoffUtc;
+            """;
+        AddParameter(command, "@FailedCutoffUtc", failedCutoff.Value);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        return new(inbox, dispatched, reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
+
+        async Task<int> CountOrDeleteAsync(string alias, DateTimeOffset? cutoff, string eligible)
+        {
+            if (cutoff is null)
+            {
+                return 0;
+            }
+
+            command.CommandText = preview
+                ? $"SELECT COUNT(*) FROM (SELECT TOP (@BatchSize) 1 AS Candidate {eligible}) AS candidates;"
+                : $"DELETE TOP (@BatchSize) {alias} {eligible}; SELECT @@ROWCOUNT;";
+            AddParameter(command, "@CutoffUtc", cutoff.Value);
+            var count = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            command.Parameters.RemoveAt("@CutoffUtc");
+            return (int)count!;
+        }
     }
 }

@@ -35,7 +35,7 @@ internal sealed record Deployment(string[] Endpoints, Dictionary<string, string[
         yield return DeploymentCheck.Evaluate("retention.inbox", ReplaySeconds > 0 && InboxRetentionSeconds >= ReplaySeconds,
             "Inbox retention must cover the positive replay window.");
         yield return DeploymentCheck.Evaluate("retention.failedOutbox", FailedOutboxRetentionSeconds is null,
-            "Age-based cleanup can delete undispatched retries and quarantined work.");
+            "Remove failed retention until all cleanup jobs are upgraded. Older versions can delete retries and quarantined work.");
         if (ClaimCheckContainer is null) yield break;
 
         var retries = (long)MaxAttempts - 1;

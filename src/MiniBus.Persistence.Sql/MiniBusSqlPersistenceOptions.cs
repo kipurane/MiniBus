@@ -33,6 +33,7 @@ public sealed class MiniBusSqlPersistenceOptions
 
     public TimeSpan? DispatchedOutboxRetention { get; set; }
 
+    /// <summary>Preview legacy failure exposure only. Cleanup preserves all undispatched operations.</summary>
     public TimeSpan? FailedOutboxRetention { get; set; }
 
     public int CleanupBatchSize { get; set; } = 1000;
