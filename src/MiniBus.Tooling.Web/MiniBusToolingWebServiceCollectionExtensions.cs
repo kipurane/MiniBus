@@ -1,3 +1,6 @@
+using Azure.Identity;
+using Azure.Messaging.ServiceBus;
+using Azure.Messaging.ServiceBus.Administration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using MiniBus.Tooling.AzureServiceBus;
 using MiniBus.Tooling.Core;
@@ -15,15 +18,26 @@ public static class MiniBusToolingWebServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configuration);
 
         var management = configuration["MiniBus:Tooling:ServiceBus:ManagementConnectionString"];
-        if (!string.IsNullOrWhiteSpace(management))
-        {
-            services.TryAddSingleton<IMiniBusBrokerInventoryReader>(_ => new AzureServiceBusInventoryReader(management));
-        }
-
         var broker = configuration["MiniBus:Tooling:ServiceBus:ConnectionString"];
-        if (!string.IsNullOrWhiteSpace(broker))
+        var fqdn = configuration["MiniBus:Tooling:ServiceBus:FullyQualifiedNamespace"];
+        if (!string.IsNullOrWhiteSpace(fqdn))
         {
-            services.TryAddSingleton<IMiniBusDeadLetterReader>(_ => new AzureServiceBusDeadLetterReader(broker));
+            if (!string.IsNullOrWhiteSpace(management) || !string.IsNullOrWhiteSpace(broker))
+                throw new InvalidOperationException("Choose managed identity or Service Bus connection strings.");
+
+            var credential = new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned);
+            services.AddKeyedSingleton<ServiceBusClient>("MiniBus.Tooling", (_, _) => new ServiceBusClient(fqdn, credential));
+            services.TryAddSingleton<IMiniBusDeadLetterReader>(provider =>
+                new AzureServiceBusDeadLetterReader(provider.GetRequiredKeyedService<ServiceBusClient>("MiniBus.Tooling")));
+            services.TryAddSingleton<IMiniBusBrokerInventoryReader>(_ =>
+                new AzureServiceBusInventoryReader(new ServiceBusAdministrationClient(fqdn, credential)));
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(management))
+                services.TryAddSingleton<IMiniBusBrokerInventoryReader>(_ => new AzureServiceBusInventoryReader(management));
+            if (!string.IsNullOrWhiteSpace(broker))
+                services.TryAddSingleton<IMiniBusDeadLetterReader>(_ => new AzureServiceBusDeadLetterReader(broker));
         }
 
         var options = new MiniBusToolingWebOptions();

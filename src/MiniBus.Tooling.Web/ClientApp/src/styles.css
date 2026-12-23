@@ -380,3 +380,17 @@ pre {
 .health :is(td, p) button:hover {
   text-decoration: underline;
 }
+
+.scope {
+  border-left: 3px solid #6bdcc6;
+  display: grid;
+  gap: 5px;
+  margin: -8px 0 24px;
+  overflow-wrap: anywhere;
+  padding-left: 12px;
+}
+
+.scope span {
+  color: #c4d2df;
+  font-size: 14px;
+}

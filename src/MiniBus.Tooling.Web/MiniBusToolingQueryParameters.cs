@@ -4,6 +4,8 @@ namespace MiniBus.Tooling.Web;
 
 public sealed class MiniBusToolingQueryParameters
 {
+    internal string? SharedEndpoint { get; set; }
+
     public string? Endpoint { get; init; }
 
     public string? MessageId { get; init; }
@@ -22,7 +24,7 @@ public sealed class MiniBusToolingQueryParameters
     {
         return new MiniBusToolingQueryFilter
         {
-            EndpointName = Endpoint,
+            EndpointName = SharedEndpoint ?? Endpoint,
             MessageId = MessageId,
             CorrelationId = CorrelationId,
             Status = Status,

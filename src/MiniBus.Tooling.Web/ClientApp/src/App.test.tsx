@@ -273,3 +273,20 @@ it("opens quarantine and processing retry examples independently", async () => {
   await respond(2, {}, 500);
   expect(screen.getByText("Processing sample · again")).toBeTruthy();
 });
+
+it("labels the shared environment and hides unavailable views", () => {
+  cleanup();
+  const session = { environment: "Production", endpoint: "Billing", role: "Viewer", canPeek: false };
+  const { rerender } = render(<App session={session} />);
+  expect(screen.getByText("Production")).toBeTruthy();
+  expect(screen.getByText("Billing · Viewer")).toBeTruthy();
+  expect(screen.queryByText("health")).toBeNull();
+  expect(screen.queryByText("sagas")).toBeNull();
+  expect(screen.queryByText("Timeline")).toBeNull();
+  expect(screen.queryByText("Peek")).toBeNull();
+  click("outbox");
+  expect(screen.queryByRole("link")).toBeNull();
+  rerender(<App session={{ ...session, role: "Administrator", canPeek: true }} />);
+  expect(screen.getByText("Peek")).toBeTruthy();
+  expect(screen.getByRole("link").getAttribute("href")).toBe("/api/tooling/export/outbox");
+});

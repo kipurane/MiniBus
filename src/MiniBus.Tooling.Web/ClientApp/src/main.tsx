@@ -1,4 +1,8 @@
 import { createRoot } from "react-dom/client";
-import { App } from "./App";
+import { App, type Session } from "./App";
+import { getJson } from "./api";
 
-createRoot(document.getElementById("root")!).render(<App />);
+const root = createRoot(document.getElementById("root")!);
+getJson<Session>("/api/tooling/session", new AbortController().signal)
+  .then(session => root.render(<App session={session} />))
+  .catch(() => root.render(<p role="alert">Tooling access unavailable. Check your sign-in and environment settings.</p>));
