@@ -15,7 +15,7 @@ type Processing = {
 };
 type Snapshot = {
   sql: { observedUtc: string; endpoints: Dispatch[]; overdueSagas: number; overdueCorrelationId: string | null } | null;
-  broker: { observedUtc: string; entities: Entity[] } | null;
+  broker: { observedUtc: string; isTruncated?: boolean; entities: Entity[] } | null;
   processing: { observedUtc: string; endpoints: Processing[] } | null;
 };
 
@@ -100,6 +100,7 @@ export function Health({ records, timeline }: Views) {
         </>}
       </Source>
       <Source title="Service Bus" time={broker?.observedUtc}>
+        {broker?.isTruncated && <p role="status">Broker inventory truncated.</p>}
         {broker && (broker.entities.length ? <table>
           <thead><tr><th>Queue or topic / subscription</th><th>Active</th><th>Dead letters</th></tr></thead>
           <tbody>{broker.entities.map(row => <tr key={JSON.stringify([row.topic, row.name])}>

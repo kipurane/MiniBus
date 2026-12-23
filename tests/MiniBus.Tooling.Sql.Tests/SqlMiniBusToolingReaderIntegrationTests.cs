@@ -16,6 +16,49 @@ public sealed class SqlMiniBusToolingReaderIntegrationTests :
     }
 
     [SqlServerFact]
+    public async Task Lists_SeekPastTiesAndReapplyFilters()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        var time = DateTimeOffset.UtcNow;
+        foreach (var id in new[] { "a", "b", "c" })
+        {
+            await db.InsertInboxAsync("Billing", id, "order", processedUtc: time);
+            await db.InsertOutboxAsync("Billing", "in", id, "Send", id == "b" ? "Other" : "Invoice",
+                "order", null, null, time);
+            await db.InsertSagaAsync("Saga", id, false, time);
+        }
+
+        await db.InsertInboxAsync("billing", "d", "order", processedUtc: time);
+        var reader = db.CreateReader();
+        var filter = new MiniBusToolingQueryFilter { Limit = 2, EndpointName = "Billing" };
+        var first = await reader.ListAsync(filter);
+        Assert.Equal(["c", "b"], first.Records.Select(row => row.MessageId));
+        Assert.True(first.IsTruncated);
+        await db.InsertInboxAsync("Billing", "new", "order", processedUtc: time.AddDays(1));
+        var last = await reader.ListAsync(filter with { Cursor = first.NextCursor });
+        Assert.Equal("a", Assert.Single(last.Records).MessageId);
+        Assert.False(last.IsTruncated);
+        Assert.False((await reader.ListAsync(filter with { Cursor = "invalid!" })).IsSupported);
+
+        IMiniBusOutboxToolingReader outbox = reader;
+        var invoices = filter with { MessageType = "Invoice", Limit = 1 };
+        Assert.False((await outbox.ListAsync(invoices with { Cursor = first.NextCursor })).IsSupported);
+        var one = await outbox.ListAsync(invoices);
+        Assert.True(one.IsTruncated);
+        var two = await outbox.ListAsync(invoices with { Cursor = one.NextCursor });
+        Assert.False(two.IsTruncated);
+        Assert.Equal(["a", "c"], one.Records.Concat(two.Records).Select(row => row.OutgoingMessageId).Order());
+
+        IMiniBusSagaToolingReader sagas = reader;
+        var all = new MiniBusToolingQueryFilter { Limit = 2 };
+        var start = await sagas.ListAsync(all);
+        Assert.True(start.IsTruncated);
+        var end = await sagas.ListAsync(all with { Cursor = start.NextCursor });
+        Assert.False(end.IsTruncated);
+        Assert.Equal(3, start.Records.Concat(end.Records).DistinctBy(row => row.Id).Count());
+    }
+
+    [SqlServerFact]
     public async Task Doctor_DetectsSchemaDriftAndOnlyUndispatchedOrphans()
     {
         await using var db = await _fixture.CreateDatabaseAsync();
@@ -295,6 +338,7 @@ public sealed class SqlMiniBusToolingReaderIntegrationTests :
             Limit = 1
         });
 
+        Assert.True(timeline.IsTruncated);
         var fragment = Assert.Single(timeline.Fragments);
         Assert.Equal(MiniBusTimelineSource.Outbox, fragment.Source);
         Assert.Equal("outgoing-new", fragment.Details["outgoingMessageId"]);

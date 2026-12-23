@@ -257,20 +257,48 @@ pre {
   color: #146c43;
 }
 
-.outbox-filter {
+.filters, .search-actions {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: end;
   gap: 12px;
   margin-bottom: 16px;
+  font-size: 14px;
 }
 
-.outbox-filter select {
-  font: inherit;
-  background: white;
-  padding: 8px 12px;
-  border: 1px solid #cfd7df;
-  border-radius: 6px;
+.filters {
+  background: #e7edf3;
+  border-radius: 8px;
+  padding: 16px;
 }
+
+.filters label {
+  display: grid;
+  gap: 6px;
+  color: #435265;
+  flex: 1 1 190px;
+  max-width: 290px;
+}
+
+.filters :is(input, select, button), .search-actions :is(select, button), .timeline-search select {
+  font: inherit;
+  color: #22313f;
+  background: white;
+  padding: 8px 10px;
+  border: 1px solid #c1ccda;
+  border-radius: 6px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.filters button, .search-actions button { cursor: pointer; }
+.filters button[type="submit"] { background: #22313f; color: white; }
+.search-actions { align-items: center; }
+.search-actions a { color: #22578d; margin-left: auto; }
+.search-actions select { max-width: min(100%, 340px); }
+.toolbar, .timeline-search { flex-wrap: wrap; }
+.timeline-search input { min-width: 0; }
 
 .list {
   align-content: start;

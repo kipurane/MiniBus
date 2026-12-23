@@ -31,6 +31,9 @@ public static class MiniBusToolingWebEndpoints
             });
         }).WithMetadata(new SharedRead("Session"));
 
+        api.MapGet("/export/inbox", ExportInboxAsync)
+            .WithMetadata(new SharedRead("ExportInbox", ToolingRole.Administrator));
+        api.MapGet("/export/sagas", ExportSagasAsync);
         api.MapGet("/export/outbox", ExportOutboxAsync)
             .WithMetadata(new SharedRead("ExportOutbox", ToolingRole.Administrator));
 
@@ -119,16 +122,47 @@ public static class MiniBusToolingWebEndpoints
         }
     }
 
+    private static async Task<IResult> ExportInboxAsync(
+        [AsParameters] MiniBusToolingQueryParameters parameters,
+        [FromServices] IMiniBusInboxToolingReader reader,
+        CancellationToken cancellationToken)
+    {
+        var result = Protect(await reader.ListAsync(parameters.ToFilter(), cancellationToken), parameters);
+        return Export(result, row => new { row.ProcessedUtc });
+    }
+
+    private static async Task<IResult> ExportSagasAsync(
+        [AsParameters] MiniBusToolingQueryParameters parameters,
+        [FromServices] IMiniBusSagaToolingReader reader,
+        CancellationToken cancellationToken)
+    {
+        var result = await reader.ListAsync(parameters.ToFilter(), cancellationToken);
+        return Export(result, row => new { row.CreatedUtc, row.UpdatedUtc, row.IsCompleted, row.CompletedUtc });
+    }
+
     private static async Task<IResult> ExportOutboxAsync(
         [AsParameters] MiniBusToolingQueryParameters parameters,
         [FromServices] IMiniBusOutboxToolingReader reader,
         CancellationToken cancellationToken)
     {
-        var result = await reader.ListAsync(parameters.ToFilter(), cancellationToken);
+        var result = Protect(await reader.ListAsync(parameters.ToFilter(), cancellationToken), parameters);
+        return Export(result, row => new { row.StatusName, row.CreatedUtc, row.AttemptCount, row.DispatchedUtc });
+    }
+
+    private static IResult Export<T>(MiniBusToolingQueryResult<T> result, Func<T, object> project)
+    {
         if (!result.IsSupported) return Results.BadRequest();
-        return Results.Ok(result.Records
-            .Where(row => parameters.SharedEndpoint is null || row.EndpointName == parameters.SharedEndpoint)
-            .Select(row => new { row.StatusName, row.CreatedUtc, row.AttemptCount, row.DispatchedUtc }));
+        return new PageResult(Results.Ok(result.Records.Select(project)), result.IsTruncated, null);
+    }
+
+    private sealed class PageResult(IResult body, bool truncated, string? cursor) : IResult
+    {
+        public Task ExecuteAsync(HttpContext httpContext)
+        {
+            if (truncated) httpContext.Response.Headers["X-MiniBus-Truncated"] = "true";
+            if (cursor != null) httpContext.Response.Headers["X-MiniBus-Next-Cursor"] = cursor;
+            return body.ExecuteAsync(httpContext);
+        }
     }
 
     private static MiniBusToolingQueryResult<T> Protect<T>(
@@ -150,7 +184,7 @@ public static class MiniBusToolingWebEndpoints
             };
             if (safe is T item) records.Add(item);
         }
-        return MiniBusToolingQueryResult<T>.Success(records);
+        return result with { Records = records };
     }
 
     public static async Task<IResult> ListInboxAsync(
@@ -288,7 +322,7 @@ public static class MiniBusToolingWebEndpoints
     private static IResult ToQueryResult<T>(MiniBusToolingQueryResult<T> result)
     {
         return result.IsSupported
-            ? Results.Ok(result.Records)
+            ? new PageResult(Results.Ok(result.Records), result.IsTruncated, result.NextCursor)
             : Results.Problem(
                 result.UnsupportedReason,
                 statusCode: StatusCodes.Status400BadRequest,

@@ -45,28 +45,7 @@ public sealed class AzureServiceBusInventoryReader(ServiceBusAdministrationClien
     {
         try
         {
-            var entities = new List<MiniBusBrokerEntity>();
-            await foreach (var page in runtime().AsPages().WithCancellation(cancellationToken).ConfigureAwait(false))
-            {
-                var counts = ReadCountPresence(page.GetRawResponse());
-                foreach (var item in page.Values)
-                {
-                    var entity = mapRuntime(item);
-                    if (counts is not null)
-                    {
-                        counts.TryGetValue(entity.Name, out var fields);
-                        entity = entity with
-                        {
-                            ActiveMessageCount = fields.Active ? entity.ActiveMessageCount : null,
-                            DeadLetterMessageCount = fields.DeadLetter ? entity.DeadLetterMessageCount : null
-                        };
-                    }
-
-                    entities.Add(entity);
-                }
-            }
-
-            return entities;
+            return await ReadAsync(runtime(), mapRuntime, cancellationToken, checkCounts: true).ConfigureAwait(false);
         }
         catch (Exception exception) when (ServiceBusInspectionDiagnostics.IsUnsupported(exception))
         {
@@ -103,15 +82,39 @@ public sealed class AzureServiceBusInventoryReader(ServiceBusAdministrationClien
     }
 
     private static async Task<IReadOnlyList<MiniBusBrokerEntity>> ReadAsync<T>(
-        AsyncPageable<T> results, Func<T, MiniBusBrokerEntity> map, CancellationToken cancellationToken)
+        AsyncPageable<T> results, Func<T, MiniBusBrokerEntity> map, CancellationToken cancellationToken,
+        bool checkCounts = false)
         where T : notnull
     {
+        const int maximumPages = 10;
         var entities = new List<MiniBusBrokerEntity>();
-        await foreach (var result in results.WithCancellation(cancellationToken).ConfigureAwait(false))
+        var pages = 0;
+        await foreach (var page in results.AsPages().WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            entities.Add(map(result));
+            var counts = checkCounts ? ReadCountPresence(page.GetRawResponse()) : null;
+            foreach (var item in page.Values)
+            {
+                if (entities.Count == BrokerInventoryPage.MaximumEntities)
+                    return new BrokerInventoryPage(entities, true);
+
+                var entity = map(item);
+                if (counts is not null)
+                {
+                    counts.TryGetValue(entity.Name, out var fields);
+                    entity = entity with
+                    {
+                        ActiveMessageCount = fields.Active ? entity.ActiveMessageCount : null,
+                        DeadLetterMessageCount = fields.DeadLetter ? entity.DeadLetterMessageCount : null
+                    };
+                }
+
+                entities.Add(entity);
+            }
+
+            if (++pages == maximumPages || entities.Count == BrokerInventoryPage.MaximumEntities)
+                return new BrokerInventoryPage(entities, !string.IsNullOrEmpty(page.ContinuationToken));
         }
 
-        return entities;
+        return new BrokerInventoryPage(entities, false);
     }
 }

@@ -35,6 +35,8 @@ internal static class MiniBusToolingCliHelp
           DLQ peek:  MINIBUS_TOOLING_SERVICEBUS_CONNECTION_STRING
 
         Common SQL filters:
+          --cursor TOKEN (lists)
+          --message-type NAME (outbox list)
           --endpoint NAME
           --message-id ID
           --correlation-id ID

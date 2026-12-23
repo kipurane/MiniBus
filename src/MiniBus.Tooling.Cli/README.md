@@ -44,7 +44,7 @@ Set `MINIBUS_TOOLING_OUTBOX_CLAIM_LEASE_SECONDS` to the dispatcher's positive le
 Run `minibus health --format json` (optionally with `--schema MiniBus`). The command always emits JSON. Exit 0 means the snapshot was produced. Check each source and its `observedUtc` before using the counts. With no settings the result is `{"sql":null,"broker":null,"processing":null}`. A null source means unavailable, including failed reads. A null count means unknown. Zero is a measurement.
 
 - `MINIBUS_TOOLING_SQL_CONNECTION_STRING` reads the outbox and sagas through schema 005. Each exact endpoint has a retained last dispatch time (null if none remains) and an undispatched backlog excluding quarantine. Retries include all backlog rows with a next attempt time, including claimed or due retries. Quarantine is counted separately. Incomplete sagas idle for 24 hours or more count as overdue across the schema. This threshold is an investigation aid. Check business deadlines separately.
-- `MINIBUS_TOOLING_SERVICEBUS_MANAGEMENT_CONNECTION_STRING` reads queues and all topic subscriptions using the management access above. Match physical destinations to endpoint names using your deployment configuration. A failed inventory read makes the entire broker observation unavailable.
+- `MINIBUS_TOOLING_SERVICEBUS_MANAGEMENT_CONNECTION_STRING` samples queues and topic subscriptions using the management access above. Match physical destinations to endpoint names using your deployment configuration. A failed inventory read makes the entire broker observation unavailable.
 - `MINIBUS_TOOLING_PROCESSING_FILE` points to an optional host-generated local JSON file. The inbox records successful processing only. Export observed failures and processing retries from your own telemetry over a consistent window, for example the last five minutes. Include one affected message ID for each positive count. An example file follows.
 
 ```json
@@ -94,3 +94,9 @@ Set `MINIBUS_TOOLING_DEPLOYMENT_FILE` to a trusted local JSON export from the de
 - `MINIBUS_TOOLING_PROCESSING_FILE` uses the [health export](#operational-health). Include failure and retry counts for each endpoint observed within five minutes. A positive count is valid evidence of telemetry. Investigate it separately.
 
 Without a usable deployment file, SQL catalog checks can still run. The report remains incomplete and omits checks dependent on the file.
+
+## Bounded searches
+
+Use `minibus outbox list --message-type Contracts.CreateInvoice --limit 25`. Repeat a list command with the same filters and `--cursor TOKEN` from standard error to continue. Lists return up to 100 rows by default and accept limits through 500. Endpoint names match exactly. Cursors encode row keys and timestamps and should be treated like message IDs. JSON arrays stay on standard output. Timeline JSON reports `isTruncated`.
+
+Broker inventory commands stop at 500 entities or 10 SDK pages per enumeration and warn on standard error when incomplete. Health examines subscriptions for up to 20 topics and returns at most 500 queues and subscriptions combined. Check `broker.isTruncated` before drawing conclusions about missing destinations.

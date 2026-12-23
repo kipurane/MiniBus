@@ -52,6 +52,8 @@ public sealed class SharedToolingTests
     [InlineData("health", "Administrator.Billing", "")]
     [InlineData("sagas", "Administrator.Billing", "")]
     [InlineData("timeline/message/{messageId}", "Administrator.Billing", "")]
+    [InlineData("export/inbox", "Viewer.Billing", "")]
+    [InlineData("export/sagas", "Administrator.Billing", "")]
     [InlineData("export/outbox", "Operator.Billing", "")]
     [InlineData("dead-letters", "Viewer.Billing", "?queue=bills")]
     [InlineData("dead-letters", "Operator.Billing", "?queue=other")]
@@ -94,6 +96,26 @@ public sealed class SharedToolingTests
     }
 
     [Fact]
+    public async Task Lists_ForwardPositionAndTypeButExportsOmitCursorAndPrivateFields()
+    {
+        var probe = new Probe();
+        var page = await ReadAsync(probe, "outbox", query: "?cursor=previous&messageType=Invoice");
+        Assert.Equal("previous", probe.Filter?.Cursor);
+        Assert.Equal("Invoice", probe.Filter?.MessageType);
+        Assert.Equal("Billing", probe.Filter?.EndpointName);
+        Assert.Equal("next", page.Cursor);
+        Assert.Equal("true", page.Truncated);
+        Assert.DoesNotContain("private", page.Body);
+
+        var export = await ReadAsync(probe, "export/inbox", "Administrator.Billing", "?messageId=visible");
+        Assert.Equal("ExportInbox", probe.Access?.Operation);
+        Assert.Equal("visible", probe.Filter?.MessageId);
+        Assert.Empty(export.Cursor);
+        using var json = JsonDocument.Parse(export.Body);
+        Assert.Equal("processedUtc", Assert.Single(Assert.Single(json.RootElement.EnumerateArray()).EnumerateObject()).Name);
+    }
+
+    [Fact]
     public async Task Administrator_ExportsOnlySafeColumns()
     {
         var probe = new Probe();
@@ -116,7 +138,7 @@ public sealed class SharedToolingTests
         Assert.Contains("\"canPeek\":false", result.Body);
     }
 
-    private static async Task<(int Status, string Body)> ReadAsync(Probe probe, string path,
+    private static async Task<(int Status, string Body, string Cursor, string Truncated)> ReadAsync(Probe probe, string path,
         string role = "Viewer.Billing", string query = "", bool https = true, bool register = true, string? topic = null)
     {
         var builder = WebApplication.CreateBuilder();
@@ -149,7 +171,9 @@ public sealed class SharedToolingTests
         http.Response.Body = stream;
         await route.RequestDelegate!(http);
         Assert.Equal("no-store", http.Response.Headers.CacheControl.ToString());
-        return (http.Response.StatusCode, System.Text.Encoding.UTF8.GetString(stream.ToArray()));
+        return (http.Response.StatusCode, System.Text.Encoding.UTF8.GetString(stream.ToArray()),
+            http.Response.Headers["X-MiniBus-Next-Cursor"].ToString(),
+            http.Response.Headers["X-MiniBus-Truncated"].ToString());
     }
 
     private sealed class Probe : IMiniBusToolingAudit, IMiniBusInboxToolingReader, IMiniBusOutboxToolingReader,
@@ -157,6 +181,7 @@ public sealed class SharedToolingTests
     {
         public MiniBusToolingAccess? Access { get; private set; }
         public string? Endpoint { get; private set; }
+        public MiniBusToolingQueryFilter? Filter { get; private set; }
         public bool Fail { get; init; }
 
         public Task RecordAsync(MiniBusToolingAccess access, CancellationToken cancellationToken)
@@ -178,6 +203,7 @@ public sealed class SharedToolingTests
             MiniBusToolingQueryFilter filter, CancellationToken cancellationToken)
         {
             Assert.NotNull(Access);
+            Filter = filter;
             Endpoint = filter.EndpointName;
             var row = new MiniBusInboxRecord("Billing", "visible", default, null,
                 new Dictionary<string, string> { ["key"] = "private" });
@@ -189,12 +215,13 @@ public sealed class SharedToolingTests
             MiniBusToolingQueryFilter filter, CancellationToken cancellationToken)
         {
             Assert.NotNull(Access);
+            Filter = filter;
             Endpoint = filter.EndpointName;
             var row = new MiniBusOutboxRecord(Guid.Empty, "visible", "Billing", "incoming", "Send", "type",
                 null, default, null, null, 2, "private", MiniBusOutboxStatus.Pending,
                 new Dictionary<string, string> { ["key"] = "private" });
             return Task.FromResult(MiniBusToolingQueryResult<MiniBusOutboxRecord>.Success(
-                [row with { EndpointName = "Billing ", CorrelationId = "private" }, row]));
+                [row with { EndpointName = "Billing ", CorrelationId = "private" }, row]) with { NextCursor = "next" });
         }
     }
 }

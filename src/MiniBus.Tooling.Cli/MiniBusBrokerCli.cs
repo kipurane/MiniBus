@@ -56,6 +56,11 @@ internal static class MiniBusBrokerCli
                     _ => reader.ListSubscriptionsAsync(request.Topic!, cancellationToken)
                 }).ConfigureAwait(false);
 
+                if (entities is BrokerInventoryPage { IsTruncated: true })
+                {
+                    await error.WriteLineAsync("Broker inventory truncated.".AsMemory(), cancellationToken).ConfigureAwait(false);
+                }
+
                 switch (request.Operation)
                 {
                     case "topics":

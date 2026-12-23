@@ -110,13 +110,15 @@ public sealed class SqlMiniBusToolingReader :
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
-        AddParameter(command, "@Limit", filter.Limit ?? _options.DefaultQueryLimit);
+        var limit = filter.Limit ?? _options.DefaultQueryLimit;
+        AddParameter(command, "@Limit", limit + 1);
         var predicates = new List<string>();
-        if (!string.IsNullOrWhiteSpace(filter.EndpointName))
+        if (!AddCursor(command, predicates, filter.Cursor, "ProcessedUtc"))
         {
-            predicates.Add("EndpointName = @EndpointName");
-            AddParameter(command, "@EndpointName", filter.EndpointName);
+            return MiniBusToolingQueryResult<MiniBusInboxRecord>.Unsupported("Invalid list cursor.");
         }
+
+        AddEndpoint(command, predicates, filter.EndpointName);
 
         if (!string.IsNullOrWhiteSpace(filter.MessageId))
         {
@@ -157,7 +159,7 @@ public sealed class SqlMiniBusToolingReader :
                 CorrelationId
             FROM {_tableNames.Inbox}
             {whereClause}
-            ORDER BY ProcessedUtc DESC;
+            ORDER BY ProcessedUtc DESC, EndpointName DESC, MessageId DESC;
             """;
 
         var records = new List<MiniBusInboxRecord>();
@@ -173,7 +175,7 @@ public sealed class SqlMiniBusToolingReader :
                 headers));
         }
 
-        return MiniBusToolingQueryResult<MiniBusInboxRecord>.Success(records);
+        return Page(records, limit, row => new Cursor("ProcessedUtc", row.ProcessedUtc, null, row.EndpointName, row.MessageId));
     }
 
     async Task<MiniBusToolingQueryResult<MiniBusOutboxRecord>> IMiniBusOutboxToolingReader.ListAsync(
@@ -203,13 +205,20 @@ public sealed class SqlMiniBusToolingReader :
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
-        AddParameter(command, "@Limit", filter.Limit ?? _options.DefaultQueryLimit);
+        var limit = filter.Limit ?? _options.DefaultQueryLimit;
+        AddParameter(command, "@Limit", limit + 1);
         var predicates = new List<string>();
-        if (!string.IsNullOrWhiteSpace(filter.EndpointName))
+        if (!AddCursor(command, predicates, filter.Cursor, "CreatedUtc"))
         {
-            predicates.Add("EndpointName = @EndpointName");
-            AddParameter(command, "@EndpointName", filter.EndpointName);
+            return MiniBusToolingQueryResult<MiniBusOutboxRecord>.Unsupported("Invalid list cursor.");
         }
+        if (!string.IsNullOrWhiteSpace(filter.MessageType))
+        {
+            predicates.Add("MessageType = @MessageType");
+            AddParameter(command, "@MessageType", filter.MessageType);
+        }
+
+        AddEndpoint(command, predicates, filter.EndpointName);
 
         if (!string.IsNullOrWhiteSpace(filter.MessageId))
         {
@@ -276,7 +285,7 @@ public sealed class SqlMiniBusToolingReader :
                 ELSE {(int)MiniBusOutboxStatus.Pending}
             END)) AS recovery(RecoveryStatus)
             {whereClause}
-            ORDER BY CreatedUtc DESC;
+            ORDER BY CreatedUtc DESC, Id DESC;
             """;
 
         var records = new List<MiniBusOutboxRecord>();
@@ -315,7 +324,7 @@ public sealed class SqlMiniBusToolingReader :
             records.Add(record);
         }
 
-        return MiniBusToolingQueryResult<MiniBusOutboxRecord>.Success(records);
+        return Page(records, limit, row => new Cursor("CreatedUtc", row.CreatedUtc, row.Id));
     }
 
     async Task<MiniBusToolingQueryResult<MiniBusSagaRecord>> IMiniBusSagaToolingReader.ListAsync(
@@ -345,8 +354,14 @@ public sealed class SqlMiniBusToolingReader :
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
-        AddParameter(command, "@Limit", filter.Limit ?? _options.DefaultQueryLimit);
+        var limit = filter.Limit ?? _options.DefaultQueryLimit;
+        AddParameter(command, "@Limit", limit + 1);
         var predicates = new List<string>();
+        if (!AddCursor(command, predicates, filter.Cursor, "UpdatedUtc"))
+        {
+            return MiniBusToolingQueryResult<MiniBusSagaRecord>.Unsupported("Invalid list cursor.");
+        }
+
         if (!string.IsNullOrWhiteSpace(filter.CorrelationId))
         {
             predicates.Add("CorrelationId = @CorrelationId");
@@ -388,7 +403,7 @@ public sealed class SqlMiniBusToolingReader :
                 Version
             FROM {_tableNames.Saga}
             {whereClause}
-            ORDER BY UpdatedUtc DESC;
+            ORDER BY UpdatedUtc DESC, Id DESC;
             """;
 
         var records = new List<MiniBusSagaRecord>();
@@ -411,7 +426,7 @@ public sealed class SqlMiniBusToolingReader :
             records.Add(record);
         }
 
-        return MiniBusToolingQueryResult<MiniBusSagaRecord>.Success(records);
+        return Page(records, limit, row => new Cursor("UpdatedUtc", row.UpdatedUtc, row.Id));
     }
 
     public async Task<MiniBusMessageTimeline> ReadAsync(
@@ -468,7 +483,11 @@ public sealed class SqlMiniBusToolingReader :
         return new MiniBusMessageTimeline(
             query,
             fragments,
-            CreateSourceAvailability(_isUiAvailable));
+            CreateSourceAvailability(_isUiAvailable))
+        {
+            IsTruncated = inbox.IsTruncated || outbox.IsTruncated || sagas.IsTruncated
+                || inbox.Records.Count + outbox.Records.Count + sagas.Records.Count > fragments.Length
+        };
     }
 
     private static MiniBusTimelineFragment ToFragment(MiniBusInboxRecord record)
@@ -545,6 +564,70 @@ public sealed class SqlMiniBusToolingReader :
         };
     }
 
+    private static void AddEndpoint(DbCommand command, List<string> predicates, string? endpoint)
+    {
+        if (string.IsNullOrWhiteSpace(endpoint)) return;
+
+        // Keep the indexable equality and exclude case and padding variants before creating a cursor.
+        predicates.Add("""
+            EndpointName = @EndpointName
+            AND EndpointName COLLATE Latin1_General_100_BIN2 = @EndpointName
+            AND DATALENGTH(EndpointName) = DATALENGTH(@EndpointName)
+            """);
+        AddParameter(command, "@EndpointName", endpoint);
+    }
+
+    private sealed record Cursor(string Column, DateTimeOffset? Time, Guid? Id,
+        string? Endpoint = null, string? Message = null);
+
+    private static MiniBusToolingQueryResult<T> Page<T>(List<T> rows, int limit, Func<T, Cursor> position)
+    {
+        if (rows.Count <= limit) return MiniBusToolingQueryResult<T>.Success(rows);
+        rows.RemoveAt(limit);
+        return MiniBusToolingQueryResult<T>.Success(rows) with
+        {
+            NextCursor = System.Buffers.Text.Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(position(rows[^1])))
+        };
+    }
+
+    private static bool AddCursor(DbCommand command, List<string> predicates, string? token, string column)
+    {
+        if (token is null) return true;
+        if (token.Length is 0 or > 4096) return false;
+
+        Cursor? cursor;
+        try
+        {
+            cursor = JsonSerializer.Deserialize<Cursor>(System.Buffers.Text.Base64Url.DecodeFromChars(token));
+        }
+        catch (Exception error) when (error is JsonException or FormatException)
+        {
+            return false;
+        }
+
+        // Only the caller's hard-coded column name enters SQL. All position values are parameters.
+        if (cursor is null || cursor.Column != column || cursor.Time is null) return false;
+        AddParameter(command, "@Time", cursor.Time);
+        if (column == "ProcessedUtc")
+        {
+            if (cursor.Endpoint is not { Length: <= 200 } || cursor.Message is not { Length: <= 200 }) return false;
+            AddParameter(command, "@LastEndpoint", cursor.Endpoint);
+            AddParameter(command, "@LastMessage", cursor.Message);
+            predicates.Add("""
+                (ProcessedUtc < @Time OR (ProcessedUtc = @Time AND
+                    (EndpointName < @LastEndpoint OR (EndpointName = @LastEndpoint AND MessageId < @LastMessage))))
+                """);
+        }
+        else
+        {
+            if (cursor.Id is null) return false;
+            AddParameter(command, "@LastId", cursor.Id.Value);
+            predicates.Add($"({column} < @Time OR ({column} = @Time AND Id < @LastId))");
+        }
+
+        return true;
+    }
+
     private static void EnsureValidFilter(MiniBusToolingQueryFilter filter)
     {
         var validation = filter.Validate();
@@ -556,6 +639,7 @@ public sealed class SqlMiniBusToolingReader :
 
     private static string? ValidateInboxSupport(MiniBusToolingQueryFilter filter)
     {
+        if (!string.IsNullOrWhiteSpace(filter.MessageType)) return "Message type requires outbox records.";
         return !string.IsNullOrWhiteSpace(filter.Status)
                && !StringEquals(filter.Status, "Processed")
             ? "Inbox records support only the 'Processed' status filter."
@@ -591,6 +675,7 @@ public sealed class SqlMiniBusToolingReader :
         out MiniBusSagaStatus? status)
     {
         status = null;
+        if (!string.IsNullOrWhiteSpace(filter.MessageType)) return "Message type requires outbox records.";
         if (!string.IsNullOrWhiteSpace(filter.EndpointName)
             || !string.IsNullOrWhiteSpace(filter.MessageId))
         {

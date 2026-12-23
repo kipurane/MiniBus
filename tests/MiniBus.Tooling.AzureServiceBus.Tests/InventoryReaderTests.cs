@@ -69,6 +69,28 @@ public sealed class InventoryReaderTests
         Assert.Equal(0, subscription.DeadLetterMessageCount);
     }
 
+    [Theory]
+    [InlineData(501, 1, 500, true)]
+    [InlineData(500, 1, 500, false)]
+    [InlineData(1, 11, 10, true)]
+    public async Task Inventory_StopsAtEntityOrPageBudget(int size, int pages, int expected, bool truncated)
+    {
+        var reader = new AzureServiceBusInventoryReader(new PagedClient(size, pages));
+        var result = Assert.IsType<Core.BrokerInventoryPage>(await reader.ListQueuesAsync());
+        Assert.Equal(expected, result.Count);
+        Assert.Equal(truncated, result.IsTruncated);
+    }
+
+    private sealed class PagedClient(int size, int pages) : ServiceBusAdministrationClient
+    {
+        public override AsyncPageable<QueueRuntimeProperties> GetQueuesRuntimePropertiesAsync(
+            CancellationToken cancellationToken = default) =>
+            AsyncPageable<QueueRuntimeProperties>.FromPages(Enumerable.Range(1, pages).Select(index =>
+                Page<QueueRuntimeProperties>.FromValues(Enumerable.Range(1, size).Select(i =>
+                    ServiceBusModelFactory.QueueRuntimeProperties($"q{index}-{i}", 0, 0, 3, 0, 0, 3, 0,
+                        default, default, default)).ToArray(), index < pages ? "next" : null, null!)));
+    }
+
     private sealed class AdministrationClient : ServiceBusAdministrationClient
     {
         public Exception? RuntimeError { get; init; }

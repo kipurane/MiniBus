@@ -8,7 +8,10 @@ public sealed record DispatchHealth(string EndpointName, long Backlog, DateTimeO
 public sealed record SqlHealth(DateTimeOffset ObservedUtc, IReadOnlyList<DispatchHealth> Endpoints,
     long OverdueSagas, string? OverdueCorrelationId);
 
-public sealed record BrokerHealth(DateTimeOffset ObservedUtc, IReadOnlyList<MiniBusBrokerEntity> Entities);
+public sealed record BrokerHealth(DateTimeOffset ObservedUtc, IReadOnlyList<MiniBusBrokerEntity> Entities)
+{
+    public bool IsTruncated { get; init; }
+}
 
 public sealed record ProcessingEndpoint(string EndpointName, long? Failures, string? FailedMessageId,
     long? Retries, string? RetryMessageId);
@@ -30,13 +33,28 @@ public sealed record MiniBusHealth(SqlHealth? Sql, BrokerHealth? Broker, Process
             if (reader is null) return null;
 
             var observed = DateTimeOffset.UtcNow;
-            var entities = new List<MiniBusBrokerEntity>(await reader.ListQueuesAsync(cancellationToken).ConfigureAwait(false));
-            foreach (var topic in await reader.ListTopicsAsync(cancellationToken).ConfigureAwait(false))
+            const int maximumTopics = 20;
+            const int limit = BrokerInventoryPage.MaximumEntities;
+            var queues = await reader.ListQueuesAsync(cancellationToken).ConfigureAwait(false);
+            var entities = queues.Take(limit).ToList();
+            var topics = await reader.ListTopicsAsync(cancellationToken).ConfigureAwait(false);
+            var truncated = queues is BrokerInventoryPage { IsTruncated: true } || queues.Count > limit
+                || topics is BrokerInventoryPage { IsTruncated: true } || topics.Count > maximumTopics;
+            foreach (var topic in topics.Take(maximumTopics))
             {
-                entities.AddRange(await reader.ListSubscriptionsAsync(topic.Name, cancellationToken).ConfigureAwait(false));
+                if (entities.Count == limit)
+                {
+                    truncated = true;
+                    break;
+                }
+
+                var subscriptions = await reader.ListSubscriptionsAsync(topic.Name, cancellationToken).ConfigureAwait(false);
+                var remaining = limit - entities.Count;
+                truncated |= subscriptions is BrokerInventoryPage { IsTruncated: true } || subscriptions.Count > remaining;
+                entities.AddRange(subscriptions.Take(remaining));
             }
 
-            return new BrokerHealth(observed, entities);
+            return new BrokerHealth(observed, entities) { IsTruncated = truncated };
         }, cancellationToken);
         var processing = await ObserveAsync(() => string.IsNullOrWhiteSpace(processingFile)
             ? Task.FromResult<ProcessingHealth?>(null)

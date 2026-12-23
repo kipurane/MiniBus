@@ -134,7 +134,7 @@ public sealed class MiniBusToolingCliApplicationTests
                 null,
                 MiniBusOutboxStatus.Pending,
                 new Dictionary<string, string>())
-        });
+        }) { NextCursor = "next" };
         var app = CreateApp(outboxReader: outbox);
         using var output = new StringWriter();
         using var error = new StringWriter();
@@ -146,6 +146,8 @@ public sealed class MiniBusToolingCliApplicationTests
                 "list",
                 "--format",
                 "json",
+                "--cursor", "position",
+                "--message-type", "Contracts.CreateInvoice",
                 "--status",
                 "Pending"
             }),
@@ -157,6 +159,10 @@ public sealed class MiniBusToolingCliApplicationTests
         Assert.Contains("\"outgoingMessageId\"", output.ToString(), StringComparison.Ordinal);
         Assert.Contains("\"status\"", output.ToString(), StringComparison.Ordinal);
         Assert.Equal("Pending", outbox.LastFilter?.Status);
+        Assert.Equal("position", outbox.LastFilter?.Cursor);
+        Assert.Equal("Contracts.CreateInvoice", outbox.LastFilter?.MessageType);
+        Assert.Contains("--cursor next", error.ToString());
+        Assert.DoesNotContain("--cursor next", output.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -391,6 +397,8 @@ public sealed class MiniBusToolingCliApplicationTests
     {
         private readonly IReadOnlyList<MiniBusOutboxRecord> _records;
 
+        public string? NextCursor { get; init; }
+
         public RecordingOutboxReader(IReadOnlyList<MiniBusOutboxRecord> records)
         {
             _records = records;
@@ -403,7 +411,7 @@ public sealed class MiniBusToolingCliApplicationTests
             CancellationToken cancellationToken = default)
         {
             LastFilter = filter;
-            return Task.FromResult(MiniBusToolingQueryResult<MiniBusOutboxRecord>.Success(_records));
+            return Task.FromResult(MiniBusToolingQueryResult<MiniBusOutboxRecord>.Success(_records) with { NextCursor = NextCursor });
         }
     }
 

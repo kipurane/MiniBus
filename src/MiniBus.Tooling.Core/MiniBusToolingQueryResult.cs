@@ -5,6 +5,10 @@ public sealed record MiniBusToolingQueryResult<T>(
     string? UnsupportedReason,
     IReadOnlyList<T> Records)
 {
+    public string? NextCursor { get; init; }
+
+    public bool IsTruncated => NextCursor is not null;
+
     public static MiniBusToolingQueryResult<T> Success(IReadOnlyList<T> records)
     {
         ArgumentNullException.ThrowIfNull(records);

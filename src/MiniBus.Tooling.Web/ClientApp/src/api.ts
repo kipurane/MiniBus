@@ -13,6 +13,7 @@ export type TimelineFragment = {
 };
 
 export type MessageTimeline = {
+  isTruncated?: boolean;
   fragments: TimelineFragment[];
   sources: ToolingSourceAvailability[];
 };
@@ -59,13 +60,15 @@ export type SagaRecord = {
 
 export type ToolingRecord = InboxRecord | OutboxRecord | SagaRecord;
 
-export async function getJson<T>(path: string, signal: AbortSignal): Promise<T> {
+export async function getJson<T>(path: string, signal: AbortSignal, onHeaders?: (headers: Headers) => void): Promise<T> {
   const response = await fetch(path, { signal });
   if (!response.ok) {
     throw new Error(await readError(response));
   }
 
-  return response.json() as Promise<T>;
+  const value = await response.json() as T;
+  onHeaders?.(response.headers);
+  return value;
 }
 
 async function readError(response: Response): Promise<string> {
