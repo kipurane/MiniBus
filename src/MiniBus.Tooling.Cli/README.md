@@ -100,3 +100,25 @@ Without a usable deployment file, SQL catalog checks can still run. The report r
 Use `minibus outbox list --message-type Contracts.CreateInvoice --limit 25`. Repeat a list command with the same filters and `--cursor TOKEN` from standard error to continue. Lists return up to 100 rows by default and accept limits through 500. Endpoint names match exactly. Cursors encode row keys and timestamps and should be treated like message IDs. JSON arrays stay on standard output. Timeline JSON reports `isTruncated`.
 
 Broker inventory commands stop at 500 entities or 10 SDK pages per enumeration and warn on standard error when incomplete. Health examines subscriptions for up to 20 topics and returns at most 500 queues and subscriptions combined. Check `broker.isTruncated` before drawing conclusions about missing destinations.
+
+## Correlate processing diagnostics
+
+Use `minibus diagnostics` offline with a UTF-8 JSON Lines file from your structured log sink. For a short local capture, copy [ProcessingJsonLines.cs](https://github.com/kipurane/MiniBus/blob/main/docs/ProcessingJsonLines.cs) into each host and register `builder.Logging.AddProvider(new ProcessingJsonLines(privateFilePath))` with a separate private path per process. Enable Information for `MiniBus.Processing`. This example writes synchronously and records raw IDs. Stop capture before combining the files and remove them after investigation. The default JSON console formatter can drop structured dictionary fields. Check that your export preserves State. For example, save these lines as `processing.jsonl`.
+
+```jsonl
+{"Timestamp":"2026-01-01T10:00:00Z","Category":"MiniBus.Processing","State":{"EndpointName":"Billing","MessageId":"invoice","CorrelationId":"flow-7","ProcessingOutcome":"completed"}}
+{"Timestamp":"2026-01-01T10:01:00Z","Category":"MiniBus.Processing","TraceId":"1234567890abcdef1234567890abcdef","State":{"EndpointName":"Inventory","MessageId":"reserve","CausationId":"invoice","ProcessingOutcome":"retried","RetryAttempt":"0"}}
+```
+
+```sh
+minibus diagnostics --logs processing.jsonl --by message --id invoice
+# Optional snapshot from a SQL-connected shell
+minibus outbox list --correlation-id flow-7 --format json > outbox.json
+minibus diagnostics --logs processing.jsonl --outbox outbox.json --by correlation --id flow-7 --trace-base https://traces.example/trace/
+```
+
+Choose one exact `--by` field from `message`, `causation`, `correlation`, `trace` or `saga` (SagaCorrelationId). The JSON report follows shared IDs and parent links transitively. Scope input to one environment and incident window, since reused IDs can join unrelated branches. Each file has a 4 MiB limit. Check SQL cursor warnings before relying on an export. Protect both files and shell history as sensitive.
+
+The report aliases message, causation, correlation and saga IDs unless you pass `--include-identifiers`. Endpoint names and W3C trace IDs remain visible. TraceId can be on the record, in State or in an activity scope. The optional HTTPS base appends the trace ID locally without contacting the viewer.
+
+Read `gaps` first. The example lacks SQL evidence and a final Inventory outcome. Missing logs, sampling, retention and clock skew can leave other gaps undetected. RetryAttempt and DelayedRetryAttempt reflect recorded headers. SQL status and claim count describe the snapshot even on creation events. Multiple claims suggest possible replay. They cannot establish how many sends reached the broker. A dispatch timestamp alone does not establish consumer success.

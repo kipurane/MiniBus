@@ -44,6 +44,11 @@ public static class MiniBusToolingCliProgram
             return Task.FromResult(1);
         }
 
+        if (string.Equals(parsed.Arguments.FirstOrDefault(), "diagnostics", StringComparison.OrdinalIgnoreCase))
+        {
+            return MiniBusDiagnosticsCli.RunAsync(parsed, output, error, cancellationToken);
+        }
+
         if (string.Equals(parsed.Arguments.FirstOrDefault(), "doctor", StringComparison.OrdinalIgnoreCase))
         {
             return MiniBusDoctor.RunAsync(parsed, output, error, getSetting ?? Environment.GetEnvironmentVariable,
