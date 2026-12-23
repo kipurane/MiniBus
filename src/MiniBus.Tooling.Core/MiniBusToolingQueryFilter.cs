@@ -6,6 +6,10 @@ public sealed record MiniBusToolingQueryFilter
 
     public string? EndpointName { get; init; }
 
+    public string? Cursor { get; init; }
+
+    public string? MessageType { get; init; }
+
     public string? MessageId { get; init; }
 
     public string? CorrelationId { get; init; }

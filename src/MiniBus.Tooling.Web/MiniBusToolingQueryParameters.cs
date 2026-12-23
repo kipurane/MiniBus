@@ -6,6 +6,10 @@ public sealed class MiniBusToolingQueryParameters
 {
     internal string? SharedEndpoint { get; set; }
 
+    public string? Cursor { get; init; }
+
+    public string? MessageType { get; init; }
+
     public string? Endpoint { get; init; }
 
     public string? MessageId { get; init; }
@@ -24,6 +28,8 @@ public sealed class MiniBusToolingQueryParameters
     {
         return new MiniBusToolingQueryFilter
         {
+            Cursor = Cursor,
+            MessageType = MessageType,
             EndpointName = SharedEndpoint ?? Endpoint,
             MessageId = MessageId,
             CorrelationId = CorrelationId,

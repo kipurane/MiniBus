@@ -265,6 +265,7 @@ public sealed class MiniBusToolingCliApplication
                 fragment.Timestamp.ToString("O"),
                 fragment.Title
             }));
+        if (timeline.IsTruncated) output.WriteLine("Timeline truncated.");
         var unavailable = timeline.Sources.Where(source => !source.IsAvailable).ToArray();
         if (unavailable.Length > 0)
         {
@@ -290,6 +291,11 @@ public sealed class MiniBusToolingCliApplication
         {
             error.WriteLine(result.UnsupportedReason);
             return 2;
+        }
+
+        if (result.NextCursor is { } cursor)
+        {
+            error.WriteLine($"Results truncated. Continue with --cursor {cursor}");
         }
 
         if (json)
@@ -360,6 +366,8 @@ public sealed class MiniBusToolingCliApplication
     {
         return new MiniBusToolingQueryFilter
         {
+            Cursor = command.Options.GetValueOrDefault("cursor"),
+            MessageType = command.Options.GetValueOrDefault("message-type"),
             EndpointName = command.Options.GetValueOrDefault("endpoint"),
             MessageId = command.Options.GetValueOrDefault("message-id"),
             CorrelationId = command.Options.GetValueOrDefault("correlation-id"),

@@ -10,6 +10,23 @@ namespace MiniBus.Tooling.Cli.Tests;
 public sealed class MiniBusBrokerCliTests
 {
     [Fact]
+    public async Task Inventory_ReportsPartialResultsAndBoundsHealth()
+    {
+        var reader = new Reader { Entities = new BrokerInventoryPage([new("Orders")], true) };
+        var result = await Run("broker queues --format json", reader);
+        Assert.Contains("truncated", result.Error);
+        Assert.Single(JsonDocument.Parse(result.Output).RootElement.EnumerateArray());
+        var health = await MiniBusHealth.ReadAsync(_ => Task.FromResult<SqlHealth?>(null), () => reader, null);
+        Assert.True(health.Broker!.IsTruncated);
+
+        var large = new Reader { Entities = Enumerable.Range(1, 100).Select(i => new MiniBusBrokerEntity($"q{i}")).ToArray() };
+        health = await MiniBusHealth.ReadAsync(_ => Task.FromResult<SqlHealth?>(null), () => large, null);
+        Assert.True(health.Broker!.IsTruncated);
+        Assert.Equal(500, health.Broker.Entities.Count);
+        Assert.Equal("q4", large.Destination);
+    }
+
+    [Fact]
     public async Task Health_PreservesSourceTimeZeroAndMissingCountsWhenSqlFails()
     {
         var path = Path.GetTempFileName();

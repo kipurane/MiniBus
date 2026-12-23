@@ -10,9 +10,8 @@ import {
 import { DeadLetterSample } from "./DeadLetterSample";
 import { useLatestRequest } from "./useLatestRequest";
 import { Health } from "./Health";
+import { Searches, stateLabel, useSearchLocation, type ViewName } from "./Searches";
 import "./styles.css";
-
-type ViewName = "inbox" | "outbox" | "sagas" | "health";
 
 const views: ViewName[] = ["inbox", "outbox", "sagas", "health"];
 
@@ -24,7 +23,8 @@ export type Session = {
 };
 
 export function App({ session }: { session?: Session }) {
-  const [view, setView] = useState<ViewName>("inbox");
+  const { view, filters, navigate } = useSearchLocation(session);
+  const [lookup, setLookup] = useState("correlation");
   const [timelineQuery, setTimelineQuery] = useState("");
   const [correlation, setCorrelation] = useState("");
   const [timeline, setTimeline] = useState<MessageTimeline | null>(null);
@@ -42,11 +42,11 @@ export function App({ session }: { session?: Session }) {
     }
 
     const signal = search.start();
-    setCorrelation(query);
+    setCorrelation(lookup === "correlation" ? query : "");
     setTimeline(null);
     setError(null);
     try {
-      const result = await getJson<MessageTimeline>(`/api/tooling/timeline/correlation/${encodeURIComponent(query)}`, signal);
+      const result = await getJson<MessageTimeline>(`/api/tooling/timeline/${lookup}/${encodeURIComponent(query)}`, signal);
       if (!signal.aborted) {
         setTimeline(result);
       }
@@ -70,7 +70,7 @@ export function App({ session }: { session?: Session }) {
             <button
               className={name === view ? "active" : ""}
               key={name}
-              onClick={() => setView(name)}
+              onClick={() => navigate(name)}
               type="button"
             >
               {name}
@@ -86,16 +86,18 @@ export function App({ session }: { session?: Session }) {
             <h1>{title}</h1>
           </div>
           {!session?.endpoint && <form className="timeline-search" onSubmit={searchTimeline}>
+            <select aria-label="Timeline lookup" value={lookup} onChange={event => setLookup(event.target.value)}>
+              <option value="correlation">Correlation</option>
+              <option value="message">Message</option>
+            </select>
             <input
-              aria-label="Correlation id"
+              aria-label={lookup === "message" ? "Timeline message ID" : "Correlation id"}
               onChange={(event) => setTimelineQuery(event.target.value)}
-              placeholder="Correlation id"
+              placeholder={lookup === "message" ? "Message ID" : "Correlation id"}
               value={timelineQuery}
             />
             <button type="submit">Timeline</button>
           </form>}
-          {session?.role === "Administrator" && view === "outbox" &&
-            <a href="/api/tooling/export/outbox" download="outbox.json">Export latest 100 · redacted JSON</a>}
         </header>
 
         {error && <div className="notice">{error}</div>}
@@ -103,7 +105,11 @@ export function App({ session }: { session?: Session }) {
         {view === "health"
           ? <Health records={(path, heading) => <RecordResults key={path} path={path} title={heading} />}
               timeline={result => <TimelineView timeline={result} />} />
-          : <RecordList key={view} view={view} title={title} />}
+          : <>
+              <Searches key={view + filters} view={view} filters={filters} navigate={navigate} session={session} />
+              <RecordResults key={view + "?" + filters} path={filters.size ? view + "?" + filters : view}
+                title={title} canExport={!session?.endpoint || session.role === "Administrator"} />
+            </>}
         <div className="comparison">
           {timeline && <TimelineView timeline={timeline} />}
           {view !== "health" && session?.canPeek !== false && <DeadLetterSample key={correlation} correlation={correlation} />}
@@ -113,30 +119,16 @@ export function App({ session }: { session?: Session }) {
   );
 }
 
-function RecordList({ view, title }: { view: ViewName; title: string }) {
-  const [status, setStatus] = useState("");
-  return (
-    <>
-      {view === "outbox" && (
-        <label className="outbox-filter">
-          Recovery state
-          <select value={status} onChange={event => setStatus(event.target.value)}>
-            <option value="">All states</option>
-            {["Pending", "Claimed", "RetryScheduled", "RetryDue", "ExpiredClaim", "Quarantined", "Dispatched", "Failed"]
-              .map(state => <option key={state} value={state}>{stateLabel(state)}</option>)}
-          </select>
-        </label>
-      )}
-      <RecordResults key={status} title={title} path={status ? `${view}?status=${status}` : view} />
-    </>
-  );
+function RecordResults({ path, title, canExport }: { path: string; title: string; canExport?: boolean }) {
+  const [cursor, setCursor] = useState("");
+  const page = cursor ? path + (path.includes("?") ? "&" : "?") + new URLSearchParams({ cursor }) : path;
+  return <RecordPage key={page} page={page} title={title} canExport={canExport} first={!cursor} go={setCursor} />;
 }
 
-function stateLabel(state: string) {
-  return state.replace(/([a-z])([A-Z])/g, (_, end, start) => end + " " + start.toLowerCase());
-}
-
-function RecordResults({ path, title }: { path: string; title: string }) {
+function RecordPage({ page, title, canExport, first, go }: {
+  page: string; title: string; canExport?: boolean; first: boolean; go: (cursor: string) => void;
+}) {
+  const [next, setNext] = useState("");
   const [records, setRecords] = useState<ToolingRecord[]>([]);
   const [selected, setSelected] = useState<ToolingRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -144,15 +136,22 @@ function RecordResults({ path, title }: { path: string; title: string }) {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    getJson<ToolingRecord[]>(`/api/tooling/${path}`, signal)
+    getJson<ToolingRecord[]>(`/api/tooling/${page}`, signal, headers => {
+      if (!signal.aborted) setNext(headers.get("X-MiniBus-Next-Cursor") ?? "");
+    })
       .then(result => { if (!signal.aborted) setRecords(result); })
       .catch((reason: Error) => { if (!signal.aborted) setError(reason.message); });
     return () => controller.abort();
-  }, [path]);
+  }, [page]);
 
   return (
     <>
       {error && <div className="notice">{error}</div>}
+      <div className="search-actions">
+        {!first && <button onClick={() => go("")}>First page</button>}
+        {next && <><span>Results truncated</span><button onClick={() => go(next)}>Next page</button></>}
+        {canExport && !error && <a href={`/api/tooling/export/${page}`} download={title + ".json"}>Export page · redacted JSON</a>}
+      </div>
       <div className="content">
         <section className="list" aria-label={`${title} records`}>
           {records.map((record, index) => (
@@ -196,6 +195,7 @@ function TimelineView({ timeline }: { timeline: MessageTimeline }) {
   return (
     <section className="timeline">
       <h2>Timeline</h2>
+      {timeline.isTruncated && <p>Timeline truncated. Showing the latest matches.</p>}
       <div className="source-row">
         {timeline.sources.map((source) => (
           <span
