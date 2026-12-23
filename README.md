@@ -153,7 +153,7 @@ SQL saga persistence uses the configured MiniBus serializer for saga data. Keep 
 
 `MiniBus.Outbox` stores a deterministic outgoing message ID for each captured operation. A crash between broker acceptance and the SQL status update can cause replay with the same ID. The `002-outbox-outgoing-message-id.sql` migration uses row IDs for legacy data because the original capture sequence is unavailable.
 
-Stop old dispatchers and apply all scripts in order through `005-outbox-retries.sql` before upgrading. Failed operations now back off independently and enter quarantine after ten attempts by default. See [retries and quarantine](src/MiniBus.Persistence.Sql/README.md#retries-and-quarantine) for configuration and monitoring.
+Stop old dispatchers and apply all scripts in order through `005-outbox-retries.sql` before upgrading. Failed operations now back off independently and enter quarantine after ten attempts by default. See [retries and quarantine](src/MiniBus.Persistence.Sql/README.md#retries-and-quarantine) for configuration and monitoring. Use the [restricted recovery procedure](docs/recover-outbox.md) to release one repaired operation.
 
 In the dispatching host, register the configured transport under the interface that the SQL dispatcher resolves. The [Billing sample](samples/MiniBus.Samples.Billing.FunctionApp/MiniBusFunctionAppConfiguration.cs) shows the full registration.
 

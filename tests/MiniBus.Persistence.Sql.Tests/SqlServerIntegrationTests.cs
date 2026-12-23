@@ -576,6 +576,106 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
     }
 
     [SqlServerFact]
+    public async Task Recovery_RequiresPermissionCurrentPreviewConfirmationReasonAndDurableAudit()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync(options => options.OutboxMaxAttempts = 1);
+        await database.InstallRecoveryAsync();
+        await using var session = await database.CreateSessionAsync();
+        await session.CommitAsync(database.CreateInboxMessage("repair"), new[] { CreateOutboxOperation(), CreateOutboxOperation() });
+        var store = database.CreateOutboxStore();
+        var rows = await store.ClaimPendingAsync(2);
+        Assert.Equal(2, rows.Count);
+        var id = rows.First().Id;
+        var recover = $"EXEC {database.SchemaName}.RecoverOutbox @Id";
+        var audit = $"{database.SchemaName}.OutboxRecovery";
+        var denied = await Assert.ThrowsAsync<SqlException>(() =>
+            database.QueryScalarAsync<Guid>($"EXECUTE AS USER = 'guest'; {recover}; REVERT;", id));
+        Assert.Equal(229, denied.Number);
+        Assert.Equal(51001, (await Assert.ThrowsAsync<SqlException>(() => database.QueryScalarAsync<Guid>(recover, id))).Number);
+
+        foreach (var row in rows)
+        {
+            Assert.True(await store.TryMarkFailedAsync(row.Id, row.AttemptCount, new TimeoutException()));
+        }
+
+        var ticket = await database.QueryScalarAsync<Guid>(recover, id);
+        var confirm = $"{recover}, '{ticket}', 1, N'INC-42 route repaired'";
+        foreach (var arguments in new[] { "NULL, 1, 'reason'", $"'{ticket}', 0, 'reason'", $"'{ticket}', 1, '  '" })
+        {
+            var invalid = await Assert.ThrowsAsync<SqlException>(() =>
+                database.QueryScalarAsync<string>($"{recover}, {arguments}", id));
+            Assert.Equal(51002, invalid.Number);
+        }
+        Assert.Equal(51003, (await Assert.ThrowsAsync<SqlException>(() =>
+            database.QueryScalarAsync<string>(confirm, rows.Last().Id))).Number);
+        Assert.Empty(await store.ClaimPendingAsync(2));
+
+        await database.ExecuteNonQueryAsync($"UPDATE {database.OutboxTableName} SET CorrelationId = 'changed' WHERE Id = @Id;",
+            new SqlParameter("@Id", id));
+        Assert.Equal("Conflict", await database.QueryScalarAsync<string>(confirm, id));
+        Assert.Equal("Conflict", await database.QueryScalarAsync<string>($"SELECT Outcome FROM {audit} WHERE Ticket = @Id", ticket));
+        Assert.Empty(await store.ClaimPendingAsync(2));
+
+        ticket = await database.QueryScalarAsync<Guid>(recover, id);
+        confirm = $"{recover}, '{ticket}', 1, N'INC-42 route repaired'";
+        await database.ExecuteNonQueryAsync($"ALTER TABLE {audit} ADD CONSTRAINT RejectRelease CHECK (Outcome <> 'Requeued');");
+        Assert.Equal(547, (await Assert.ThrowsAsync<SqlException>(() => database.QueryScalarAsync<string>(confirm, id))).Number);
+        Assert.Empty(await store.ClaimPendingAsync(2));
+        await database.ExecuteNonQueryAsync($"ALTER TABLE {audit} DROP CONSTRAINT RejectRelease;");
+        Assert.Equal("Requeued", await database.QueryScalarAsync<string>(confirm, id));
+        Assert.Equal(51003, (await Assert.ThrowsAsync<SqlException>(() => database.QueryScalarAsync<string>(confirm, id))).Number);
+        Assert.Equal(id, Assert.Single(await store.ClaimPendingAsync(2)).Id);
+    }
+
+    [SqlServerFact]
+    public async Task Recovery_AfterAcceptedSendAndLostClaimReplaysSameIdAndReceiverDetectsDuplicate()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync(options => options.OutboxMaxAttempts = 2);
+        await database.InstallRecoveryAsync();
+        await using var session = await database.CreateSessionAsync();
+        await session.CommitAsync(database.CreateInboxMessage("crash"), new[] { CreateOutboxOperation() });
+        var store = database.CreateOutboxStore();
+        var broker = new RecordingOutboxDispatcher();
+        var first = Assert.Single(await store.ClaimPendingAsync(1));
+        await broker.DispatchAsync(first);
+        Assert.Equal(1, broker.DispatchedCount);
+        var incoming = database.CreateInboxMessage(first.OutgoingMessageId);
+        await using (var receiver = await database.CreateSessionAsync())
+        {
+            Assert.True(await receiver.TryBeginAsync(incoming));
+            await receiver.CommitAsync(incoming, Array.Empty<MiniBusOutboxOperation>());
+        }
+
+        // Crash before marking dispatch. The next worker encounters an outage.
+        Assert.Equal(0, await database.CountDispatchedOutboxRowsAsync());
+        Assert.Empty(await store.ClaimPendingAsync(1));
+        await database.ExecuteNonQueryAsync($"UPDATE {database.OutboxTableName} SET ClaimedUtc = DATEADD(minute, -6, SYSUTCDATETIME());");
+        var retry = Assert.Single(await store.ClaimPendingAsync(1));
+        Assert.True(await store.TryMarkFailedAsync(retry.Id, retry.AttemptCount, new TimeoutException()));
+        Assert.Empty(await store.ClaimPendingAsync(1));
+
+        var recover = $"EXEC {database.SchemaName}.RecoverOutbox @Id";
+        var ticket = await database.QueryScalarAsync<Guid>(recover, first.Id);
+        Assert.Equal("Requeued", await database.QueryScalarAsync<string>($"{recover}, '{ticket}', 1, 'INC-43 fixed'", first.Id));
+        Assert.Equal(first.OutgoingMessageId, await database.QueryScalarAsync<string>($"""
+            SELECT OutgoingMessageId FROM {database.SchemaName}.OutboxRecovery
+            WHERE Id = @Id AND Outcome = 'Requeued' AND AttemptCount = 2 AND OperatorLogin = ORIGINAL_LOGIN()
+              AND DecisionUtc IS NOT NULL AND Reason = 'INC-43 fixed' AND EndpointName = 'Billing';
+            """, first.Id));
+
+        Assert.Equal(1, await database.CreateOutboxDispatcher(broker).DispatchPendingAsync());
+        Assert.Equal(2, broker.DispatchedCount);
+        var replay = broker.DispatchedSnapshot.Last();
+        Assert.Equal(first.Id, replay.Id);
+        Assert.Equal(3, replay.AttemptCount);
+        Assert.Equal(first.OutgoingMessageId, replay.OutgoingMessageId);
+        Assert.Equal(first.Body.ToArray(), replay.Body.ToArray());
+        Assert.Equal(1, await database.CountDispatchedOutboxRowsAsync());
+        await using var duplicate = await database.CreateSessionAsync();
+        Assert.False(await duplicate.TryBeginAsync(database.CreateInboxMessage(replay.OutgoingMessageId)));
+    }
+
+    [SqlServerFact]
     public async Task Producer_AmbiguousDispatchRetriesSameCommittedOperation()
     {
         await using var database = await _fixture.CreateDatabaseAsync();
@@ -2187,6 +2287,9 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         public async ValueTask DisposeAsync()
         {
             await ExecuteNonQueryAsync($"""
+                DROP PROCEDURE IF EXISTS [{SchemaName}].RecoverOutbox;
+                DROP TABLE IF EXISTS [{SchemaName}].OutboxRecovery;
+
                 IF OBJECT_ID(N'{SchemaName}.BusinessData', N'U') IS NOT NULL
                     DROP TABLE {BusinessTableName};
 
@@ -2202,6 +2305,16 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
                 IF SCHEMA_ID(N'{SchemaName}') IS NOT NULL
                     EXEC(N'DROP SCHEMA [{SchemaName}]');
                 """);
+        }
+
+        public async Task InstallRecoveryAsync()
+        {
+            var path = Path.GetFullPath("../../../../../docs/recover-outbox.sql", AppContext.BaseDirectory);
+            var script = File.ReadAllText(path).ReplaceLineEndings("\n").Replace("MiniBus.", $"{SchemaName}.", StringComparison.Ordinal);
+            foreach (var batch in script.Split("\nGO\n"))
+            {
+                await ExecuteNonQueryAsync(batch);
+            }
         }
 
         public async Task ApplySchemaAsync()
