@@ -50,15 +50,12 @@ public sealed class AzureServiceBusDeadLetterReader(ServiceBusClient client) : I
                 _ => DeadLetterCategory.Other
             },
             DeliveryCount = message.DeliveryCount > 0 ? message.DeliveryCount : null,
-            TraceId = TraceId(message)
+            TraceId = ParseTraceId(Header(message, "Diagnostic-Id")) ?? ParseTraceId(Header(message, "traceparent"))
         }).ToArray();
     }
 
-    private static string? TraceId(ServiceBusReceivedMessage message)
-    {
-        var parent = Header(message, "Diagnostic-Id") ?? Header(message, "traceparent");
-        return ActivityContext.TryParse(parent, null, out var context) ? context.TraceId.ToHexString() : null;
-    }
+    private static string? ParseTraceId(string? parent) =>
+        ActivityContext.TryParse(parent, null, out var context) ? context.TraceId.ToHexString() : null;
 
     private static string? Header(ServiceBusReceivedMessage message, string name) =>
         NonBlank(message.ApplicationProperties.GetValueOrDefault(name) as string);
