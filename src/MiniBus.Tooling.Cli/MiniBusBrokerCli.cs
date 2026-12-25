@@ -23,7 +23,7 @@ internal static class MiniBusBrokerCli
             return 1;
         }
 
-        var setting = request.Operation == "peek" ? PeekSetting : ManagementSetting;
+        var setting = request.Entity is not null ? PeekSetting : ManagementSetting;
         var connectionString = (getSetting ?? Environment.GetEnvironmentVariable)(setting);
         if (string.IsNullOrWhiteSpace(connectionString))
         {
@@ -34,13 +34,20 @@ internal static class MiniBusBrokerCli
 
         try
         {
-            if (request.Operation == "peek")
+            if (request.Entity is not null)
             {
                 var reader = createPeekReader?.Invoke(connectionString) ?? new AzureServiceBusDeadLetterReader(connectionString);
                 await using var lifetime = reader as IAsyncDisposable;
                 var messages = await reader.PeekAsync(request.Entity!, request.Topic, request.Limit, cancellationToken)
                     .ConfigureAwait(false);
-                await WriteResultsAsync(messages.Take(request.Limit).ToArray(), request.Json, output,
+                var sample = messages.Take(request.Limit).ToArray();
+                if (request.Operation == "group")
+                {
+                    await WriteGroupsAsync(request, sample, output, cancellationToken).ConfigureAwait(false);
+                    return 0;
+                }
+
+                await WriteResultsAsync(sample, request.Json, output,
                     ["MessageId", "CorrelationId", "EnqueuedUtc", "SequenceNumber", "MessageIdentity"],
                     message => [message.MessageId, message.CorrelationId ?? "", message.EnqueuedUtc.ToString("O"),
                         message.SequenceNumber.ToString(CultureInfo.InvariantCulture), message.MessageIdentity ?? ""],
@@ -91,6 +98,62 @@ internal static class MiniBusBrokerCli
         }
     }
 
+    private static async Task WriteGroupsAsync(BrokerRequest request, MiniBusDeadLetterMessage[] sample,
+        TextWriter output, CancellationToken cancellationToken)
+    {
+        const string guidance = "https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md#troubleshoot-dead-letters";
+        var observedUtc = DateTimeOffset.UtcNow;
+        var endpoint = request.Topic is null ? request.Entity! : $"{request.Topic}/subscriptions/{request.Entity}";
+        var groups = MiniBusDeadLetterGroup.FromEndpointSample(sample).Select(group => new
+        {
+            group.Reason, group.MessageType, group.Count, group.FirstEnqueuedUtc, group.LastEnqueuedUtc,
+            group.EnqueuedByHourUtc, group.MinDeliveryCount, group.MaxDeliveryCount, group.KnownDeliveryCounts,
+            Samples = group.Samples.Select(m => new
+            {
+                m.SequenceNumber, m.DeliveryCount, m.TraceId,
+                TraceLink = request.TraceBase != null && m.TraceId != null
+                    ? $"{request.TraceBase.AbsoluteUri.TrimEnd('/')}/{m.TraceId}" : null
+            })
+        });
+        if (request.Json)
+        {
+            var report = new
+            {
+                endpoint, observedUtc, isSample = true, sampleCount = sample.Length, request.Limit,
+                totalCount = (long?)null, guidance, groups
+            };
+            var json = JsonSerializer.Serialize(report, MiniBusToolingCliApplication.JsonOptions);
+            await output.WriteLineAsync(json.AsMemory(), cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        Task Line(string line) => output.WriteLineAsync(line.AsMemory(), cancellationToken);
+        await Line($"Endpoint {MiniBusToolingCliApplication.SanitizeTableCell(endpoint)}");
+        await Line($"Observed {observedUtc:O} | Sample {sample.Length} (limit {request.Limit}) | Total unknown");
+        await Line(guidance);
+        foreach (var group in groups)
+        {
+            foreach (var line in MiniBusToolingCliApplication.FormatTable(
+                ["Reason", "Message type", "Count", "First enqueued UTC", "Last enqueued UTC"],
+                [[group.Reason, group.MessageType ?? "Unknown", group.Count.ToString(CultureInfo.InvariantCulture),
+                    group.FirstEnqueuedUtc?.ToString("O") ?? "Unknown", group.LastEnqueuedUtc?.ToString("O") ?? "Unknown"]]))
+            {
+                await Line(line);
+            }
+
+            var range = group.KnownDeliveryCounts == 0 ? "Unknown" : $"{group.MinDeliveryCount}-{group.MaxDeliveryCount}";
+            await Line($"Deliveries {range} ({group.KnownDeliveryCounts} known)");
+            foreach (var (hour, count) in group.EnqueuedByHourUtc)
+            {
+                await Line($"  Enqueued {hour:yyyy-MM-dd HH}:00 UTC | {count}");
+            }
+            foreach (var item in group.Samples)
+            {
+                await Line($"  Sequence {item.SequenceNumber} | Deliveries {item.DeliveryCount?.ToString() ?? "Unknown"} | Trace {item.TraceLink ?? item.TraceId ?? "Unknown"}");
+            }
+        }
+    }
+
     private static bool TryParse(
         MiniBusToolingCliParsedCommand command, out BrokerRequest request, out string error)
     {
@@ -120,6 +183,7 @@ internal static class MiniBusBrokerCli
                 && HasOnlyOptions(options, "format", "topic"):
                 request = new BrokerRequest("subscriptions", json, Topic: topic);
                 break;
+            case ["broker", "dlq", "group"] when HasOnlyOptions(options, "format", "queue", "topic", "subscription", "limit", "trace-base"):
             case ["broker", "dlq", "peek"] when HasOnlyOptions(options, "format", "queue", "topic", "subscription", "limit"):
                 var queue = options.GetValueOrDefault("queue");
                 var subscription = options.GetValueOrDefault("subscription");
@@ -140,7 +204,16 @@ internal static class MiniBusBrokerCli
                     return false;
                 }
 
-                request = new BrokerRequest("peek", json, queue ?? subscription, topic, limit);
+                Uri? traceBase = null;
+                if (options.TryGetValue("trace-base", out var value)
+                    && (!Uri.TryCreate(value, UriKind.Absolute, out traceBase) || traceBase.Scheme != Uri.UriSchemeHttps
+                        || traceBase.UserInfo.Length != 0 || traceBase.Query.Length != 0 || traceBase.Fragment.Length != 0))
+                {
+                    error = "Expected an HTTPS --trace-base without credentials, query or fragment.";
+                    return false;
+                }
+
+                request = new BrokerRequest(args[2], json, queue ?? subscription, topic, limit, traceBase);
                 break;
             default:
                 error = "Invalid broker command or options. Use --help for usage.";
@@ -179,5 +252,5 @@ internal static class MiniBusBrokerCli
     }
 
     private readonly record struct BrokerRequest(
-        string Operation, bool Json, string? Entity = null, string? Topic = null, int Limit = 0);
+        string Operation, bool Json, string? Entity = null, string? Topic = null, int Limit = 0, Uri? TraceBase = null);
 }

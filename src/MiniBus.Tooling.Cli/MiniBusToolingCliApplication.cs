@@ -343,7 +343,7 @@ public sealed class MiniBusToolingCliApplication
         }
     }
 
-    private static string SanitizeTableCell(string value)
+    internal static string SanitizeTableCell(string value)
     {
         var normalized = value
             .Replace("\r\n", " ", StringComparison.Ordinal)

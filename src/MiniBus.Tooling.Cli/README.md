@@ -15,7 +15,7 @@ Set the environment variable for the command you run. Broker commands work indep
 | Commands | Environment variable | Azure SAS access |
 | --- | --- | --- |
 | Queue, topic, and subscription listing | `MINIBUS_TOOLING_SERVICEBUS_MANAGEMENT_CONNECTION_STRING` | Namespace Manage |
-| Dead-letter queue (DLQ) peek | `MINIBUS_TOOLING_SERVICEBUS_CONNECTION_STRING` | Listen on the target queue or topic |
+| Dead-letter queue (DLQ) peek and group | `MINIBUS_TOOLING_SERVICEBUS_CONNECTION_STRING` | Listen on the target queue or topic |
 
 For the local Billing sample emulator, use its management connection string with port `5300` for inventory and its AMQP connection string with port `5672` (or the default AMQP port) for peek. [Microsoft emulator configuration](https://learn.microsoft.com/en-us/azure/service-bus-messaging/test-locally-with-service-bus-emulator)
 
@@ -27,11 +27,27 @@ minibus broker dlq peek --queue billing-queue --limit 10
 minibus broker dlq peek --topic domain-events --subscription billing --format json
 ```
 
-The local Billing emulator was verified to enumerate all three entity types, and peek queue and subscription DLQs. Broker counts are snapshots. The local emulator can omit individual active and dead-letter counts even when it supplies a total. A reported zero displays as `0`. For each omitted or unsupported count, the CLI displays `Unavailable` in tables and `null` in JSON. Successful empty queries display `No results.` or `[]`.
+The local Billing emulator was verified to enumerate all three entity types, and peek queue and subscription DLQs. Broker counts are snapshots. The local emulator can omit individual active and dead-letter counts even when it supplies a total. A reported zero displays as `0`. For each omitted or unsupported count, the CLI displays `Unavailable` in tables and `null` in JSON. Successful empty inventory and peek queries display `No results.` or `[]`.
 
 Peek returns up to 20 messages by default and accepts limits from 1 to 100. It shows message ID, correlation ID, enqueue time, sequence number, and MiniBus message identity when available. If broker correlation is blank, peek uses `MiniBus.CorrelationId`. For identity it checks `MiniBus.MessageType`, the broker subject, then the first nonempty semicolon-separated entry in `MiniBus.EnclosedMessageTypes`.
 
 Peek leaves messages in the DLQ and omits payloads, application properties outside the selected metadata, claim-check references, and free-form dead-letter diagnostics.
+
+### Troubleshoot dead letters
+
+```sh
+minibus broker dlq group --queue billing-queue --limit 50
+minibus broker dlq group --topic domain-events --subscription billing --trace-base https://traces.example/trace/ --format json
+```
+
+Group uses the same Listen setting, identity fallback and limits as peek. One endpoint means one queue or one subscription under its topic. Each report records when the peek finished. Even a short or empty sample has an unknown total. Use inventory separately for available broker counts.
+
+Start with the largest group. The UTC range and hourly buckets describe original enqueue times in the sample. Missing timestamps contribute to the group count only. These buckets cannot establish when failures occurred or how fast the DLQ is growing. The delivery range includes only known counts. Up to three sequence numbers per group favor traced messages, then recent enqueues. A valid W3C parent in `Diagnostic-Id` or `traceparent` provides the trace ID. The optional HTTPS viewer base appends that ID locally. Keep credentials, queries and fragments out of the URL.
+
+- For `PermanentFailure`, check deployed contracts, serialization and claim-check access.
+- For `RetriesExhausted`, `ProcessingFailed` or `MaxDeliveryCountExceeded`, inspect dependency outages, handler traces and lock expiry. Check for prior side effects before considering recovery.
+- For `Expired`, compare TTL with consumer downtime. For size or hop failures inspect headers and forwarding routes.
+- `Other` hides unrecognized reasons. `Unknown` indicates missing evidence. Use authorized logs for details. Keep report access restricted because message identities, endpoint names and trace IDs remain visible.
 
 ## Inspect outbox recovery
 

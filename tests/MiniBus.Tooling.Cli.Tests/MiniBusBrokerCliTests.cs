@@ -79,6 +79,7 @@ public sealed class MiniBusBrokerCliTests
     [InlineData("broker queues", MiniBusBrokerCli.ManagementSetting, "queues")]
     [InlineData("broker topics", MiniBusBrokerCli.ManagementSetting, "topics")]
     [InlineData("broker subscriptions --topic Orders", MiniBusBrokerCli.ManagementSetting, "Orders")]
+    [InlineData("broker dlq group --queue billing", MiniBusBrokerCli.PeekSetting, "billing")]
     [InlineData("broker dlq peek --queue billing", MiniBusBrokerCli.PeekSetting, "billing")]
     public async Task Run_UsesOnlySettingsAndReaderForRequestedOperation(string args, string setting, string destination)
     {
@@ -135,6 +136,12 @@ public sealed class MiniBusBrokerCliTests
     [InlineData("broker dlq peek --queue billing --limit 101")]
     [InlineData("broker dlq peek --queue billing --limit")]
     [InlineData("broker dlq peek --queue billing --queue inventory")]
+    [InlineData("broker dlq group --queue billing --limit 101")]
+    [InlineData("broker dlq group --topic orders")]
+    [InlineData("broker dlq group --queue billing --trace-base http://viewer")]
+    [InlineData("broker dlq group --queue billing --trace-base https://user@viewer")]
+    [InlineData("broker dlq group --queue billing --trace-base https://viewer/?secret")]
+    [InlineData("broker dlq peek --queue billing --trace-base https://viewer")]
     [InlineData("broker subscriptions")]
     public async Task Run_InvalidArgumentsDoNotReadConfigurationOrCallProvider(string args)
     {
@@ -158,6 +165,79 @@ public sealed class MiniBusBrokerCliTests
         Assert.Contains("billing | 0 | Unavailable", table.Output, StringComparison.Ordinal);
         Assert.Contains("\"activeMessageCount\": 0", json.Output, StringComparison.Ordinal);
         Assert.Contains("\"deadLetterMessageCount\": null", json.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Run_GroupsOnlyBoundedSubscriptionSample()
+    {
+        const string trace = "1234567890abcdef1234567890abcdef";
+        var first = new MiniBusDeadLetterMessage("private", "private", DateTimeOffset.UnixEpoch, 1, "Order")
+        {
+            Category = DeadLetterCategory.RetriesExhausted, DeliveryCount = 5, TraceId = trace
+        };
+        var reader = new Reader
+        {
+            Messages =
+            [
+                first,
+                first with { SequenceNumber = 2, DeliveryCount = 2, TraceId = null },
+                first with { SequenceNumber = 3, DeliveryCount = null, TraceId = null },
+                first with { SequenceNumber = 4, EnqueuedUtc = first.EnqueuedUtc.AddHours(1), TraceId = null },
+                first with { SequenceNumber = 5, MessageIdentity = "Invoice" },
+                new("private", null, default, 6, "Order") { TraceId = "private" },
+                first with { MessageIdentity = "outside" }
+            ]
+        };
+        const string args = "broker dlq group --topic Orders --subscription billing --limit 6 --trace-base https://viewer/trace/";
+        var result = await Run(args + " --format json", reader);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(("billing", "Orders", 6), (reader.Destination, reader.Topic, reader.Limit));
+        Assert.DoesNotContain("private", result.Output);
+        Assert.DoesNotContain("outside", result.Output);
+        using var document = JsonDocument.Parse(result.Output);
+        var report = document.RootElement;
+        Assert.Equal("Orders/subscriptions/billing", report.GetProperty("endpoint").GetString());
+        Assert.True(report.GetProperty("isSample").GetBoolean());
+        Assert.Equal(6, report.GetProperty("sampleCount").GetInt32());
+        Assert.Equal(JsonValueKind.Null, report.GetProperty("totalCount").ValueKind);
+        Assert.NotEqual(default, report.GetProperty("observedUtc").GetDateTimeOffset());
+        var groups = report.GetProperty("groups");
+        Assert.Equal(3, groups.GetArrayLength());
+        var group = groups[0];
+        Assert.Equal(4, group.GetProperty("count").GetInt32());
+        Assert.Equal("RetriesExhausted", group.GetProperty("reason").GetString());
+        Assert.Equal(first.EnqueuedUtc, group.GetProperty("firstEnqueuedUtc").GetDateTimeOffset());
+        Assert.Equal(first.EnqueuedUtc.AddHours(1), group.GetProperty("lastEnqueuedUtc").GetDateTimeOffset());
+        Assert.Equal(new[] { 3, 1 }, group.GetProperty("enqueuedByHourUtc").EnumerateObject().Select(h => h.Value.GetInt32()));
+        Assert.Equal(2, group.GetProperty("minDeliveryCount").GetInt32());
+        Assert.Equal(5, group.GetProperty("maxDeliveryCount").GetInt32());
+        Assert.Equal(3, group.GetProperty("knownDeliveryCounts").GetInt32());
+        Assert.Equal(3, group.GetProperty("samples").GetArrayLength());
+        Assert.Equal($"https://viewer/trace/{trace}", group.GetProperty("samples")[0].GetProperty("traceLink").GetString());
+        Assert.Equal("Unknown", groups[2].GetProperty("reason").GetString());
+        Assert.Equal(JsonValueKind.Null, groups[2].GetProperty("firstEnqueuedUtc").ValueKind);
+        Assert.Equal(JsonValueKind.Null, groups[2].GetProperty("maxDeliveryCount").ValueKind);
+
+        var table = await Run(args, reader);
+        Assert.Contains("Sample 6 (limit 6) | Total unknown", table.Output);
+        Assert.Contains("RetriesExhausted | Order | 4", table.Output);
+        Assert.Contains("Enqueued 1970-01-01 00:00 UTC | 3", table.Output);
+        Assert.Contains($"Sequence 1 | Deliveries 5 | Trace https://viewer/trace/{trace}", table.Output);
+        Assert.Contains("#troubleshoot-dead-letters", table.Output);
+        Assert.DoesNotContain("private", table.Output);
+    }
+
+    [Fact]
+    public async Task Run_DistinguishesEmptySampleFromUnavailableBroker()
+    {
+        const string args = "broker dlq group --queue billing";
+        var empty = await Run(args, new Reader());
+        Assert.Contains("Sample 0 (limit 20) | Total unknown", empty.Output);
+        var failed = await Run(args, new Reader { Failure = new RequestFailedException(403, "private") });
+        Assert.Equal(1, failed.ExitCode);
+        Assert.Empty(failed.Output);
+        Assert.Contains("denied", failed.Error);
+        Assert.DoesNotContain("private", failed.Error);
     }
 
     [Fact]
@@ -307,7 +387,7 @@ public sealed class MiniBusBrokerCliTests
             Destination = entityName;
             Topic = topic;
             Limit = limit;
-            return Task.FromResult(Messages);
+            return Failure is null ? Task.FromResult(Messages) : Task.FromException<IReadOnlyList<MiniBusDeadLetterMessage>>(Failure);
         }
 
         private Task<IReadOnlyList<MiniBusBrokerEntity>> List(string destination)
