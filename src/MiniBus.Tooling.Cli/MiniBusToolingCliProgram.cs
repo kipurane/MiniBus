@@ -82,11 +82,17 @@ public static class MiniBusToolingCliProgram
             leaseSeconds = seconds;
         }
 
+        if (parsed.Options.TryGetValue("schema", out var schema) && string.IsNullOrWhiteSpace(schema))
+        {
+            error.WriteLine("Expected a non-empty SQL schema name.");
+            return Task.FromResult(1);
+        }
+
         var sqlOptions = new MiniBusSqlToolingOptions
         {
             ConnectionString = connectionString,
             OutboxClaimLeaseSeconds = leaseSeconds,
-            SchemaName = parsed.Options.GetValueOrDefault("schema") ?? "MiniBus"
+            SchemaName = schema ?? "MiniBus"
         };
         var sqlReader = new SqlMiniBusToolingReader(sqlOptions);
         var app = new MiniBusToolingCliApplication(

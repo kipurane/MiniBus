@@ -138,3 +138,31 @@ Choose one exact `--by` field from `message`, `causation`, `correlation`, `trace
 The report aliases message, causation, correlation and saga IDs unless you pass `--include-identifiers`. Endpoint names and W3C trace IDs remain visible. TraceId can be on the record, in State or in an activity scope. The optional HTTPS base appends the trace ID locally without contacting the viewer.
 
 Read `gaps` first. The example lacks SQL evidence and a final Inventory outcome. Missing logs, sampling, retention and clock skew can leave other gaps undetected. RetryAttempt and DelayedRetryAttempt reflect recorded headers. SQL status and claim count describe the snapshot even on creation events. Multiple claims suggest possible replay. They cannot establish how many sends reached the broker. A dispatch timestamp alone does not establish consumer success.
+
+## Diagnose a stalled saga
+
+Use `minibus sagas list --status Active` to find the stored data type and correlation ID. With the same read-only SQL setting, save the following as `saga.json` and substitute your exact values.
+
+```json
+{
+  "expectations": [
+    { "dataType": "BillingSagaData", "maxAgeMinutes": 1440, "maxIdleMinutes": 30 }
+  ],
+  "observations": [
+    { "dataType": "BillingSagaData", "correlationId": "flow-7", "kind": "missing-saga", "timestamp": "2026-03-01T01:00:00Z", "messageId": "m1" },
+    { "dataType": "BillingSagaData", "correlationId": "flow-7", "kind": "concurrency-conflict", "timestamp": "2026-03-01T01:05:00Z", "messageId": "m2" },
+    { "dataType": "BillingSagaData", "correlationId": "flow-7", "kind": "summary", "timestamp": "2026-03-01T01:10:00Z", "stage": "awaiting-payment" },
+    { "dataType": "BillingSagaData", "correlationId": "flow-7", "kind": "timeout-due", "timestamp": "2026-03-01T02:00:00Z", "messageId": "m3" }
+  ]
+}
+```
+
+```sh
+minibus sagas diagnose --correlation-id flow-7 --input saga.json
+```
+
+The JSON report compares time since creation and last update with positive, whole-minute limits for each exact data type. Either limit reached makes an active saga `overdue`. Missing limits or inconsistent timestamps give `unknown`. After restoring the dependency, rerun and check for a newer update or `completed`. A missing row alone cannot confirm recovery. The health dashboard keeps its separate 24-hour idle threshold.
+
+Have the application export optional observations for one environment and incident window. Use UTC event times, except for `timeout-due`, where the timestamp is the expected deadline. Check actual delivery separately. Supply only pre-redacted summary stage codes (1–64 ASCII letters, digits, hyphens or underscores). Stage codes, endpoints and type names are visible. Never include secrets, raw state or business values in them. Use UTF-8 JSON up to 1 MiB. Unknown fields and duplicate type limits fail validation.
+
+Check `gaps` before drawing conclusions. The command reads up to 100 saga rows and 100 timeline fragments independently. It shows inbox and outbox messages sharing the exact correlation. History may be incomplete or span multiple instances. Observations remain visible even after row cleanup. Message aliases are local to one report. Use `--include-identifiers` for raw message IDs in a private terminal. Protect the file and shell history.

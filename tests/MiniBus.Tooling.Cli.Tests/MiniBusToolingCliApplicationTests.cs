@@ -1,3 +1,4 @@
+using System.Text.Json;
 using MiniBus.Tooling.Cli;
 using MiniBus.Tooling.Core;
 using Xunit;
@@ -355,6 +356,142 @@ public sealed class MiniBusToolingCliApplicationTests
                 cancellation.Token));
     }
 
+    [Fact]
+    public async Task SagaDiagnosis_RejectsBlankSchemaBeforeCreatingReader()
+    {
+        var output = new StringWriter();
+        var error = new StringWriter();
+        Assert.Equal(1, await MiniBusToolingCliProgram.RunAsync(
+            ["sagas", "diagnose", "--schema", " ", "--input", "unused", "--correlation-id", "flow"],
+            output, error, getSetting: key => key == "MINIBUS_TOOLING_SQL_CONNECTION_STRING" ? "sensitive" : null));
+        Assert.Empty(output.ToString());
+        Assert.Contains("schema", error.ToString());
+        Assert.DoesNotContain("sensitive", error.ToString());
+    }
+
+    [Fact]
+    public async Task SagaDiagnosis_BoundsSagaReadAndReportsPartialEvidence()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(path, """
+                {"expectations":[],"observations":[
+                  {"correlationId":"flow","dataType":"Order","kind":"missing-saga","timestamp":"2026-03-01T01:00:00Z"}
+                ]}
+                """);
+            var now = DateTimeOffset.UtcNow;
+            var row = new MiniBusSagaRecord(Guid.NewGuid(), "Billing", "flow", now, now,
+                false, null, "1", MiniBusSagaStatus.Active);
+            var reader = new RecordingSagaReader([row, row with { CorrelationId = "FLOW", DataType = "Other" }])
+            {
+                NextCursor = "next"
+            };
+            var output = new StringWriter();
+            var command = MiniBusToolingCliParser.Parse(["sagas", "diagnose", "--input", path, "--correlation-id", "flow"]);
+            Assert.Equal(0, await CreateApp(sagaReader: reader).RunAsync(command, output, TextWriter.Null));
+            Assert.Equal("flow", reader.LastFilter?.CorrelationId);
+            Assert.Equal(100, reader.LastFilter?.Limit);
+            var report = JsonSerializer.Deserialize<JsonElement>(output.ToString());
+            var saga = Assert.Single(report.GetProperty("sagas").EnumerateArray());
+            Assert.Equal("Billing", saga.GetProperty("dataType").GetString());
+            var gaps = report.GetProperty("gaps").ToString();
+            Assert.Contains("Saga results truncated.", gaps);
+            Assert.Contains("No application observations for Billing.", gaps);
+            Assert.Contains("No matching saga row for Order.", gaps);
+            Assert.Contains("No matching SQL messages.", gaps);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SagaDiagnosis_PreservesObservationsWithoutRowsAndScopesEvidence(bool includeIds)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(path, """
+                {"expectations":[],"observations":[
+                  {"correlationId":"private-flow","dataType":"Order","kind":"timeout-due","timestamp":"2026-03-01T04:00:00Z"},
+                  {"correlationId":"private-flow","dataType":"Order","kind":"summary","stage":"awaiting-payment","timestamp":"2026-03-01T03:00:00Z"},
+                  {"correlationId":"private-flow","dataType":"Order","kind":"concurrency-conflict","timestamp":"2026-03-01T02:00:00Z"},
+                  {"correlationId":"private-flow","dataType":"Order","kind":"missing-saga","messageId":"private-id","timestamp":"2026-03-01T01:00:00Z"},
+                  {"correlationId":"PRIVATE-FLOW","dataType":"unrelated","kind":"missing-saga","timestamp":"2026-03-01T01:00:00Z"}
+                ]}
+                """);
+            MiniBusTimelineFragment Message(string correlation, string id) =>
+                new(MiniBusTimelineSource.Inbox, "processed", DateTimeOffset.UtcNow, "sensitive",
+                    new Dictionary<string, string>
+                    {
+                        ["correlationId"] = correlation, ["messageId"] = id, ["body"] = "sensitive"
+                    });
+            var timeline = new RecordingTimelineReader(new MiniBusMessageTimeline(new(),
+                [Message("private-flow", "private-id"), Message("PRIVATE-FLOW", "unrelated")],
+                [new(MiniBusTimelineSource.Inbox, true)]) { IsTruncated = true });
+            var app = CreateApp(timelineReader: timeline);
+            var args = new List<string> { "sagas", "diagnose", "--input", path, "--correlation-id", "private-flow" };
+            if (includeIds) args.Add("--include-identifiers");
+            var output = new StringWriter();
+            Assert.Equal(0, await app.RunAsync(MiniBusToolingCliParser.Parse(args), output, TextWriter.Null));
+            Assert.Equal("private-flow", timeline.LastQuery?.CorrelationId);
+            Assert.Equal(100, timeline.LastQuery?.Limit);
+            var json = output.ToString();
+            Assert.DoesNotContain("private-flow", json);
+            Assert.DoesNotContain("unrelated", json);
+            Assert.DoesNotContain("sensitive", json);
+            Assert.Equal(includeIds, json.Contains("private-id"));
+            var report = JsonSerializer.Deserialize<JsonElement>(json);
+            var observations = report.GetProperty("observations");
+            Assert.Equal(["missing-saga", "concurrency-conflict", "summary", "timeout-due"],
+                observations.EnumerateArray().Select(o => o.GetProperty("kind").GetString()));
+            Assert.Equal("awaiting-payment", observations[2].GetProperty("stage").GetString());
+            Assert.Equal(4, observations[3].GetProperty("timestamp").GetDateTimeOffset().Hour);
+            var id = report.GetProperty("messages")[0].GetProperty("messageId").GetString();
+            Assert.Equal(includeIds ? "private-id" : "message-1", id);
+            Assert.Equal(id, observations[0].GetProperty("messageId").GetString());
+            var gaps = report.GetProperty("gaps").ToString();
+            Assert.Contains("No matching saga rows.", gaps);
+            Assert.Contains("Outbox unavailable.", gaps);
+            Assert.Contains("Timeline truncated.", gaps);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"expectations":[{"dataType":"Order","maxAgeMinutes":0,"maxIdleMinutes":2}]}""")]
+    [InlineData("""{"expectations":null}""")]
+    [InlineData("""{"expectations":[],"state":"sensitive"}""")]
+    [InlineData("""{"expectations":[],"observations":[{"dataType":"Order","correlationId":"flow","kind":"summary","stage":"password=sensitive","timestamp":"2026-01-01T00:00:00Z"}]}""")]
+    [InlineData("""{"expectations":[]}""")]
+    public async Task SagaDiagnosis_InvalidInputOrSqlFailsSafely(string input)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(path, input);
+            var output = new StringWriter();
+            var error = new StringWriter();
+            Assert.Equal(1, await MiniBusToolingCliProgram.RunAsync(
+                ["sagas", "diagnose", "--input", path, "--correlation-id", "flow"], output, error,
+                getSetting: key => key == "MINIBUS_TOOLING_SQL_CONNECTION_STRING" ? "sensitive=invalid" : null));
+            Assert.Empty(output.ToString());
+            Assert.DoesNotContain("sensitive", error.ToString());
+            Assert.Contains(input == """{"expectations":[]}""" ? "SQL access" : "saga input", error.ToString());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static MiniBusToolingCliApplication CreateApp(
         IMiniBusInboxToolingReader? inboxReader = null,
         IMiniBusOutboxToolingReader? outboxReader = null,
@@ -437,6 +574,9 @@ public sealed class MiniBusToolingCliApplicationTests
         private readonly IReadOnlyList<MiniBusSagaRecord> _records;
         private readonly string? _unsupportedReason;
 
+        public MiniBusToolingQueryFilter? LastFilter { get; private set; }
+        public string? NextCursor { get; init; }
+
         public RecordingSagaReader(
             IReadOnlyList<MiniBusSagaRecord> records,
             string? unsupportedReason = null)
@@ -449,9 +589,10 @@ public sealed class MiniBusToolingCliApplicationTests
             MiniBusToolingQueryFilter filter,
             CancellationToken cancellationToken = default)
         {
+            LastFilter = filter;
             return Task.FromResult(
                 _unsupportedReason is null
-                    ? MiniBusToolingQueryResult<MiniBusSagaRecord>.Success(_records)
+                    ? MiniBusToolingQueryResult<MiniBusSagaRecord>.Success(_records) with { NextCursor = NextCursor }
                     : MiniBusToolingQueryResult<MiniBusSagaRecord>.Unsupported(_unsupportedReason));
         }
     }

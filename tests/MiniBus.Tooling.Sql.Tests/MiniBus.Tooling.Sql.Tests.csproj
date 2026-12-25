@@ -21,6 +21,7 @@
     <ItemGroup>
         <ProjectReference Include="../../src/MiniBus.Core/MiniBus.Core.csproj" />
         <ProjectReference Include="../../src/MiniBus.Persistence.Sql/MiniBus.Persistence.Sql.csproj" />
+        <ProjectReference Include="../../src/MiniBus.Tooling.Cli/MiniBus.Tooling.Cli.csproj" />
         <ProjectReference Include="../../src/MiniBus.Tooling.Sql/MiniBus.Tooling.Sql.csproj" />
     </ItemGroup>
 

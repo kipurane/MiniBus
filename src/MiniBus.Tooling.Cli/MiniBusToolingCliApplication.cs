@@ -191,6 +191,12 @@ public sealed class MiniBusToolingCliApplication
         bool json,
         CancellationToken cancellationToken)
     {
+        if (HasSubcommand(command, "diagnose"))
+        {
+            return await SagaDiagnosisCli.RunAsync(command, _sagaReader, _timelineReader,
+                output, error, cancellationToken).ConfigureAwait(false);
+        }
+
         if (!HasSubcommand(command, "list"))
         {
             error.WriteLine("Expected command: sagas list");
