@@ -11,6 +11,9 @@ internal static class MiniBusToolingCliHelp
           minibus broker <command> [--format table|json]
 
         Commands:
+          diagnostics --logs FILE --by message|correlation|causation|trace|saga --id ID
+                      [--outbox FILE] [--trace-base HTTPS_URL] [--include-identifiers]
+                                        Join local processing JSON Lines and SQL outbox JSON (JSON output)
           doctor [--format table|json]  Inspect deployment using MINIBUS_TOOLING_DEPLOYMENT_FILE
           health [--format json]        Show operational health and source times
           inbox list                    List SQL inbox records
