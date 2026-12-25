@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Azure.Messaging.ServiceBus;
 using MiniBus.Core.Headers;
 using MiniBus.Tooling.Core;
@@ -34,7 +35,29 @@ public sealed class AzureServiceBusDeadLetterReader(ServiceBusClient client) : I
             Header(message, MiniBusHeaderNames.MessageType)
                 ?? NonBlank(message.Subject)
                 ?? Header(message, MiniBusHeaderNames.EnclosedMessageTypes)?
-                    .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault())).ToArray();
+                    .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault())
+        {
+            Category = message.DeadLetterReason switch
+            {
+                null or "" => DeadLetterCategory.Unknown,
+                "MiniBus retries exhausted" => DeadLetterCategory.RetriesExhausted,
+                "MiniBus permanent failure" => DeadLetterCategory.PermanentFailure,
+                "MiniBus processing failed" => DeadLetterCategory.ProcessingFailed,
+                "MaxDeliveryCountExceeded" => DeadLetterCategory.MaxDeliveryCountExceeded,
+                "TTLExpiredException" => DeadLetterCategory.Expired,
+                "HeaderSizeExceeded" => DeadLetterCategory.HeaderSizeExceeded,
+                "MaxTransferHopCountExceeded" => DeadLetterCategory.MaxTransferHopCountExceeded,
+                _ => DeadLetterCategory.Other
+            },
+            DeliveryCount = message.DeliveryCount > 0 ? message.DeliveryCount : null,
+            TraceId = TraceId(message)
+        }).ToArray();
+    }
+
+    private static string? TraceId(ServiceBusReceivedMessage message)
+    {
+        var parent = Header(message, "Diagnostic-Id") ?? Header(message, "traceparent");
+        return ActivityContext.TryParse(parent, null, out var context) ? context.TraceId.ToHexString() : null;
     }
 
     private static string? Header(ServiceBusReceivedMessage message, string name) =>

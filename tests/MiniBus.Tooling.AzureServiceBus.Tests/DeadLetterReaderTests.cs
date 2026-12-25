@@ -35,7 +35,8 @@ public sealed class DeadLetterReaderTests
         {
             [MiniBusHeaderNames.CorrelationId] = "header",
             [MiniBusHeaderNames.EnclosedMessageTypes] = "; first ; private",
-            ["other"] = "private"
+            ["other"] = "private",
+            ["Diagnostic-Id"] = "invalid"
         };
         if (type is not null)
         {
@@ -50,6 +51,34 @@ public sealed class DeadLetterReaderTests
 
         Assert.Equal(expectedCorrelation, message.CorrelationId);
         Assert.Equal(expectedType, message.MessageIdentity);
+        Assert.Null(message.TraceId);
+    }
+
+    [Theory]
+    [InlineData("MiniBus retries exhausted", DeadLetterCategory.RetriesExhausted, "Diagnostic-Id")]
+    [InlineData("MiniBus permanent failure", DeadLetterCategory.PermanentFailure, "traceparent")]
+    [InlineData("MaxDeliveryCountExceeded", DeadLetterCategory.MaxDeliveryCountExceeded, "Diagnostic-Id")]
+    [InlineData("MiniBus permanent failure private", DeadLetterCategory.Other, "traceparent")]
+    public async Task Peek_RestrictsGroupingMetadata(string reason, DeadLetterCategory category, string header)
+    {
+        const string trace = "1234567890abcdef1234567890abcdef";
+        var client = new Client();
+        client.Receiver.Message = ServiceBusModelFactory.ServiceBusReceivedMessage(
+            deliveryCount: 6, properties: new Dictionary<string, object>
+            {
+                ["DeadLetterReason"] = reason,
+                [header] = $"00-{trace}-1234567890abcdef-01",
+                ["DeadLetterErrorDescription"] = "private"
+            });
+        await using var reader = new AzureServiceBusDeadLetterReader(client);
+
+        var message = Assert.Single(await reader.PeekAsync("billing", null, 1));
+
+        Assert.Equal(category, message.Category);
+        Assert.Equal(6, message.DeliveryCount);
+        Assert.Equal(trace, message.TraceId);
+        Assert.DoesNotContain("private", message.ToString());
+        Assert.DoesNotContain(trace, System.Text.Json.JsonSerializer.Serialize(message));
     }
 
     private sealed class Client : ServiceBusClient

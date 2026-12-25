@@ -1,0 +1,13 @@
+## 1. Dead-letter investigation
+
+- [x] 1.1 Project safe reason, delivery and trace metadata from SDK peeks and verify fallback and compatibility.
+- [x] 1.2 Group a bounded endpoint sample and test counts, time buckets, unknown data and representative sequences.
+- [x] 1.3 Expose table and JSON reports with trace and guidance links. Verify settings, validation, empty samples and failures.
+- [x] 1.4 Document interpretation and run repository verification.
+
+## Verification
+
+- 1.1 — `dotnet test tests/MiniBus.Tooling.AzureServiceBus.Tests --no-restore --filter FullyQualifiedName~DeadLetterReaderTests` passed 9 cases. Peek_RestrictsGroupingMetadata covers known and private reasons, delivery counts, both parent headers and JSON exclusion. Peek_ResolvesOnlySelectedMetadata covers malformed parents and identity fallback. Queue and subscription fixtures verify subqueue selection, cancellation token forwarding and receiver disposal.
+- 1.2 and 1.3 — `dotnet test tests/MiniBus.Tooling.Cli.Tests --no-restore --filter FullyQualifiedName~MiniBusBrokerCliTests` passed 50 cases. Run_GroupsOnlyBoundedSubscriptionSample exercises MiniBusDeadLetterGroup through both CLI formats with mixed types, reasons, timestamps, delivery ranges, trace validation, links, sample caps and an over-returning reader. Run_DistinguishesEmptySampleFromUnavailableBroker covers empty and denied peeks. Settings and invalid argument theories verify Listen-only selection and early rejection. Run_PeekRendersMetadataInBothFormats checks the existing five fields.
+- 1.2 and 1.3 — Used a temporary .NET harness based on eng/BrowserSmoke with the running local emulator. Seeded two Reservation messages with private reasons on a unique queue. Ran the built CLI with limits 1 and 2 in JSON mode. One Other group reported 1 then 2, unknown delivery counts and no private text. An independent receiver retrieved both original bodies. Deleted the temporary queue and verified absence. Existing consumers remained running.
+- 1.4 — Reviewed CLI help, root README and CLI README guidance against the sample. Reviewed the staged changes for redaction, limits, cancellation and ownership. `python3 eng/verify.py quick` passed 706 .NET, 59 Python and 15 client tests plus the client build. `python3 eng/verify.py release` passed all five checks in 59 seconds with successful cleanup. Zero failures or skips in both selections. Quick filters out infrastructure and live Azure cases. Preflight found competing consumers and an unready shared Azurite mapping. Local full integration remained unstarted because isolated startup requires license acceptance. Live Azure stayed disabled. Human review and archival remain pending.
