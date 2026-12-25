@@ -81,6 +81,26 @@ public sealed class DeadLetterReaderTests
         Assert.DoesNotContain(trace, System.Text.Json.JsonSerializer.Serialize(message));
     }
 
+    [Theory]
+    [InlineData("legacy", "1234567890abcdef1234567890abcdef")]
+    [InlineData("00-abcdef1234567890abcdef1234567890-1234567890abcdef-01", "abcdef1234567890abcdef1234567890")]
+    public async Task Peek_UsesFirstValidParentWithoutMessageIdentity(string diagnosticId, string expectedTrace)
+    {
+        var client = new Client();
+        client.Receiver.Message = ServiceBusModelFactory.ServiceBusReceivedMessage(
+            properties: new Dictionary<string, object>
+            {
+                ["Diagnostic-Id"] = diagnosticId,
+                ["traceparent"] = "00-1234567890abcdef1234567890abcdef-1234567890abcdef-01"
+            });
+        await using var reader = new AzureServiceBusDeadLetterReader(client);
+
+        var message = Assert.Single(await reader.PeekAsync("billing", null, 1));
+
+        Assert.Null(message.MessageIdentity);
+        Assert.Equal(expectedTrace, message.TraceId);
+    }
+
     private sealed class Client : ServiceBusClient
     {
         public Receiver Receiver { get; } = new();

@@ -23,7 +23,7 @@ internal static class MiniBusBrokerCli
             return 1;
         }
 
-        var setting = request.Entity is not null ? PeekSetting : ManagementSetting;
+        var setting = request.IsDeadLetterRead ? PeekSetting : ManagementSetting;
         var connectionString = (getSetting ?? Environment.GetEnvironmentVariable)(setting);
         if (string.IsNullOrWhiteSpace(connectionString))
         {
@@ -34,7 +34,7 @@ internal static class MiniBusBrokerCli
 
         try
         {
-            if (request.Entity is not null)
+            if (request.IsDeadLetterRead)
             {
                 var reader = createPeekReader?.Invoke(connectionString) ?? new AzureServiceBusDeadLetterReader(connectionString);
                 await using var lifetime = reader as IAsyncDisposable;
@@ -106,7 +106,8 @@ internal static class MiniBusBrokerCli
         var endpoint = request.Topic is null ? request.Entity! : $"{request.Topic}/subscriptions/{request.Entity}";
         var groups = MiniBusDeadLetterGroup.FromEndpointSample(sample).Select(group => new
         {
-            group.Reason, group.MessageType, group.Count, group.FirstEnqueuedUtc, group.LastEnqueuedUtc,
+            Reason = group.Reason.ToString(), group.MessageType, group.Count,
+            group.FirstEnqueuedUtc, group.LastEnqueuedUtc, group.MissingEnqueueCount,
             group.EnqueuedByHourUtc, group.MinDeliveryCount, group.MaxDeliveryCount, group.KnownDeliveryCounts,
             Samples = group.Samples.Select(m => new
             {
@@ -146,6 +147,10 @@ internal static class MiniBusBrokerCli
             foreach (var (hour, count) in group.EnqueuedByHourUtc)
             {
                 await Line($"  Enqueued {hour:yyyy-MM-dd HH}:00 UTC | {count}");
+            }
+            if (group.MissingEnqueueCount > 0)
+            {
+                await Line($"  Missing enqueue times | {group.MissingEnqueueCount}");
             }
             foreach (var item in group.Samples)
             {
@@ -252,5 +257,8 @@ internal static class MiniBusBrokerCli
     }
 
     private readonly record struct BrokerRequest(
-        string Operation, bool Json, string? Entity = null, string? Topic = null, int Limit = 0, Uri? TraceBase = null);
+        string Operation, bool Json, string? Entity = null, string? Topic = null, int Limit = 0, Uri? TraceBase = null)
+    {
+        public bool IsDeadLetterRead => Operation is "peek" or "group";
+    }
 }

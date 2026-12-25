@@ -205,6 +205,8 @@ public sealed class MiniBusBrokerCliTests
         Assert.Equal(3, groups.GetArrayLength());
         var group = groups[0];
         Assert.Equal(4, group.GetProperty("count").GetInt32());
+        Assert.Equal(0, group.GetProperty("missingEnqueueCount").GetInt32());
+        Assert.Equal(1, groups[2].GetProperty("missingEnqueueCount").GetInt32());
         Assert.Equal("RetriesExhausted", group.GetProperty("reason").GetString());
         Assert.Equal(first.EnqueuedUtc, group.GetProperty("firstEnqueuedUtc").GetDateTimeOffset());
         Assert.Equal(first.EnqueuedUtc.AddHours(1), group.GetProperty("lastEnqueuedUtc").GetDateTimeOffset());
@@ -228,11 +230,43 @@ public sealed class MiniBusBrokerCliTests
     }
 
     [Fact]
+    public async Task Run_ReportsMissingEnqueueTimesWithinAnUntypedGroup()
+    {
+        const string args = "broker dlq group --queue billing";
+        var reader = new Reader
+        {
+            Messages = [new("a", null, DateTimeOffset.UnixEpoch, 1, null), new("b", null, default, 2, null)]
+        };
+
+        var json = await Run(args + " --format json", reader);
+        Assert.Equal(0, json.ExitCode);
+        using var document = JsonDocument.Parse(json.Output);
+        var group = Assert.Single(document.RootElement.GetProperty("groups").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, group.GetProperty("messageType").ValueKind);
+        Assert.Equal(2, group.GetProperty("count").GetInt32());
+        Assert.Equal(1, Assert.Single(group.GetProperty("enqueuedByHourUtc").EnumerateObject()).Value.GetInt32());
+        Assert.Equal(1, group.GetProperty("missingEnqueueCount").GetInt32());
+
+        var table = await Run(args, reader);
+        Assert.Contains("Unknown | Unknown | 2", table.Output);
+        Assert.Contains("Missing enqueue times | 1", table.Output);
+    }
+
+    [Fact]
     public async Task Run_DistinguishesEmptySampleFromUnavailableBroker()
     {
         const string args = "broker dlq group --queue billing";
         var empty = await Run(args, new Reader());
         Assert.Contains("Sample 0 (limit 20) | Total unknown", empty.Output);
+        var json = await Run(args + " --format json", new Reader());
+        Assert.Equal(0, json.ExitCode);
+        using var document = JsonDocument.Parse(json.Output);
+        var report = document.RootElement;
+        Assert.True(report.GetProperty("isSample").GetBoolean());
+        Assert.Equal(0, report.GetProperty("sampleCount").GetInt32());
+        Assert.Equal(JsonValueKind.Null, report.GetProperty("totalCount").ValueKind);
+        Assert.Empty(report.GetProperty("groups").EnumerateArray());
+
         var failed = await Run(args, new Reader { Failure = new RequestFailedException(403, "private") });
         Assert.Equal(1, failed.ExitCode);
         Assert.Empty(failed.Output);
