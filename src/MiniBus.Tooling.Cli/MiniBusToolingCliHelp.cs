@@ -18,6 +18,8 @@ internal static class MiniBusToolingCliHelp
           health [--format json]        Show operational health and source times
           inbox list                    List SQL inbox records
           outbox list                   List SQL outbox records
+          sagas diagnose --correlation-id ID --input FILE [--include-identifiers]
+                                        Compare saga ages and show related evidence (JSON)
           sagas list                    List SQL saga records
           show message --message-id ID  Show best-effort SQL timeline for a message
           show correlation --correlation-id ID

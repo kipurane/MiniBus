@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MiniBus.Tooling.Cli;
 using MiniBus.Tooling.Core;
 using MiniBus.Tooling.Sql;
 using Xunit;
@@ -13,6 +14,60 @@ public sealed class SqlMiniBusToolingReaderIntegrationTests :
     public SqlMiniBusToolingReaderIntegrationTests(SqlServerFixture fixture)
     {
         _fixture = fixture;
+    }
+
+    [SqlServerFact]
+    public async Task SagaDiagnosis_ReportsStallMessagesAndSubsequentCompletion()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await db.InsertSagaAsync("Billing", "flow", false, DateTimeOffset.UtcNow.AddHours(-2));
+        await db.InsertSagaAsync("Other", "flow", false);
+        await db.InsertInboxAsync("Billing", "private-in", "flow");
+        await db.InsertOutboxAsync("Billing", "private-in", "private-out", "Send", "Invoice", "flow", null, null);
+        var path = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(path, """
+                {"expectations":[{"dataType":"Billing","maxAgeMinutes":180,"maxIdleMinutes":30}]}
+                """);
+
+            async Task<JsonElement> Diagnose()
+            {
+                var output = new StringWriter();
+                var error = new StringWriter();
+                var code = await MiniBusToolingCliProgram.RunAsync(
+                    ["sagas", "diagnose", "--schema", db.SchemaName, "--correlation-id", "flow", "--input", path],
+                    output, error, getSetting: key => key == "MINIBUS_TOOLING_SQL_CONNECTION_STRING" ? db.ConnectionString : null);
+                Assert.True(code == 0, error.ToString());
+                Assert.DoesNotContain("private-", output.ToString());
+                return JsonSerializer.Deserialize<JsonElement>(output.ToString());
+            }
+
+            var stalled = await Diagnose();
+            var rows = stalled.GetProperty("sagas").EnumerateArray().ToArray();
+            Assert.Equal("unknown", rows.Single(r => r.GetProperty("dataType").GetString() == "Other").GetProperty("assessment").GetString());
+            var billing = rows.Single(r => r.GetProperty("dataType").GetString() == "Billing");
+            Assert.Equal("overdue", billing.GetProperty("assessment").GetString());
+            Assert.True(billing.GetProperty("idleExceeded").GetBoolean());
+            Assert.False(billing.GetProperty("ageExceeded").GetBoolean());
+            Assert.Equal(["Inbox", "Outbox"], stalled.GetProperty("messages").EnumerateArray()
+                .Select(m => m.GetProperty("source").GetString()).Order());
+            Assert.Contains("No matching application observations.", stalled.GetProperty("gaps").ToString());
+
+            await db.ExecuteNonQueryAsync($"""
+                UPDATE [{db.SchemaName}].Sagas SET IsCompleted = 1, CompletedUtc = SYSUTCDATETIME(),
+                    UpdatedUtc = SYSUTCDATETIME() WHERE DataType = 'Billing'
+                """);
+            var recovered = await Diagnose();
+            var completed = recovered.GetProperty("sagas").EnumerateArray()
+                .Single(r => r.GetProperty("dataType").GetString() == "Billing");
+            Assert.Equal("completed", completed.GetProperty("assessment").GetString());
+            Assert.Equal(JsonValueKind.Null, completed.GetProperty("idleExceeded").ValueKind);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [SqlServerFact]
