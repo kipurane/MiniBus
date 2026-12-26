@@ -5,3 +5,38 @@ Read-only Azure Service Bus readers for MiniBus tooling. The inventory reader li
 The provider uses `Azure.Messaging.ServiceBus` and returns models from `MiniBus.Tooling.Core`. See the [CLI documentation](https://github.com/kipurane/MiniBus/tree/main/src/MiniBus.Tooling.Cli) for configuration and examples.
 
 Queue and subscription readers check the management response for each count field because the SDK maps missing counts to zero. A missing count stays null. Custom clients supplying typed pages without an HTTP response must supply accurate counts.
+
+## Recover one dead-lettered message
+
+Use a separate trusted operator host. Keep inspection credentials read-only. Supply one fully qualified namespace and credential, or a single namespace connection string. The action creates both SDK clients from that configuration and disables automatic messaging retries. Restrict receive to the source DLQ, send to the intended queue, and management reads to queue properties. Use a single recovery installation with a pre-created, access-controlled, persistent local journal directory supporting exclusive file locks. All operators must use that directory. Keep it through restarts and back it up.
+
+Create one action per operator and route. Bind the route in trusted configuration. The authorization callback must check the current principal's recovery permission for that specific route on every call and return its audit ID or null. Never take that ID or destination from request input. Dispose the action after use.
+
+```csharp
+await using var action = new AzureServiceBusDeadLetterRecovery(
+    fullyQualifiedNamespace, credential,
+    new DeadLetterRoute("billing", "orders", "billing-retry"),
+    journalDirectory, AuthorizedBillingOperator);
+
+if (await action.PreviewAsync(token) is { } preview)
+{
+    var (reason, confirmed) = await AskOperatorAsync(preview, token);
+    await action.ResubmitAsync(preview, reason, confirmed, token);
+}
+```
+
+For queue recovery use `new DeadLetterRoute("billing")`. Subscription recovery requires a dedicated queue consumed only by the failed endpoint under its original inbox scope. Verify ownership and disable forwarding before use. The action checks queue properties and rejects sessions and forwarding of active or dead-lettered messages. Keep topology stable during execution. Use a cancellation deadline.
+
+Fix the cause first. Check contract compatibility, payload availability, inbox retention and business effects. Compare the preview sequence and enqueue time with inspection results. Supply a non-sensitive incident reference (1–256 characters) and explicitly confirm within five minutes. Only the next available delivery can be locked. A mismatch stops recovery and an unsettled lock may need to expire. No batch or topic replay is available.
+
+The replacement retains payload, application headers including attempt history, and the original MiniBus inbox identity (original header, then logical ID, then broker ID). It gets a deterministic recovery ID for transport duplicate detection. Enable broker duplicate detection and keep the inbox record throughout recovery. Neither protects effects outside their scope or retention window. Use business idempotency keys and reconcile external effects before proceeding.
+
+### Reconcile interrupted recovery
+
+Review the JSON lines file named for the recovery ID. Each entry includes UTC time, preview, actor, reason and stage. A send acknowledgement does not prove handler success.
+
+- **SendUnknown** means a send might have reached the broker. Further sends are blocked. Check destination, inbox and downstream effects before any manual intervention. Preserve the journal.
+- **Sent** or **CompletionUnknown** means the send was acknowledged. If the same delivery remains, preview and confirm again to finish settlement only. If absent, reconcile with broker and processing records.
+- **Completed** means settlement returned successfully. Further attempts for this delivery are blocked, even if client disposal fails.
+
+If an audit write fails, stop and investigate the last durable entry. Treat corrupt or missing records after storage loss as unknown. Never clear a journal to force a retry.

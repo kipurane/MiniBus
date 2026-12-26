@@ -521,6 +521,8 @@ minibus outbox drain --max-batches 5
 
 `MiniBus.Tooling.Web` exposes read-only API endpoints under `/api/tooling` for inbox, outbox, saga, and message/correlation timeline inspection. See [web access controls](src/MiniBus.Tooling.Web/README.md#configuration) before use. Configure SQL access through `MiniBus:Tooling:Sql:ConnectionString` and optionally `MiniBus:Tooling:Sql:SchemaName`.
 
+For an authorized host action outside the inspection tools, see [single-message dead-letter recovery](src/MiniBus.Tooling.AzureServiceBus/README.md#recover-one-dead-lettered-message).
+
 The web UI lists operational records, shows selected record details, and displays best-effort timelines with unavailable sources called out explicitly. Tooling omits full message bodies, full saga data, and credentials by default. The local reference stack runs under `samples/MiniBus.Samples.AppHost`. [Peek at a dead-letter sample](src/MiniBus.Tooling.Web/README.md#dead-letter-samples) alongside a timeline with an optional server-side Service Bus setting. Browser-based namespace discovery, DLQ resubmission, message replay, arbitrary console log scraping, Azure Monitor/Application Insights querying, and browser-triggered mutating actions remain deferred.
 
 ## Development Workflow
