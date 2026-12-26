@@ -1,5 +1,6 @@
 using Azure.Messaging.ServiceBus;
 using MiniBus.Core.Headers;
+using MiniBus.Core.Recoverability;
 using MiniBus.Tooling.AzureServiceBus;
 using MiniBus.Tooling.Core;
 
@@ -34,6 +35,46 @@ public sealed class LiveBrokerInspectionTests : LiveServiceBusTestBase
 
         await AssertRepeatedPeekAsync(peek, queue, topic: null, cancellationToken);
         await AssertRepeatedPeekAsync(peek, subscription.Subscription, subscription.Topic, cancellationToken);
+    }
+
+    [LiveServiceBusFact]
+    public async Task Resubmit_FailedSubscriptionOnlyDeliversToDedicatedQueue()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var token = deadline.Token;
+        var scope = CreateScope("recovery");
+        var failed = await scope.CreateTopicSubscriptionAsync(token);
+        var healthy = await scope.CreateSubscriptionAsync(failed.Topic, token);
+        var retry = await scope.CreateQueueAsync(requiresDuplicateDetection: true, cancellationToken: token);
+        await using var producer = scope.Client.CreateSender(failed.Topic);
+        await using var first = scope.CreateSubscriptionReceiver(failed);
+        await using var second = scope.CreateSubscriptionReceiver(healthy);
+        await using var destination = scope.CreateQueueReceiver(retry);
+        await producer.SendMessageAsync(new ServiceBusMessage("payload") { MessageId = "original" }, token);
+        var good = await LiveServiceBusWait.ReceiveAsync(second, healthy.Subscription, ObservationTimeout, token);
+        await second.CompleteMessageAsync(good, token);
+        var bad = await LiveServiceBusWait.ReceiveAsync(first, failed.Subscription, ObservationTimeout, token);
+        await first.DeadLetterMessageAsync(bad, cancellationToken: token);
+
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            await using var action = new AzureServiceBusDeadLetterRecovery(
+                LiveServiceBusTestSettings.GetRequiredConnectionString(),
+                new DeadLetterRoute(failed.Subscription, failed.Topic, retry), directory.FullName, () => "test");
+            var preview = Assert.IsType<DeadLetterPreview>(await action.PreviewAsync(token));
+            await action.ResubmitAsync(preview, "test recovery", true, token);
+            var recovered = await LiveServiceBusWait.ReceiveAsync(destination, retry, ObservationTimeout, token);
+            Assert.Equal(preview.RecoveryId, recovered.MessageId);
+            Assert.Equal("original", recovered.ApplicationProperties[MiniBusRecoverabilityHeaderNames.OriginalMessageId]);
+            await destination.CompleteMessageAsync(recovered, token);
+            Assert.Null(await action.PreviewAsync(token));
+            Assert.Null(await second.ReceiveMessageAsync(TimeSpan.FromSeconds(5), token));
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
     }
 
     private static async Task SeedAsync(

@@ -1,0 +1,285 @@
+using System.Text.Json;
+using Azure;
+using Azure.Messaging.ServiceBus;
+using Azure.Messaging.ServiceBus.Administration;
+using MiniBus.Core.Headers;
+using MiniBus.Core.Recoverability;
+using MiniBus.Tooling.Core;
+
+namespace MiniBus.Tooling.AzureServiceBus.Tests;
+
+public sealed class DeadLetterRecoveryTests : IDisposable
+{
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory();
+    private readonly Client _client = new();
+    private readonly Management _management = new();
+    private readonly Clock _clock = new();
+    private string? _actor = "operator";
+
+    public void Dispose() => _directory.Delete(true);
+
+    private IMiniBusDeadLetterRecovery Action(string? topic = null, string? retry = null) =>
+        new AzureServiceBusDeadLetterRecovery(_client, _management, new DeadLetterRoute("billing", topic, retry),
+            _directory.FullName, () => _actor, _clock);
+
+    private string Audit() => File.ReadAllText(Assert.Single(Directory.GetFiles(_directory.FullName)));
+
+    [Fact]
+    public void RecoveryClient_DisablesAutomaticRetries() =>
+        Assert.Equal(0, AzureServiceBusDeadLetterRecovery.ClientOptions().RetryOptions.MaxRetries);
+
+    [Theory]
+    [InlineData("original", "logical", "broker", "original")]
+    [InlineData(null, "logical", "broker", "logical")]
+    [InlineData(" ", "logical", "broker", "logical")]
+    [InlineData(null, " ", "broker", "broker")]
+    [InlineData(null, null, "broker", "broker")]
+    public async Task Resubmit_PreservesInboxKeyAndSendsOnlyToFailedEndpoint(
+        string? original, string? logical, string broker, string expected)
+    {
+        _client.Receiver.Message = Delivery(original, logical, broker);
+        var action = Action("orders", "billing-retry");
+        var preview = Assert.IsType<DeadLetterPreview>(await action.PreviewAsync());
+        Assert.Empty(_client.Sender.Messages);
+        Assert.Equal(0, _client.Receiver.Receives);
+        Assert.Empty(_directory.GetFiles());
+
+        await action.ResubmitAsync(preview, "INC-123", true);
+
+        Assert.Equal(("orders", "billing"), _client.Source);
+        Assert.Equal("billing-retry", _client.Target);
+        var sent = Assert.Single(_client.Sender.Messages);
+        Assert.Equal("private", sent.Body.ToString());
+        Assert.Equal("order", sent.ApplicationProperties[MiniBusHeaderNames.MessageType]);
+        Assert.DoesNotContain("DeadLetterErrorDescription", sent.ApplicationProperties.Keys);
+        Assert.Equal(expected, sent.ApplicationProperties[MiniBusRecoverabilityHeaderNames.OriginalMessageId]);
+        Assert.NotEqual(broker, sent.MessageId);
+        Assert.Equal(preview.RecoveryId, sent.MessageId);
+        Assert.Equal(sent.MessageId, sent.ApplicationProperties[MiniBusHeaderNames.MessageId]);
+        Assert.Equal(1, _client.Receiver.Completed);
+        Assert.Contains("Completed", Audit());
+        Assert.Contains("INC-123", Audit());
+        Assert.Contains("operator", Audit());
+        Assert.DoesNotContain("private", Audit());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => action.ResubmitAsync(preview, "again", true));
+        Assert.Single(_client.Sender.Messages);
+        Assert.Equal(1, _client.Receiver.Completed);
+    }
+
+    [Fact]
+    public async Task Resubmit_RequiresAuthorizationFreshPreviewReasonAndConfirmation()
+    {
+        var action = Action();
+        _actor = null;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => action.PreviewAsync());
+        _actor = "operator";
+        var preview = (await action.PreviewAsync())!;
+        _actor = null;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => action.ResubmitAsync(preview, "fix", true));
+        _actor = "operator";
+        await Assert.ThrowsAsync<ArgumentException>(() => action.ResubmitAsync(preview, " ", true));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => action.ResubmitAsync(preview, "fix", false));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            action.ResubmitAsync(preview with { SequenceNumber = 2 }, "fix", true));
+        _clock.Now = preview.ExpiresAt;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => action.ResubmitAsync(preview, "fix", true));
+        Assert.Equal(0, _client.Receiver.Receives);
+        Assert.Empty(_client.Sender.Messages);
+    }
+
+    [Fact]
+    public async Task Resubmit_RejectsUnsafeRoutesMissingIdentityAndChangedHead()
+    {
+        Assert.Throws<ArgumentException>(() => Action("orders"));
+        Assert.Throws<ArgumentException>(() => Action("orders", "ORDERS"));
+        Assert.Throws<ArgumentException>(() => Action(null, "other"));
+        var action = Action();
+        _client.Receiver.Message = Delivery(null, null, null);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => action.PreviewAsync());
+        _client.Receiver.Message = Delivery(42, "logical", "broker");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => action.PreviewAsync());
+        _client.Receiver.Message = Delivery();
+        var preview = (await action.PreviewAsync())!;
+        _management.Forward = "orders";
+        await Assert.ThrowsAsync<InvalidOperationException>(() => action.ResubmitAsync(preview, "fix", true));
+        Assert.Equal(0, _client.Receiver.Receives);
+        _management.Forward = null;
+        _management.DeadLetterForward = "orders";
+        await Assert.ThrowsAsync<InvalidOperationException>(() => action.ResubmitAsync(preview, "fix", true));
+        Assert.Equal(0, _client.Receiver.Receives);
+        _management.DeadLetterForward = null;
+        _client.Receiver.Message = Delivery(null, null, "different");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => action.ResubmitAsync(preview, "fix", true));
+        Assert.Equal(1, _client.Receiver.Receives);
+        Assert.Empty(_client.Sender.Messages);
+        Assert.Equal(0, _client.Receiver.Completed);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Resubmit_AfterPartialFailureNeverResendsAcrossRestart(bool sendUnknown)
+    {
+        var action = Action();
+        var preview = (await action.PreviewAsync())!;
+        _client.Sender.Fail = sendUnknown;
+        _client.Receiver.Fail = !sendUnknown;
+        await Assert.ThrowsAsync<TimeoutException>(() => action.ResubmitAsync(preview, "repair", true));
+        Assert.Equal("billing", _client.Target);
+        Assert.Single(_client.Sender.Messages);
+        Assert.Contains(sendUnknown ? "SendUnknown" : "CompletionUnknown", Audit());
+        Assert.DoesNotContain("Completed", Audit());
+        Assert.Equal(0, _client.Receiver.Completed);
+
+        _client.Sender.Fail = _client.Receiver.Fail = false;
+        action = Action();
+        preview = (await action.PreviewAsync())!;
+        if (sendUnknown)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => action.ResubmitAsync(preview, "resume", true));
+            Assert.Equal(0, _client.Receiver.Completed);
+        }
+        else
+        {
+            await action.ResubmitAsync(preview, "resume", true);
+            Assert.Equal(1, _client.Receiver.Completed);
+            Assert.Contains("Completed", Audit());
+        }
+        Assert.Single(_client.Sender.Messages);
+    }
+
+    private string[] Stages() => Audit().Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        .Select(line => JsonSerializer.Deserialize<JsonElement>(line).GetProperty("Stage").GetString()!).ToArray();
+
+    [Fact]
+    public async Task Resubmit_SenderDisposalFailureAfterAcknowledgementResumesSettlementOnly()
+    {
+        var action = Action();
+        var preview = (await action.PreviewAsync())!;
+        _client.Sender.FailDisposal = true;
+        await Assert.ThrowsAsync<IOException>(() => action.ResubmitAsync(preview, "repair", true));
+        Assert.Equal(["SendUnknown", "Sent"], Stages());
+        Assert.Single(_client.Sender.Messages);
+        Assert.Equal(0, _client.Receiver.Completed);
+
+        action = Action();
+        preview = (await action.PreviewAsync())!;
+        await action.ResubmitAsync(preview, "resume", true);
+        Assert.Equal(["SendUnknown", "Sent", "CompletionUnknown", "Completed"], Stages());
+        Assert.Single(_client.Sender.Messages);
+        Assert.Equal(1, _client.Receiver.Completed);
+    }
+
+    [Fact]
+    public async Task Resubmit_LockedJournalPreventsConcurrentSend()
+    {
+        var action = Action();
+        var preview = (await action.PreviewAsync())!;
+        var path = Path.Combine(_directory.FullName, preview.RecoveryId + ".jsonl");
+        using var otherWorker = File.Open(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        await Assert.ThrowsAsync<IOException>(() => action.ResubmitAsync(preview, "repair", true));
+        Assert.Empty(_client.Sender.Messages);
+        Assert.Equal(0, _client.Receiver.Completed);
+    }
+
+    private static ServiceBusReceivedMessage Delivery(object? original = null, string? logical = null, string? broker = "id")
+    {
+        var properties = new Dictionary<string, object>
+        {
+            [MiniBusHeaderNames.MessageType] = "order",
+            ["DeadLetterErrorDescription"] = "private"
+        };
+        if (original != null) properties[MiniBusRecoverabilityHeaderNames.OriginalMessageId] = original;
+        if (logical != null) properties[MiniBusHeaderNames.MessageId] = logical;
+        return ServiceBusModelFactory.ServiceBusReceivedMessage(BinaryData.FromString("private"), messageId: broker,
+            sequenceNumber: 1, properties: properties, enqueuedTime: DateTimeOffset.UnixEpoch);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class Management : ServiceBusAdministrationClient
+    {
+        public string? DeadLetterForward { get; set; }
+        public string? Forward { get; set; }
+        public override Task<Response<QueueProperties>> GetQueueAsync(string name, CancellationToken cancellationToken = default)
+            => Task.FromResult(Response.FromValue(ServiceBusModelFactory.QueueProperties(name,
+                lockDuration: TimeSpan.FromSeconds(30), maxSizeInMegabytes: 1024,
+                defaultMessageTimeToLive: TimeSpan.FromDays(1), autoDeleteOnIdle: TimeSpan.FromHours(1),
+                duplicateDetectionHistoryTimeWindow: TimeSpan.FromMinutes(10), maxDeliveryCount: 10,
+                userMetadata: "", forwardTo: Forward, forwardDeadLetteredMessagesTo: DeadLetterForward), null!));
+    }
+
+    private sealed class Client : ServiceBusClient
+    {
+        public override string FullyQualifiedNamespace => "example.servicebus.windows.net";
+        public Receiver Receiver { get; } = new();
+        public Sender Sender { get; } = new();
+        public (string? Topic, string Entity) Source { get; private set; }
+        public string? Target { get; private set; }
+
+        public override ServiceBusReceiver CreateReceiver(string queueName, ServiceBusReceiverOptions options)
+            => CreateReceiver(null!, queueName, options);
+
+        public override ServiceBusReceiver CreateReceiver(string topicName, string subscriptionName, ServiceBusReceiverOptions options)
+        {
+            Assert.Equal(SubQueue.DeadLetter, options.SubQueue);
+            Assert.Equal(ServiceBusReceiveMode.PeekLock, options.ReceiveMode);
+            Source = (topicName, subscriptionName);
+            return Receiver;
+        }
+
+        public override ServiceBusSender CreateSender(string queueOrTopicName)
+        {
+            Target = queueOrTopicName;
+            return Sender;
+        }
+    }
+
+    private sealed class Receiver : ServiceBusReceiver
+    {
+        public ServiceBusReceivedMessage Message { get; set; } = Delivery();
+        public int Receives { get; private set; }
+        public int Completed { get; private set; }
+        public bool Fail { get; set; }
+
+        public override Task<ServiceBusReceivedMessage> PeekMessageAsync(long? fromSequenceNumber = null,
+            CancellationToken cancellationToken = default) => Task.FromResult(Message);
+
+        public override Task<ServiceBusReceivedMessage> ReceiveMessageAsync(TimeSpan? maxWaitTime = null,
+            CancellationToken cancellationToken = default)
+        {
+            Receives++;
+            return Task.FromResult(Message);
+        }
+
+        public override Task CompleteMessageAsync(ServiceBusReceivedMessage message, CancellationToken cancellationToken = default)
+        {
+            if (Fail) throw new TimeoutException();
+            Completed++;
+            return Task.CompletedTask;
+        }
+
+        public override ValueTask DisposeAsync() => default;
+    }
+
+    private sealed class Sender : ServiceBusSender
+    {
+        public bool Fail { get; set; }
+        public bool FailDisposal { get; set; }
+        public List<ServiceBusMessage> Messages { get; } = [];
+
+        public override Task SendMessageAsync(ServiceBusMessage message, CancellationToken cancellationToken = default)
+        {
+            Messages.Add(message);
+            if (Fail) throw new TimeoutException();
+            return Task.CompletedTask;
+        }
+
+        public override ValueTask DisposeAsync() =>
+            FailDisposal ? ValueTask.FromException(new IOException("sender disposal")) : default;
+    }
+}

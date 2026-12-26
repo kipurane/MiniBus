@@ -7,7 +7,7 @@
         <LangVersion>latest</LangVersion>
         <IsPackable>true</IsPackable>
         <Title>MiniBus Azure Service Bus Tooling</Title>
-        <Description>Read-only Azure Service Bus inspection for MiniBus tooling.</Description>
+        <Description>Azure Service Bus inspection and explicit single-message dead-letter recovery for MiniBus tooling.</Description>
         <PackageTags>minibus;tooling;azure;servicebus;diagnostics</PackageTags>
     </PropertyGroup>
 
