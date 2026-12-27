@@ -108,7 +108,7 @@ The generic host checks the final registrations before hosted services start. Bu
 - Include all relevant function classes to compare declarations with literal Service Bus trigger attributes. The check does not expand settings expressions or query the broker. Omit the class list for declarations alone.
 - With a transport route table, declare matching command queues, scheduled destinations and event topics. Receive-only endpoints without delayed retries can omit the table. Delayed retries must target a declared local queue for the contract. Declare a separate retry destination with `RetryQueue<TMessage>`.
 - Durable outbox processing needs one owner. SQL hosted dispatch registers one automatically. For a timer or manual drain, set `endpoint.ExternalOutboxOwner` to its name instead. The check cannot establish whether an external process is running. Direct delivery needs no owner.
-- SQL session factories open a connection and issue zero-row reads against the configured inbox and enabled outbox and saga tables. Apply all SQL scripts in filename order before startup. The check verifies required columns through script 005. It does not inspect indexes, apply migrations or verify data. Custom session factories can implement `IMiniBusSchemaValidator`.
+- SQL session factories open a connection and issue zero-row reads against the configured inbox and enabled outbox and saga tables. Apply all SQL scripts in filename order before startup. The check verifies required columns through script 006. It does not inspect indexes, apply migrations or verify data. Custom session factories can implement `IMiniBusSchemaValidator`.
 
 ### Permanent failures and retry limits
 

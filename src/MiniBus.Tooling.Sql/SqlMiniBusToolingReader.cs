@@ -159,7 +159,7 @@ public sealed class SqlMiniBusToolingReader :
                 CorrelationId
             FROM {_tableNames.Inbox}
             {whereClause}
-            ORDER BY ProcessedUtc DESC, EndpointName DESC, MessageId DESC;
+            ORDER BY ProcessedUtc DESC, EndpointKey DESC, MessageKey DESC;
             """;
 
         var records = new List<MiniBusInboxRecord>();
@@ -615,7 +615,9 @@ public sealed class SqlMiniBusToolingReader :
             AddParameter(command, "@LastMessage", cursor.Message);
             predicates.Add("""
                 (ProcessedUtc < @Time OR (ProcessedUtc = @Time AND
-                    (EndpointName < @LastEndpoint OR (EndpointName = @LastEndpoint AND MessageId < @LastMessage))))
+                    (EndpointKey < CONVERT(varbinary(400), @LastEndpoint)
+                     OR (EndpointKey = CONVERT(varbinary(400), @LastEndpoint)
+                         AND MessageKey < CONVERT(varbinary(400), @LastMessage)))))
                 """);
         }
         else

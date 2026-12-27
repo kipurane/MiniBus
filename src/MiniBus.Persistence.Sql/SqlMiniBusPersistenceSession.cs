@@ -105,7 +105,8 @@ internal sealed partial class SqlMiniBusPersistenceSession : IMiniBusScopedPersi
         command.CommandText = $"""
             SELECT 1
             FROM {_tableNames.Inbox}
-            WHERE EndpointName = @EndpointName AND MessageId = @MessageId;
+            WHERE EndpointKey = CONVERT(varbinary(max), @EndpointName)
+              AND MessageKey = CONVERT(varbinary(max), @MessageId);
             """;
         AddParameter(command, "@EndpointName", message.EndpointName);
         AddParameter(command, "@MessageId", message.MessageId);
@@ -318,9 +319,14 @@ internal sealed partial class SqlMiniBusPersistenceSession : IMiniBusScopedPersi
         DbTransaction transaction,
         CancellationToken cancellationToken)
     {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(message.EndpointName.Length, 200, nameof(message.EndpointName));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(message.MessageId.Length, 200, nameof(message.MessageId));
         await using var command = _connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = $"""
+            IF COL_LENGTH(@InboxTable, N'MessageKey') IS NULL
+                THROW 51006, 'Apply MiniBus SQL migration 006 before reserving inbox keys.', 1;
+
             INSERT INTO {_tableNames.Inbox}
                 (EndpointName, MessageId, ProcessedUtc, HeadersJson, CorrelationId)
             VALUES
@@ -328,6 +334,7 @@ internal sealed partial class SqlMiniBusPersistenceSession : IMiniBusScopedPersi
             """;
         AddParameter(command, "@EndpointName", message.EndpointName);
         AddParameter(command, "@MessageId", message.MessageId);
+        AddParameter(command, "@InboxTable", _tableNames.Inbox);
         AddParameter(command, "@ProcessedUtc", message.ProcessedUtc);
         AddParameter(command, "@HeadersJson", SqlOutboxOperationSerializer.SerializeHeaders(message.Headers));
         AddParameter(
@@ -372,15 +379,24 @@ internal sealed partial class SqlMiniBusPersistenceSession : IMiniBusScopedPersi
         SerializedOutboxOperation operation,
         int sequence)
     {
-        var value = string.Join(
-            "|",
+        string[] fields =
+        [
             inboxMessage.EndpointName,
             inboxMessage.MessageId,
             sequence.ToString(CultureInfo.InvariantCulture),
             operation.OperationKind,
-            operation.MessageType);
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(value));
-        return Convert.ToHexString(hash).ToLowerInvariant();
+            operation.MessageType
+        ];
+
+        // Keep legacy IDs for unambiguous tuples. A separate namespace prevents
+        // new encodings from overlapping any previously generated hex ID.
+        if (fields.Any(field => field.Contains('|')))
+        {
+            var encoded = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(fields);
+            return "v2-" + Convert.ToHexStringLower(SHA256.HashData(encoded));
+        }
+
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('|', fields))));
     }
 
     private static bool IsDuplicateKey(SqlException exception)

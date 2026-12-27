@@ -8,23 +8,23 @@ public static class SqlDeploymentInspector
     // Match key order and uniqueness independently of customer index names.
     private static readonly string[] RequiredKeys =
     [
-        "Inbox:PK:EndpointName,MessageId",
+        "Inbox:PK:EndpointKey,MessageKey",
         "Outbox:PK:Id",
         "Outbox:UX:OutgoingMessageId",
         "Outbox:IX:DispatchedUtc,ClaimedUtc,CreatedUtc",
         "Outbox:IX:EndpointName,IncomingMessageId",
         "Outbox:IX:CorrelationId,CreatedUtc",
         "Sagas:PK:Id",
-        "Sagas:UX:DataType,CorrelationId",
+        "Sagas:UX:DataTypeKey,CorrelationKey",
         "Sagas:IX:IsCompleted,CompletedUtc"
     ];
 
     private static readonly Dictionary<string, string> RequiredColumns = new()
     {
-        ["Inbox"] = "EndpointName MessageId ProcessedUtc HeadersJson CorrelationId",
+        ["Inbox"] = "EndpointKey MessageKey EndpointName MessageId ProcessedUtc HeadersJson CorrelationId",
         ["Outbox"] = "Id OutgoingMessageId EndpointName IncomingMessageId OperationKind MessageType Body HeadersJson " +
             "CorrelationId DueTime CreatedUtc ClaimedUtc DispatchedUtc AttemptCount LastError NextAttemptUtc QuarantinedUtc",
-        ["Sagas"] = "Id DataType CorrelationId Data IsCompleted CreatedUtc UpdatedUtc CompletedUtc Version"
+        ["Sagas"] = "DataTypeKey CorrelationKey Id DataType CorrelationId Data IsCompleted CreatedUtc UpdatedUtc CompletedUtc Version"
     };
 
     public static async Task<IReadOnlyList<DeploymentCheck>> ReadAsync(string connectionString, string schema,
@@ -93,7 +93,7 @@ public static class SqlDeploymentInspector
 
             var tables = new SqlToolingTableNames(new MiniBusSqlToolingOptions { SchemaName = schema });
             command.CommandText = $"""
-                SELECT DISTINCT EndpointName COLLATE Latin1_General_100_BIN2
+                SELECT DISTINCT EndpointName COLLATE Latin1_General_100_BIN2, DATALENGTH(EndpointName)
                 FROM {tables.Outbox} WHERE DispatchedUtc IS NULL
                 """;
             await using var pending = await command.ExecuteReaderAsync(token).ConfigureAwait(false);

@@ -8,7 +8,7 @@ The bounded outbox drain action wraps the existing `SqlMiniBusOutboxDispatcher` 
 
 ## Outbox recovery
 
-Apply the SQL scripts through `005-outbox-retries.sql` before using outbox or timeline queries. Status filters run before the row limit. Each query uses SQL Server UTC time.
+Apply the SQL scripts through `006-exact-keys.sql` before using outbox or timeline queries. Restart inbox pagination after upgrading. Tied timestamps now use the exact binary endpoint and message keys for ordering and continuation. Status filters run before the row limit. Each query uses SQL Server UTC time.
 
 | Status | Meaning |
 | --- | --- |

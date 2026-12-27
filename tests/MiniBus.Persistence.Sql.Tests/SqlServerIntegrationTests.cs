@@ -110,7 +110,7 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         await database.ExecuteNonQueryAsync($"ALTER TABLE {database.OutboxTableName} DROP COLUMN NextAttemptUtc, QuarantinedUtc;");
         await factory.ValidateSchemaAsync(outbox: false, sagas: true);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => factory.ValidateSchemaAsync(true, true));
-        Assert.Contains("005-outbox-retries.sql", error.Message);
+        Assert.Contains("006-exact-keys.sql", error.Message);
         await Assert.ThrowsAsync<InvalidOperationException>(() => factory.ValidateSchemaAsync(true, true));
         await database.ApplySchemaAsync();
         await factory.ValidateSchemaAsync(true, true);
@@ -147,6 +147,170 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         var transport = new RecordingOutboxDispatcher();
         Assert.Equal(1, await database.CreateOutboxDispatcher(transport).DispatchPendingAsync());
         Assert.Equal(13, Assert.Single(transport.DispatchedSnapshot).AttemptCount);
+    }
+
+    [SqlServerFact]
+    public async Task ExactKeys_UpgradePreservesRowsAndSeparatesSimilarIdentities()
+    {
+        foreach (var collation in new[] { "Latin1_General_100_CI_AI", "Latin1_General_100_CS_AS" })
+        {
+            await using var db = await _fixture.CreateDatabaseAsync(o => o.DispatcherEndpointName = "Cafe", schema005Collation: collation);
+            await db.ExecuteNonQueryAsync($"""
+                INSERT {db.InboxTableName} (EndpointName, MessageId, ProcessedUtc, HeadersJson)
+                VALUES ('Billing', 'old', SYSUTCDATETIME(), N'null');
+                """);
+            var sagas = db.CreateSagaPersistence();
+            var old = CreateSagaData("old");
+            await using (var connection = db.CreateConnection())
+            {
+                await connection.OpenAsync();
+                await using var seed = connection.CreateCommand();
+                seed.CommandText = $"""
+                    INSERT {db.SagaTableName} (Id, DataType, CorrelationId, Data, CreatedUtc, UpdatedUtc)
+                    VALUES (@id, @type, 'old', @body, SYSUTCDATETIME(), SYSUTCDATETIME());
+                    """;
+                seed.Parameters.AddWithValue("@id", old.Id);
+                seed.Parameters.AddWithValue("@type", typeof(TestSagaData).AssemblyQualifiedName);
+                seed.Parameters.AddWithValue("@body", JsonSerializer.SerializeToUtf8Bytes(old));
+                await seed.ExecuteNonQueryAsync();
+            }
+            var unready = await Assert.ThrowsAsync<SagaPersistenceException>(() => sagas.CreateAsync(CreateSagaData("OLD")));
+            Assert.Equal(51006, Assert.IsType<SqlException>(unready.InnerException).Number);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => db.CreateSessionFactory().ValidateSchemaAsync(true, true));
+            await using (var legacy = await db.CreateSessionAsync())
+            {
+                var error = await Assert.ThrowsAsync<SqlException>(() => legacy.TryBeginAsync(db.CreateInboxMessage("OLD")));
+                Assert.Equal(51006, error.Number);
+            }
+            await using var reader = await db.CreateSessionAsync();
+            for (var pass = 0; pass < 2; pass++)
+            {
+                await db.ApplySchemaAsync();
+                await db.CreateSessionFactory().ValidateSchemaAsync(true, true);
+                Assert.True(await reader.IsProcessedAsync(db.CreateInboxMessage("old")));
+                Assert.Equal(old.Id, (await sagas.LoadAsync<TestSagaData>("old"))!.Data.Id);
+            }
+
+            await db.ExecuteNonQueryAsync($"UPDATE {db.SagaTableName} SET DataType = LOWER(DataType);");
+            Assert.Null(await sagas.LoadAsync<TestSagaData>("old"));
+            await sagas.CreateAsync(CreateSagaData("old"));
+            Assert.NotEqual(old.Id, (await sagas.LoadAsync<TestSagaData>("old"))!.Data.Id);
+
+            string[] keys = ["Cafe", "cafe", "Café", "Cafe "];
+            foreach (var key in keys)
+            {
+                foreach (var input in new[] { db.CreateInboxMessage(key), db.CreateInboxMessage("same") with { EndpointName = key } })
+                {
+                    Assert.False(await reader.IsProcessedAsync(input));
+                    await using var session = await db.CreateSessionAsync();
+                    Assert.True(await session.TryBeginAsync(input));
+                    await session.CommitAsync(input, [CreateOutboxOperation()]);
+                    Assert.True(await reader.IsProcessedAsync(input));
+                    await using var duplicate = await db.CreateSessionAsync();
+                    Assert.False(await duplicate.TryBeginAsync(input));
+                }
+
+                Assert.Null(await sagas.LoadAsync<TestSagaData>(key));
+                await sagas.CreateAsync(CreateSagaData(key));
+                var loaded = await sagas.LoadAsync<TestSagaData>(key);
+                Assert.Equal(key, loaded!.Data.CorrelationId);
+                loaded.Data.Status = key;
+                await sagas.SaveAsync(loaded.Data, loaded.Version);
+                await Assert.ThrowsAsync<SagaPersistenceException>(() => sagas.CreateAsync(CreateSagaData(key)));
+            }
+            var neighbor = await sagas.LoadAsync<TestSagaData>("Cafe ");
+            var stale = await Assert.ThrowsAsync<SagaPersistenceException>(() =>
+                sagas.SaveAsync(CreateSagaData("Cafe"), neighbor!.Version));
+            Assert.Contains("stale version", stale.Message);
+            var missing = await Assert.ThrowsAsync<SagaPersistenceException>(() =>
+                sagas.CompleteAsync(CreateSagaData("Cafe  "), neighbor!.Version));
+            Assert.Contains("does not exist", missing.Message);
+            foreach (var key in keys)
+            {
+                var current = await sagas.LoadAsync<TestSagaData>(key);
+                Assert.Equal(key, current!.Data.Status);
+                Assert.False(current.Data.IsCompleted);
+            }
+            var claimed = Assert.Single(await db.CreateOutboxStore().ClaimPendingAsync(20));
+            Assert.Equal("Cafe", await db.QueryScalarAsync<string>($"SELECT EndpointName FROM {db.OutboxTableName} WHERE Id = @Id", claimed.Id));
+        }
+    }
+
+    [SqlServerFact]
+    public async Task ExactKeys_RejectsTruncationAndProtectsOnlyTheMatchingReservation()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync(o => o.InboxRetention = TimeSpan.FromDays(1));
+        var key = new string('a', 200);
+        var sagas = db.CreateSagaPersistence();
+        await sagas.CreateAsync(CreateSagaData(key));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => sagas.LoadAsync<TestSagaData>(key + "x"));
+        await using var reader = await db.CreateSessionAsync();
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => reader.TryBeginAsync(db.CreateInboxMessage(key + " ")));
+
+        foreach (var id in new[] { "hold", "hold " })
+        {
+            await using var session = await db.CreateSessionAsync();
+            var input = db.CreateInboxMessage(id) with { ProcessedUtc = DateTimeOffset.UtcNow.AddDays(-2) };
+            await session.CommitAsync(input, id == "hold" ? [CreateOutboxOperation()] : []);
+        }
+        Assert.Equal(1, await db.CreateOutboxStore().CleanupAsync());
+        Assert.True(await reader.IsProcessedAsync(db.CreateInboxMessage("hold")));
+        Assert.False(await reader.IsProcessedAsync(db.CreateInboxMessage("hold ")));
+    }
+
+    [SqlServerFact]
+    public async Task HandlerIds_DisambiguatePipesAndPreserveStoredAndOrdinaryIds()
+    {
+        (string First, string Second)? previous = null;
+        for (var run = 0; run < 2; run++)
+        {
+            await using var db = await _fixture.CreateDatabaseAsync(schema005Collation: "Latin1_General_100_CI_AS");
+            await using var connection = db.CreateConnection();
+            await connection.OpenAsync();
+            await using var seed = connection.CreateCommand();
+            seed.CommandText = $"""
+                INSERT INTO {db.OutboxTableName}
+                    (Id, OutgoingMessageId, EndpointName, IncomingMessageId, OperationKind,
+                     MessageType, Body, HeadersJson, CreatedUtc)
+                VALUES (NEWID(), 'legacy', 'Billing', 'old|input', 'Send', @type, 0x7B7D, @headers, SYSUTCDATETIME())
+                """;
+            seed.Parameters.AddWithValue("@type", typeof(TestCommand).AssemblyQualifiedName);
+            seed.Parameters.AddWithValue("@headers", "{}");
+            await seed.ExecuteNonQueryAsync();
+            await db.ApplySchemaAsync();
+
+            async Task<string> Commit(string endpoint, string id)
+            {
+                await using var session = await db.CreateSessionAsync();
+                await session.CommitAsync(db.CreateInboxMessage(id) with { EndpointName = endpoint }, [CreateOutboxOperation()]);
+                await using var query = connection.CreateCommand();
+                query.CommandText = $"SELECT OutgoingMessageId FROM {db.OutboxTableName} WHERE IncomingMessageId = @Id";
+                query.Parameters.AddWithValue("@Id", id);
+                return Assert.IsType<string>(await query.ExecuteScalarAsync());
+            }
+
+            var first = await Commit("Billing", "EU|123");
+            var second = await Commit("Billing|EU", "123");
+            Assert.NotEqual(first, second);
+            Assert.StartsWith("v2-", first);
+            Assert.StartsWith("v2-", second);
+            if (previous.HasValue)
+            {
+                Assert.Equal(previous.Value, (first, second));
+            }
+            previous = (first, second);
+            var ordinary = await Commit("Billing", "ordinary");
+            var text = $"Billing|ordinary|0|Send|{typeof(TestCommand).AssemblyQualifiedName}";
+            Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(text))), ordinary);
+
+            var store = db.CreateOutboxStore();
+            var rows = await store.ClaimPendingAsync(10);
+            Assert.Equal(new[] { first, second, ordinary, "legacy" }.Order(), rows.Select(r => r.OutgoingMessageId).Order());
+            await db.ExecuteNonQueryAsync($"UPDATE {db.OutboxTableName} SET ClaimedUtc = DATEADD(day, -1, SYSUTCDATETIME());");
+            var replay = await store.ClaimPendingAsync(10);
+            Assert.Equal(rows.Select(r => r.OutgoingMessageId).Order(), replay.Select(r => r.OutgoingMessageId).Order());
+        }
     }
 
     [SqlServerFact]
@@ -2061,7 +2225,7 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         }
 
         internal async Task<SqlServerTestDatabase> CreateDatabaseAsync(
-            Action<MiniBusSqlPersistenceOptions>? configureOptions = null)
+            Action<MiniBusSqlPersistenceOptions>? configureOptions = null, string? schema005Collation = null)
         {
             if (_startupException is not null)
             {
@@ -2086,7 +2250,7 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
                 connectionString,
                 $"MiniBusTest_{Guid.NewGuid():N}",
                 configureOptions);
-            await database.ApplySchemaAsync();
+            await database.ApplySchemaAsync(schema005Collation);
             return database;
         }
     }
@@ -2317,7 +2481,7 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
             }
         }
 
-        public async Task ApplySchemaAsync()
+        public async Task ApplySchemaAsync(string? schema005Collation = null)
         {
             var schemaDirectory = Path.GetFullPath(
                 "../../../../../src/MiniBus.Persistence.Sql/Schema",
@@ -2335,6 +2499,11 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
 
             foreach (var scriptPath in scriptPaths.Order(StringComparer.Ordinal))
             {
+                if (schema005Collation is not null && string.CompareOrdinal(Path.GetFileName(scriptPath)[..3], "005") > 0)
+                {
+                    continue;
+                }
+
                 var script = File.ReadAllText(scriptPath);
                 script = script
                     .Replace("SCHEMA_ID(N'MiniBus')", $"SCHEMA_ID(N'{SchemaName}')", StringComparison.Ordinal)
@@ -2345,6 +2514,11 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
                     .Replace("N'MiniBus'", $"N'{SchemaName}'", StringComparison.Ordinal)
                     .Replace("MiniBus.", $"{SchemaName}.", StringComparison.Ordinal);
 
+                if (schema005Collation is not null)
+                {
+                    script = script.Replace("nvarchar(200) NOT NULL", $"nvarchar(200) COLLATE {schema005Collation} NOT NULL")
+                        .Replace("nvarchar(1024) NOT NULL", $"nvarchar(1024) COLLATE {schema005Collation} NOT NULL");
+                }
                 await ExecuteNonQueryAsync(script);
             }
         }

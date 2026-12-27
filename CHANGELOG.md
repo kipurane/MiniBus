@@ -10,13 +10,15 @@ All notable MiniBus package changes should be recorded here before release.
 
 ### Breaking Changes
 
+- Stop SQL processors, writers and dispatchers, back up the database and [apply all scripts through 006](src/MiniBus.Persistence.Sql/README.md#setup). Inbox and saga keys now distinguish case, accents and trailing spaces. New handler operations with pipe-containing identity fields use [versioned outgoing IDs](src/MiniBus.Persistence.Sql/README.md#identity-constraints). Pending rows retain their IDs.
+
 - [Permanent failures](src/MiniBus.AzureFunctions/README.md#permanent-failures-and-retry-limits) now bypass retries. Check identity mappings, retry counters and claim-check metadata before upgrading. Committed duplicates still skip processing. Review the [sensitive headers](src/MiniBus.AzureFunctions/README.md#sensitive-data) excluded by default from new operations, audit and inbox snapshots. Shared immediate retry budgets and exception redaction are opt-in.
 
 - Functions registration and processor construction reject `EnableInbox = false` with `EnableOutbox = true`. Keep both enabled for durable delivery. Disabling both now bypasses the processing session, including its shared saga transaction. See [persistence settings](src/MiniBus.AzureFunctions/README.md#sql-inbox-and-outbox-persistence).
 
 - SQL outbox stores and direct callers must replace `MarkDispatchedAsync` and `MarkFailedAsync` with `TryMarkDispatchedAsync` and `TryMarkFailedAsync`. Pass the claimed operation's `AttemptCount` after its ID. A `false` result means the claim is no longer current. Stop older workers before upgrading. Dispatcher entry points are unchanged. See [claim ownership](src/MiniBus.Persistence.Sql/README.md#claim-ownership).
 
-- Stop old SQL outbox dispatchers and apply all schema scripts through `005-outbox-retries.sql` before deploying new workers. Failed operations now retry with per-row backoff and enter quarantine on a recorded failure at the attempt limit. Configure `OutboxInitialRetryDelay` and `OutboxMaxAttempts` and [monitor quarantined rows](src/MiniBus.Persistence.Sql/README.md#retries-and-quarantine).
+- Script `005-outbox-retries.sql` adds retry scheduling and quarantine. Failed operations now retry with per-row backoff and enter quarantine on a recorded failure at the attempt limit. Configure `OutboxInitialRetryDelay` and `OutboxMaxAttempts` and [monitor quarantined rows](src/MiniBus.Persistence.Sql/README.md#retries-and-quarantine).
 
 - `MiniBusProcessor` now requires a provider that supports `IServiceScopeFactory` when constructed directly. The standard Functions registration already supplies one. Scoped services are shared only within a processing attempt and disposed asynchronously before the next retry or return.
 

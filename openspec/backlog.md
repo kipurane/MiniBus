@@ -8,6 +8,21 @@ Track active and completed work here as OpenSpec changes are proposed, implement
 
 Build on the [production reliability fixes](#production-reliability) by tackling [production tooling](#production-tooling) in the order below before extending the framework. The [architecture review](../docs/architecture-review.md) records the code paths, local reproductions, comparison with NServiceBus and MassTransit, and measurements behind these TODOs. Unchecked items are proposals for future work.
 
+### Architecture review follow-ups
+
+The [review of d3b92a0](../docs/architecture-review.md#architecture-follow-ups) identified five items. The SQL changes address the two high-priority risks. The medium-priority IDs remain proposals.
+
+#### High priority
+
+- [x] **Align SQL identity comparisons** [Verification](changes/align-sql-identity-comparisons/tasks.md#verification) (`align-sql-identity-comparisons`). Define equality for endpoint names, inbox IDs and saga keys across schema constraints, lookups and dispatcher filters. Plan upgrades for existing databases. Test case, accents, trailing spaces and exact duplicates on case-sensitive and case-insensitive SQL databases. Verify handler invocation and saga selection.
+- [x] **Encode outgoing identity fields unambiguously** [Verification](changes/disambiguate-outbox-identities/tasks.md#verification) (`disambiguate-outbox-identities`). Replace delimiter joining for handler-generated IDs. Test distinct field tuples containing pipes, stable IDs on replay and upgrades with pending rows. Preserve stored IDs and document compatibility for reprocessing older inputs.
+
+#### Medium priority
+
+- [ ] **Recover interrupted showcase submissions** (`recover-showcase-submissions`). Make order creation and the intent to send durable together. Evaluate the SQL producer outbox. Exercise failure before send, lost acknowledgement and restart. Show unresolved submissions and let the presenter continue safely without duplicating an invoice.
+- [ ] **Expose dead-letter recovery status** (`expose-dead-letter-recovery-status`). Provide an authorized, read-only status query in tooling. Move journal parsing out of the showcase. Test missing, unreadable, uncertain, acknowledged and completed records after restart. Keep settlement evidence separate from reservation evidence.
+- [ ] **Evaluate host-independent processing** (`evaluate-host-independent-processing`). When a second host is proposed, map what it shares with the Functions pipeline. Record whether extraction is warranted. Verify equivalent retry scopes, duplicate handling, commit order and settlement behavior before moving orchestration. Keep Azure SDK types out of Core.
+
 ### Production tooling
 
 Use the [shared tooling core](#tooling-and-local-operations) for consistent CLI and web results. The names below are proposed OpenSpec change IDs. Keep inspection read-only and expose recovery through separate, explicitly authorized actions.

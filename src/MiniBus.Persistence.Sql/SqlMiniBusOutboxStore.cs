@@ -253,6 +253,8 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
               AND NOT EXISTS (
                   SELECT 1 FROM {_tableNames.Outbox} AS o
                   WHERE o.EndpointName = i.EndpointName AND o.IncomingMessageId = i.MessageId
+                    AND CONVERT(varbinary(400), o.EndpointName) = i.EndpointKey
+                    AND CONVERT(varbinary(400), o.IncomingMessageId) = i.MessageKey
                     AND (o.DispatchedUtc IS NULL OR o.DueTime > @Now))
             """).ConfigureAwait(false);
         var dispatched = await CountOrDeleteAsync("o", dispatchedCutoff, $"""

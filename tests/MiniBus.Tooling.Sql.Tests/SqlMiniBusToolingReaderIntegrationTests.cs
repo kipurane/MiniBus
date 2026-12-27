@@ -71,6 +71,29 @@ public sealed class SqlMiniBusToolingReaderIntegrationTests :
     }
 
     [SqlServerFact]
+    public async Task ExactKeys_InboxCursorVisitsEachPaddedKeyOnce()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        var time = DateTimeOffset.UtcNow;
+        var expected = new[] { ("Billing ", "hold"), ("Billing", "hold "), ("Billing", "hold") };
+        foreach (var (endpoint, message) in expected)
+        {
+            await db.InsertInboxAsync(endpoint, message, "order", time);
+        }
+
+        var reader = db.CreateReader();
+        var filter = new MiniBusToolingQueryFilter { Limit = 1 };
+        foreach (var pair in expected)
+        {
+            var page = await reader.ListAsync(filter);
+            var row = Assert.Single(page.Records);
+            Assert.Equal(pair, (row.EndpointName, row.MessageId));
+            Assert.Equal(pair != expected[^1], page.NextCursor is not null);
+            filter = filter with { Cursor = page.NextCursor };
+        }
+    }
+
+    [SqlServerFact]
     public async Task Lists_SeekPastTiesAndReapplyFilters()
     {
         await using var db = await _fixture.CreateDatabaseAsync();
@@ -126,8 +149,10 @@ public sealed class SqlMiniBusToolingReaderIntegrationTests :
         Assert.Equal(4, healthy.Count);
         Assert.All(healthy, c => Assert.Equal("pass", c.Status));
 
-        await db.InsertOutboxAsync("billing", "in", "case", "Send", "Invoice", "order", null, null);
+        await db.InsertOutboxAsync("Billing ", "in", "space", "Send", "Invoice", "order", null, null);
         Assert.Equal("sql.orphans", Assert.Single(await Inspect(), c => c.Status == "fail").Check);
+        await db.InsertOutboxAsync("billing", "in", "case", "Send", "Invoice", "order", null, null);
+        Assert.Contains("2 undeclared", Assert.Single(await Inspect(), c => c.Status == "fail").Detail);
         await db.ExecuteNonQueryAsync($"""
             ALTER TABLE [{db.SchemaName}].Outbox DROP COLUMN NextAttemptUtc;
             ALTER INDEX IX_MiniBus_Outbox_Pending ON [{db.SchemaName}].Outbox DISABLE;
