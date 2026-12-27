@@ -125,7 +125,7 @@ public sealed class AspireLocalOrchestrationTests
 
         var offendingFiles = projectFiles
             .Where(path => !Path.GetRelativePath(RepositoryRoot, path).Equals(
-                "samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj",
+                Path.Combine("samples", "MiniBus.Samples.AppHost", "MiniBus.Samples.AppHost.csproj"),
                 StringComparison.Ordinal))
             .Where(path => Regex.IsMatch(File.ReadAllText(path), @"<PackageReference\s+Include=""Aspire\.", RegexOptions.CultureInvariant))
             .Select(path => Path.GetRelativePath(RepositoryRoot, path))
