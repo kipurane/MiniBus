@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 
 namespace MiniBus.Core.Sagas;
@@ -58,15 +59,15 @@ public sealed class SagaRegistry
             return exactMatches;
         }
 
-        return state.DefinitionsByMessageType
-            .Where(entry => entry.Key.IsAssignableFrom(messageType))
-            .SelectMany(entry => entry.Value)
-            .Distinct()
-            .ToImmutableArray();
+        return state.GetFallbackMatches(messageType);
     }
 
     private sealed class SagaRegistryState
     {
+        private const int FallbackCapacity = 64;
+        private readonly ConcurrentDictionary<Type, IReadOnlyList<SagaDefinition>> _fallbacks =
+            new(concurrencyLevel: 1, capacity: FallbackCapacity);
+
         public static SagaRegistryState Empty { get; } = new(
             ImmutableArray<SagaDefinition>.Empty,
             new Dictionary<Type, ImmutableArray<SagaDefinition>>());
@@ -82,5 +83,44 @@ public sealed class SagaRegistry
         public ImmutableArray<SagaDefinition> Definitions { get; }
 
         public Dictionary<Type, ImmutableArray<SagaDefinition>> DefinitionsByMessageType { get; }
+
+        public IReadOnlyList<SagaDefinition> GetFallbackMatches(Type messageType)
+        {
+            if (Definitions.IsEmpty)
+            {
+                return ImmutableArray<SagaDefinition>.Empty;
+            }
+
+            if (_fallbacks.TryGetValue(messageType, out var cached))
+            {
+                return cached;
+            }
+
+            var matches = FindAssignableDefinitions(messageType);
+
+            // Serialize admission and eviction together while keeping warm reads lock-free.
+            lock (_fallbacks)
+            {
+                if (_fallbacks.TryGetValue(messageType, out cached))
+                {
+                    return cached;
+                }
+
+                if (_fallbacks.Count >= FallbackCapacity)
+                {
+                    _fallbacks.Clear();
+                }
+
+                _fallbacks[messageType] = matches;
+                return matches;
+            }
+        }
+
+        private IReadOnlyList<SagaDefinition> FindAssignableDefinitions(Type messageType) =>
+            DefinitionsByMessageType
+                .Where(entry => entry.Key.IsAssignableFrom(messageType))
+                .SelectMany(entry => entry.Value)
+                .Distinct()
+                .ToImmutableArray();
     }
 }
