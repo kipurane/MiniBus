@@ -38,7 +38,7 @@ Exercise incident scenarios across these changes. Stop a dispatcher, interrupt S
 
 #### First-class Windows development support
 
-- [ ] **Run Windows CI on pull requests.** Add a `windows-latest` job to [pull request checks](../.github/workflows/verify.yml) that restores and builds the solution and runs the infrastructure-free unit tests. [Record a passing Windows run](changes/run-windows-pr-checks/tasks.md#verification).
+- [x] **Run Windows CI on pull requests.** The `windows-latest` job in [pull request checks](../.github/workflows/verify.yml) restores and builds the solution and runs the infrastructure-free unit tests. [Verification](changes/run-windows-pr-checks/tasks.md#verification).
 
 #### Completed verification improvements
 
