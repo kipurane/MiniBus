@@ -44,6 +44,8 @@ Exercise incident scenarios across these changes. Stop a dispatcher, interrupt S
 
 - [x] **Run Windows CI on pull requests.** The `windows-latest` job in [pull request checks](../.github/workflows/verify.yml) restores and builds the solution and runs the infrastructure-free unit tests. [Verification](changes/run-windows-pr-checks/tasks.md#verification).
 
+- [ ] **Support native Windows verification.** Make the [shared Python runner](../eng/verify.py) work without Bash or Unix-only process APIs across all verification stages. Test paths containing spaces, failure propagation, cancellation and child process cleanup on Windows. [Verification](changes/support-native-windows-verification/tasks.md#verification).
+
 #### Completed verification improvements
 
 The six planned verification improvements and [verification follow-ups](#verification-follow-ups) are complete. [Endpoint configuration validation at startup](#developer-experience) is also complete.
