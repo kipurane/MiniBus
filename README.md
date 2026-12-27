@@ -242,7 +242,7 @@ From the repository root, run `python3 eng/verify.py quick` for the solution and
 | Mode | Checks |
 | --- | --- |
 | `preflight` | [Report prerequisites](#run-local-integration-tests) without starting services. A completed report can show blockers and exit zero. |
-| `quick` | Restore, build, run offline tests and build the client. Select `quick solution` or `quick client` for one job. |
+| `quick` | Restore, build, run offline tests and build the client. Select `quick solution`, `quick dotnet` or `quick client` for one job. |
 | `integration` | Require SQL Server, Azurite and emulator tests. Add [`--isolated`](#isolated-runs) alongside running consumers or `--solution` for the entire solution. Both flags can be combined. |
 | `aspire` | Run the [isolated Billing and Inventory workflow](samples/MiniBus.Samples.AppHost/README.md#automated-verification). |
 | `release` | Verify clean and incremental packages, consumers and published assets. |
@@ -256,13 +256,15 @@ Set `MINIBUS_VERIFICATION_REPORT` to collect [verification reports](#verificatio
 
 ### Pull request checks
 
-The [verification workflow](.github/workflows/verify.yml) runs three independent jobs on pull requests, merge groups, pushes to `main` and manual dispatch. No job needs service credentials, a container runtime or license acceptance.
+The [verification workflow](.github/workflows/verify.yml) runs four independent jobs on pull requests, merge groups, pushes to `main` and manual dispatch. No job needs service credentials, a container runtime or license acceptance.
 
 Run `python3 eng/verify.py quick solution` for restore, build, Python runner checks and serial .NET tests with the offline filter.
 
 The filter excludes the local service fixtures in [the integration runner](eng/run-integration.py) and the `LiveAzureServiceBus` category. Unit and direct delivery tests in the same projects still run. Register new local service fixtures in `SUITES` to keep the infrastructure-free and integration runs in sync.
 
-On its clean worker, CI adds `--check-emulator-skips` after `quick solution`. This [offline check](tests/MiniBus.AcceptanceTests/README.md#running-without-the-emulator) requires port 5672 to be unavailable.
+On Windows, run `python eng/verify.py quick dotnet` in PowerShell with Python 3.12 and the .NET 10 SDK. The Windows job restores and builds the solution and runs the same serial offline .NET tests. The Python runner tests and client build run on Ubuntu.
+
+On its clean Ubuntu worker, CI adds `--check-emulator-skips` after `quick solution`. This [offline check](tests/MiniBus.AcceptanceTests/README.md#running-without-the-emulator) requires port 5672 to be unavailable.
 
 Run `python3 eng/verify.py quick client` for the locked npm install, React DOM tests, TypeScript check and Vite build in `src/MiniBus.Tooling.Web/ClientApp`. The bundle goes to `../wwwroot` relative to the client.
 

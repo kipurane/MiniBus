@@ -115,6 +115,36 @@ class VerificationTests(unittest.TestCase):
             self.assertEqual(env["MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS"], "false")
             self.assertNotIn("MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING", env)
 
+    def test_dotnet_only_runs_serial_offline_solution(self):
+        verify.main(["quick", "dotnet"])
+        self.assertEqual(self.commands(), [
+            ("dotnet", "restore", "MiniBus.sln"),
+            ("dotnet", "build", "MiniBus.sln", "--no-restore"),
+            (verify.PYTHON, "eng/run-integration.py", "--offline-filter"),
+            ("dotnet", "test", "MiniBus.sln", "--no-build", "-m:1", "--filter", "offline filter",
+             "--", "RunConfiguration.TreatNoTestsAsError=true"),
+        ])
+        for call in self.run.call_args_list:
+            self.assertTrue(call.kwargs["check"])
+            self.assertEqual(call.kwargs["env"]["MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS"], "false")
+            self.assertNotIn("MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING", call.kwargs["env"])
+        self.stage.assert_not_called()
+
+    def test_dotnet_stops_at_failed_command_or_empty_selection(self):
+        for index in range(4):
+            with self.subTest(index=index):
+                self.run.reset_mock()
+                self.run.side_effect = [self.run.return_value] * index + [subprocess.CalledProcessError(17, "step")]
+                with self.assertRaises(subprocess.CalledProcessError) as failure:
+                    verify.main(["quick", "dotnet"])
+                self.assertEqual(failure.exception.returncode, 17)
+                self.assertEqual(self.run.call_count, index + 1)
+        self.run.side_effect = None
+        self.run.return_value.stdout = " "
+        with self.assertRaisesRegex(SystemExit, "offline test filter"):
+            verify.main(["quick", "dotnet"])
+        self.assertEqual(self.commands()[-1][-1], "--offline-filter")
+
     def test_ci_selections(self):
         verify.main(["quick", "client"])
         self.assertEqual(self.commands(), [("npm", "ci"), ("npm", "test"), ("npm", "run", "build")])
@@ -159,7 +189,8 @@ class VerificationTests(unittest.TestCase):
         self.assertFalse(Path(commands[-1][2]).parent.exists())
 
     def test_rejects_conflicting_options_before_execution(self):
-        for args in (["quick", "client", "--check-emulator-skips"], ["audit", "npm", "--expected-rid", "x"],
+        for args in (["quick", "dotnet", "--check-emulator-skips"],
+                     ["quick", "client", "--check-emulator-skips"], ["audit", "npm", "--expected-rid", "x"],
                      ["full", "--live"]):
             with self.assertRaises(SystemExit) as failure:
                 verify.main(args)

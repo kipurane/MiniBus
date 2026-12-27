@@ -36,6 +36,12 @@ Exercise incident scenarios across these changes. Stop a dispatcher, interrupt S
 
 ### Development and verification improvements
 
+#### First-class Windows development support
+
+- [ ] **Run Windows CI on pull requests.** Add a `windows-latest` job to [pull request checks](../.github/workflows/verify.yml) that restores and builds the solution and runs the infrastructure-free unit tests. [Record a passing Windows run](changes/run-windows-pr-checks/tasks.md#verification).
+
+#### Completed verification improvements
+
 The six planned verification improvements and [verification follow-ups](#verification-follow-ups) are complete. [Endpoint configuration validation at startup](#developer-experience) is also complete.
 
 - [x] Add report-only [`./eng/test-integration.sh --preflight`](../README.md#run-local-integration-tests). [Verification](changes/integration-preflight/tasks.md#verification) covers tool and runtime checks, service readiness, port ownership, integration and Aspire predictions, recovery guidance and credential suppression.
