@@ -2,6 +2,8 @@
 
 import io
 import os
+import subprocess
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -53,6 +55,50 @@ class AspireTests(unittest.TestCase):
         self.assertIn("active saga", missing())
         inbox.clear()
         self.assertIn("Billing inbox", missing())
+
+    def test_showcase_ignores_external_targets_and_requires_all_probes(self):
+        ports = dict.fromkeys([*aspire.INFRA.values(), *aspire.EXTRA, "Showcase"], 32001)
+        with patch.dict(os.environ, ShowcaseSql="external", ShowcaseDirectory="external", Ports__Showcase="1"):
+            env = aspire.environment("private", ports)
+        for key in ("ShowcaseSql", "ShowcaseDirectory", "Ports__Showcase"):
+            self.assertNotIn(key, env)
+
+        def check_startup(process, stage, pending, seconds):
+            self.assertEqual(pending(), ["showcase SQL, broker management, DLQ and journal"])
+            raise SystemExit("blocked")
+
+        with patch.object(aspire, "wait_for", side_effect=check_startup), \
+             patch.object(aspire, "request", side_effect=lambda port, path="/": None if path == "/ready" else True), \
+             patch.object(aspire, "records", return_value=[[], [], []]), \
+             patch.dict(aspire.runner, isolated_ready=lambda *_: True), patch("subprocess.run") as seed:
+            with self.assertRaisesRegex(SystemExit, "blocked"):
+                aspire.verify(Mock(stdout=io.StringIO("")), "private", ports, env)
+            seed.assert_not_called()
+
+    def test_showcase_timeout_and_cancellation_stop_only_the_owned_process(self):
+        for failure in ("timeout", "cancel"):
+            with self.subTest(failure=failure), patch.dict(aspire.runner, probe=lambda *_: ""):
+                with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"]) as existing:
+                    try:
+                        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"],
+                                              start_new_session=True) as owned:
+                            def pending():
+                                if failure == "cancel":
+                                    raise SystemExit(143)
+                                return ["showcase"]
+                            with self.assertRaises(SystemExit) as result:
+                                try:
+                                    aspire.wait_for(owned, "startup", pending, 0)
+                                finally:
+                                    aspire.stop(owned, "private")
+                            self.assertIsNotNone(owned.poll())
+                            self.assertIsNone(existing.poll())
+                            if failure == "cancel":
+                                self.assertEqual(result.exception.code, 143)
+                            else:
+                                self.assertIn("timed out", str(result.exception))
+                    finally:
+                        existing.terminate()
 
     def test_missing_acceptance_prevents_build_or_start(self):
         with patch.dict(os.environ, ACCEPT_EULA="N"), patch("subprocess.Popen") as launch:

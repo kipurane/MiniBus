@@ -19,7 +19,8 @@ public static class BillingSampleSeeder
         string connectionString,
         CreateInvoice? command = null,
         string? correlationId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<string, Task>? beforeSend = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
@@ -38,6 +39,11 @@ public static class BillingSampleSeeder
                 [CoreHeaderNames.CorrelationId] = correlationId
             }, cancellationToken);
         serviceBusMessage.CorrelationId = correlationId;
+
+        if (beforeSend is not null)
+        {
+            await beforeSend(serviceBusMessage.MessageId);
+        }
 
         await using var client = new ServiceBusClient(
             connectionString,

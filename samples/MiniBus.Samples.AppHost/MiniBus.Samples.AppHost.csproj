@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../MiniBus.Samples.Showcase/MiniBus.Samples.Showcase.csproj" IsAspireProjectResource="true" />
     <ProjectReference Include="..\MiniBus.Samples.Billing.FunctionApp\MiniBus.Samples.Billing.FunctionApp.csproj" IsAspireProjectResource="true" />
     <ProjectReference Include="..\MiniBus.Samples.Billing.OutboxDispatcher.FunctionApp\MiniBus.Samples.Billing.OutboxDispatcher.FunctionApp.csproj" IsAspireProjectResource="true" />
     <ProjectReference Include="..\MiniBus.Samples.Inventory.FunctionApp\MiniBus.Samples.Inventory.FunctionApp.csproj" IsAspireProjectResource="true" />

@@ -24,6 +24,14 @@ public sealed class DeadLetterRecoveryTests : IDisposable
 
     private string Audit() => File.ReadAllText(Assert.Single(Directory.GetFiles(_directory.FullName)));
 
+    [Theory]
+    [InlineData(0, 5300)]
+    [InlineData(5672, 65536)]
+    [InlineData(5672, 5672)]
+    public void LocalEmulator_RequiresDistinctValidPorts(int amqp, int management) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => AzureServiceBusDeadLetterRecovery.ForLocalEmulator(
+            amqp, management, new("inventory-queue"), _directory.FullName, () => _actor));
+
     [Fact]
     public void RecoveryClient_DisablesAutomaticRetries() =>
         Assert.Equal(0, AzureServiceBusDeadLetterRecovery.ClientOptions().RetryOptions.MaxRetries);

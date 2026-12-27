@@ -31,7 +31,7 @@ def environment(name, ports):
     password = "Mb1!" + secrets.token_hex(16)
     settings = runner["isolated_settings"](ports, password)
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(
-        ("ASPIRE_", "APPHOST__", "ASPNETCORE_", "PARAMETERS__", "MINIBUS_", "AZUREWEBJOBS", "BILLING", "SERVICEBUS"))}
+        ("ASPIRE_", "APPHOST__", "ASPNETCORE_", "PARAMETERS__", "MINIBUS_", "SHOWCASE", "PORTS__", "AZUREWEBJOBS", "BILLING", "SERVICEBUS"))}
     env.update(MiniBusVerification=name, ASPIRE_CONTAINER_RUNTIME=runner["RUNTIME"],
                ASPIRE_ALLOW_UNSECURED_TRANSPORT="true", DOTNET_ENVIRONMENT="Development",
                ASPNETCORE_URLS=f'http://localhost:{ports["Dashboard"]}',
@@ -120,7 +120,7 @@ def observe(stream, reservations):
             reservations.add(match[1])
 
 
-def verify(process, name, ports, env):
+def verify(process, name, ports, env, on_ready=None):
     reservations = set()
     threading.Thread(target=observe, args=(process.stdout, reservations), daemon=True).start()
     infra = {target: ports[target] for target in INFRA.values()}
@@ -131,10 +131,19 @@ def verify(process, name, ports, env):
             missing.append("schema and SQL tooling")
         if not runner["isolated_ready"](name, infra):
             missing.append("SQL, storage and emulator topology")
+        if "Showcase" in ports and request(ports["Showcase"], "/ready") is None:
+            missing.append("showcase SQL, broker management, DLQ and journal")
         return missing
 
     with report.stage("Readiness", reason="Aspire services did not become ready"):
         wait_for(process, "Aspire readiness", startup, 240)
+    if "Showcase" in ports:
+        print(f"Showcase http://127.0.0.1:{ports['Showcase']}", flush=True)
+        print("Presenter code file:", Path(env["ShowcaseDirectory"]) / "presenter", flush=True)
+        if on_ready:
+            return on_ready(ports, env)
+        print("Press Ctrl+C to stop.", flush=True)
+        raise SystemExit(f"AppHost stopped unexpectedly ({process.wait()}).")
     with report.stage("Seed", reason="Billing seed failed"):
         seed = subprocess.run(["dotnet", str(SEED), "--seed"], capture_output=True, text=True, timeout=40,
                               env=dict(env, ServiceBus=env["Parameters__servicebus-connection-string"]))
@@ -182,7 +191,7 @@ def stop(process, name):
     raise SystemExit(f"Could not verify cleanup for {name}.")
 
 
-def main():
+def main(showcase=False, on_ready=None):
     os.chdir(ROOT)
     with report.stage("Prerequisites", "blocked", "Check license acceptance, tools and runtime"):
         if os.environ.get("ACCEPT_EULA") != "Y":
@@ -200,24 +209,35 @@ def main():
             detail = ", ".join(code.decode() for code in codes) or f"exit {build.returncode}"
             raise SystemExit(f"AppHost build failed ({detail}). Run dotnet build samples/MiniBus.Samples.AppHost -m:1.")
     name = "minibus-check-" + uuid.uuid4().hex[:16]
-    ports = runner["allocate_ports"](EXTRA)
+    ports = runner["allocate_ports"]((*EXTRA, "Showcase") if showcase else EXTRA)
     env = environment(name, ports)
     # A distinct AppHost path keeps Aspire's project cleanup separate from manual launches.
     with tempfile.TemporaryDirectory(prefix=name) as directory:
         shutil.copy(APP / "MiniBus.Samples.AppHost.csproj", directory)
         shutil.copyfile(APP / "appsettings.json", Path(directory) / "appsettings.json")
         env["MiniBusVerificationDirectory"] = directory
-        run_host(name, ports, env)
+        if not showcase:
+            return run_host(name, ports, env)
+        journal = Path(tempfile.mkdtemp(prefix="minibus-recovery-"))
+        env.update(ShowcaseDirectory=str(journal), Ports__Showcase=str(ports["Showcase"]))
+        try:
+            run_host(name, ports, env, on_ready)
+        finally:
+            (journal / "presenter").unlink(missing_ok=True)
+            if any(journal.iterdir()):
+                print("Recovery journal:", journal, flush=True)
+            else:
+                journal.rmdir()
 
 
-def run_host(name, ports, env):
+def run_host(name, ports, env, on_ready=None):
     print("Starting", name, flush=True)
     with report.stage("Launch", reason="AppHost launch failed"):
         process = subprocess.Popen(["dotnet", "run", "--project", str(APP), "--no-build", "--no-launch-profile"],
                                    cwd=APP, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                    errors="replace", start_new_session=True)
     try:
-        verify(process, name, ports, env)
+        verify(process, name, ports, env, on_ready)
     finally:
         failed = sys.exc_info()[0] is not None
         previous = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGINT, signal.SIGTERM)}
@@ -240,7 +260,12 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, cancel)
     signal.signal(signal.SIGINT, cancel)
     try:
-        with report.run("aspire", ["Prerequisites", "Build", "Launch", "Readiness", "Seed", "Workflow"]):
-            main()
+        if sys.argv[1:] == ["--showcase"]:
+            main(showcase=True)
+        elif sys.argv[1:]:
+            raise SystemExit("Unexpected arguments.")
+        else:
+            with report.run("aspire", ["Prerequisites", "Build", "Launch", "Readiness", "Seed", "Workflow"]):
+                main()
     except (OSError, subprocess.SubprocessError) as error:
         raise SystemExit(f"Aspire verification failed ({type(error).__name__}). Check the last stage above.") from None

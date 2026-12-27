@@ -6,6 +6,10 @@ The goal is to hide repetitive messaging infrastructure concerns while keeping b
 
 **Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). The [production reliability backlog](openspec/backlog.md#production-reliability) links to the fixes and their verification. Review [permanent failures and retry limits](src/MiniBus.AzureFunctions/README.md#permanent-failures-and-retry-limits) and [sensitive data settings](src/MiniBus.AzureFunctions/README.md#sensitive-data) before upgrading.
 
+## Try the interactive showcase
+
+[Follow two orders through Billing and Inventory](samples/MiniBus.Samples.Showcase/README.md). Simulate an Inventory outage, inspect the retries and recover one dead letter locally. The five-minute walkthrough uses the Service Bus emulator and requires no Azure account.
+
 ## What It Provides
 
 - Transport-agnostic message contracts for commands, events, and generic messages.

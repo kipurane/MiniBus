@@ -34,6 +34,10 @@ For every recovery action, require authorization, a preview, a reason, confirmat
 
 Exercise incident scenarios across these changes. Stop a dispatcher, interrupt Service Bus, deploy an incompatible contract, exhaust retries and stall a saga. Verify operators can identify affected work and confirm recovery. Interrupt SQL and telemetry separately to check that missing evidence never appears healthy.
 
+### Interactive showcase
+
+- [x] [Demonstrate order processing and single-message recovery](changes/add-interactive-showcase/proposal.md). The [presenter walkthrough](../samples/MiniBus.Samples.Showcase/README.md) and [verification evidence](changes/add-interactive-showcase/tasks.md#verification) cover both orders, the Inventory outage and recovery. Track [additional scenarios](#interactive-showcase-follow-ups) separately.
+
 ### Development and verification improvements
 
 The six planned verification improvements and [verification follow-ups](#verification-follow-ups) are complete. [Endpoint configuration validation at startup](#developer-experience) is also complete.
@@ -217,6 +221,17 @@ This list captures capabilities that may become valuable later but should not di
 - [ ] Add request/reply if a workflow needs typed responses. Define correlation, deadlines, fault replies, late responses and outbox behavior first.
 - [ ] Add optional Azure Table Storage inbox and saga persistence if MiniBus needs a SQL-free Azure Storage reliability mode for lightweight/serverless workloads.
 - [ ] Add an optional one-topic-per-event-type topology if the shared topic plus subscription filter model becomes too limiting.
+
+### Interactive showcase follow-ups
+
+Extend the [interactive showcase](changes/add-interactive-showcase/proposal.md) after the initial walkthrough. For each scenario, show the business outcome first and let developers inspect the supporting evidence for the same order.
+
+- [ ] **Pause and resume the outbox dispatcher.** Place an order while dispatch is paused. Show the committed Billing work and pending SQL outbox operations, then resume dispatch and watch Inventory reserve the item without resubmitting the order.
+- [ ] **Deliver the same order twice.** Deliver the same logical message to Billing twice. Show the inbox suppressing the second delivery and verify that invoice, receipt command and reservation counts stay unchanged.
+- [ ] **Recover during automatic retries.** Make Inventory fail a fixed number of attempts and recover before retries run out. Show one reservation, no dead letter and no operator intervention.
+- [ ] **Let the payment deadline expire.** Shorten the seven-day timeout only for the showcase. Follow the scheduled timeout to the matching invoice and show the payment saga marking the invoice as timed out and completing.
+- [ ] **Restart services mid-order.** Restart the sample hosts after Billing commits and before dispatch. Show the same order resuming from persisted state with one reservation and no repeat Billing work.
+- [ ] **Investigate several failed reservations.** Allow multiple outstanding orders, group their dead letters by failure reason and recover only the previewed queue head. Show which orders still need attention. Demonstrate bounded group recovery only if the [deferred tooling](#deferred-tooling) safeguards are in place.
 
 ### Deferred tooling
 

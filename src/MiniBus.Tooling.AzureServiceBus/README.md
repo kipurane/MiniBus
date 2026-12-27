@@ -31,6 +31,10 @@ Fix the cause first. Check contract compatibility, payload availability, inbox r
 
 The replacement retains payload, application headers including attempt history, and the original MiniBus inbox identity (original header, then logical ID, then broker ID). It gets a deterministic recovery ID for transport duplicate detection. Enable broker duplicate detection and keep the inbox record throughout recovery. Neither protects effects outside their scope or retention window. Use business idempotency keys and reconcile external effects before proceeding.
 
+### Local emulator
+
+For an isolated development session use `AzureServiceBusDeadLetterRecovery.ForLocalEmulator(amqpPort, managementPort, route, journalDirectory, authorizedActor)`. Supply distinct published ports for AMQP and HTTP management on the same local emulator. The factory fixes the host to localhost and uses the emulator development key. It keeps the same queue checks, confirmation, journal and no-retry messaging policy.
+
 ### Reconcile interrupted recovery
 
 Review the JSON lines file named for the recovery ID. Each entry includes UTC time, preview, actor, reason and stage. A send acknowledgement does not prove handler success.
