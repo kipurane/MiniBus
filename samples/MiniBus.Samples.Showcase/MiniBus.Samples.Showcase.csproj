@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ShowcaseSmoke" />
+    <ProjectReference Include="../MiniBus.Samples.Contracts/MiniBus.Samples.Contracts.csproj" />
+    <ProjectReference Include="../../src/MiniBus.AzureServiceBus/MiniBus.AzureServiceBus.csproj" />
+    <ProjectReference Include="../../src/MiniBus.Tooling.AzureServiceBus/MiniBus.Tooling.AzureServiceBus.csproj" />
+    <Compile Include="../MiniBus.Samples.Billing.FunctionApp/BillingSampleSeeder.cs" />
+    <Compile Include="../MiniBus.Samples.Billing.FunctionApp/BillingTopology.cs" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.0.2" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="9.0.21" />
+  </ItemGroup>
+</Project>

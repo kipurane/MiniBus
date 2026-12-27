@@ -133,7 +133,8 @@ public static class BillingSampleSqlSchemaApplier
                 GRANT SELECT ON MiniBus.Inbox TO [MiniBusLocalReader];
                 GRANT SELECT ON MiniBus.Outbox
                     (Id, OutgoingMessageId, EndpointName, IncomingMessageId, OperationKind, MessageType,
-                     DueTime, CreatedUtc, ClaimedUtc, DispatchedUtc, AttemptCount, LastError, HeadersJson, CorrelationId)
+                     DueTime, CreatedUtc, ClaimedUtc, DispatchedUtc, AttemptCount, LastError, HeadersJson, CorrelationId,
+                     NextAttemptUtc, QuarantinedUtc)
                     TO [MiniBusLocalReader];
                 GRANT SELECT ON MiniBus.Sagas
                     (Id, DataType, CorrelationId, CreatedUtc, UpdatedUtc, IsCompleted, CompletedUtc, Version)

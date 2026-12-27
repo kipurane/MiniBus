@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using MiniBus.Core.Context;
 using MiniBus.Core.Handlers;
+using MiniBus.Core.Recoverability;
 using MiniBus.Samples.Contracts.Inventory;
 
 namespace MiniBus.Samples.Inventory.FunctionApp.Handlers;
@@ -10,19 +11,29 @@ public sealed partial class ReserveInventoryHandler : IHandleMessages<ReserveInv
     private readonly InventoryReservationLog _reservations;
     private readonly ILogger<ReserveInventoryHandler> _logger;
 
+    private readonly ShowcaseReservation? _showcase;
+
     public ReserveInventoryHandler(
         InventoryReservationLog reservations,
-        ILogger<ReserveInventoryHandler> logger)
+        ILogger<ReserveInventoryHandler> logger,
+        ShowcaseReservation? showcase = null)
     {
         _reservations = reservations;
         _logger = logger;
+        _showcase = showcase;
     }
 
-    public Task Handle(
+    public async Task Handle(
         ReserveInventory message,
         MiniBusContext context,
         CancellationToken cancellationToken)
     {
+        if (_showcase is not null && !await _showcase.RecordAsync(message.InvoiceId, context.MessageId,
+            MiniBusOriginalMessageId.Resolve(context.Headers, context.MessageId) ?? context.MessageId, cancellationToken))
+        {
+            return;
+        }
+
         _reservations.Record(new InventoryReservation(
             message.InvoiceId,
             message.CustomerId,
@@ -36,8 +47,6 @@ public sealed partial class ReserveInventoryHandler : IHandleMessages<ReserveInv
             message.InvoiceId,
             message.CustomerId,
             context.CorrelationId);
-
-        return Task.CompletedTask;
     }
 
     [LoggerMessage(

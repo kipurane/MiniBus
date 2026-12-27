@@ -1,0 +1,153 @@
+const el = id => document.getElementById(id);
+let csrf, latest, selected = Number(sessionStorage.order), preview, busy = false, polling = false, queued;
+
+async function request(path, data) {
+    const response = await fetch('/api/' + path, data ? {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Showcase': csrf || '' },
+        body: JSON.stringify(data)
+    } : {});
+    if (response.status === 401) {
+        el('login').hidden = false;
+        el('desk').hidden = true;
+        if (path === 'orders') return;
+        throw Error('Presenter access required. Check the code or restart the session.');
+    }
+    csrf = response.headers.get('X-Showcase');
+    const body = await response.text();
+    if (!response.ok) throw Error(response.status >= 500
+        ? 'Evidence unavailable. Check the journal before continuing.' : JSON.parse(body));
+    return body && JSON.parse(body);
+}
+
+function showError(message) {
+    el('error').hidden = !message;
+    el('error').textContent = message;
+}
+
+function render(data) {
+    latest = data;
+    const { orders, down } = data;
+    const current = orders[0];
+    const order = orders.find(item => item.number === selected) || current;
+    el('login').hidden = true;
+    el('desk').hidden = false;
+    el('availability').textContent = down ? '● Inventory offline' : '● Inventory available';
+    el('toggle').textContent = down ? 'Restore Inventory' : 'Simulate inventory outage';
+    el('place').disabled = !data.empty || (!!current && !current.done);
+    el('toggle').disabled = !!current && !current.done && !(down && current.atHead);
+    el('empty').hidden = !!order;
+    el('journey').hidden = !order;
+    el('orders').hidden = !order;
+    if (!order) return;
+    selected = order.number;
+    sessionStorage.order = selected;
+    if (el('orders').options[0]?.value !== String(current.number)) {
+        el('orders').replaceChildren(...orders.map(o => new Option('Order #' + o.number, o.number)));
+    }
+    el('orders').value = selected;
+    const failed = order.attempts.filter(a => a.failed).length;
+    const status = order.done ? (order.settled ? 'Recovered' : 'Reserved') :
+        order.recovery ? (order.settled ? 'Awaiting reservation' : 'Check recovery journal') :
+        order.atHead ? 'Dead-lettered' : order.sequence != null ? 'Check queue' : 'Processing';
+    el('state').textContent = status;
+    el('state').className = order.done ? 'good' : failed ? 'bad' : '';
+    const steps = [
+        ['Invoice created', order.invoices],
+        ['Receipt command dispatched', order.receipts],
+        ['Stock reserved', order.reservations]
+    ];
+    document.querySelector('.steps').replaceChildren(...steps.map(([title, count], i) => {
+        const card = document.createElement('div');
+        const label = document.createElement('small');
+        label.textContent = i === 2 ? '03   INVENTORY' : '0' + (i + 1) + '   BILLING';
+        const text = document.createElement('strong');
+        text.textContent = title;
+        const blocked = i === 2 && failed && !count;
+        card.className = count === 1 ? 'good' : blocked || count > 1 ? 'bad' : '';
+        card.append(label, text, count ? '✓ ' + count + ' recorded' : blocked ? '0 · Failed' : 'Pending');
+        return card;
+    }));
+    el('incident').hidden = !failed;
+    el('failure').textContent = 'Inventory outage · ' + failed + ' failed attempts';
+    el('explain').textContent = order.recovery
+        ? (order.sent ? 'Resubmission acknowledged. ' : 'Send unconfirmed. ') +
+          (order.settled ? 'Original dead letter removed.' : 'Settlement unconfirmed. Reconcile before retrying.')
+        : order.done ? 'Inventory succeeded on retry.'
+        : order.sequence == null ? 'Waiting for dead-letter evidence.'
+        : !order.atHead ? 'The selected delivery is no longer at the queue head.' : down
+          ? 'Restore Inventory to recover the reservation.' : 'The command is still in the dead-letter queue.';
+    const eligible = current === order && !down && order.billed && order.atHead && !order.recovery;
+    if (!eligible || preview?.number !== selected || Date.parse(preview.expiresAt) <= Date.now()) preview = null;
+    el('preview').hidden = !eligible || !!preview;
+    el('confirm').hidden = !preview;
+    if (preview) el('destination').textContent = 'Delivery ' + order.sequence + ' → ' + preview.destination +
+        ' · Confirm before ' + new Date(preview.expiresAt).toLocaleTimeString();
+    el('history').textContent = [
+        'Correlation   ' + order.invoice,
+        'Inbox         ' + order.messageId + (order.received ? ' · processed' : ' · pending'),
+        'Payment saga  ' + (order.saga || 'No record yet'),
+        '', 'OUTBOX',
+        ...order.outbox.map(x => x.type + ' · ' + x.id + (x.dispatched ? ' · dispatched' : ' · pending')),
+        '', 'INVENTORY',
+        ...order.attempts.map((a, i) => new Date(a.at).toLocaleTimeString() + '  ' +
+            (a.failed ? 'Attempt ' + (i + 1) + ' failed' : 'Reserved') + ' · ' + a.messageId),
+        ...(order.sequence != null ? ['Dead letter #' + order.sequence + ' · ' + order.enqueued] : []),
+        ...(order.recovery ? ['Transport ID  ' + order.recovery, 'Original ID   ' + order.command] : [])
+    ].join('\n');
+    el('tool').href = 'http://127.0.0.1:' + data.tooling;
+}
+
+async function refresh(action) {
+    if (busy) {
+        if (polling && action) queued = action;
+        return;
+    }
+    polling = !action;
+    busy = true;
+    try {
+        if (action) {
+            showError('');
+            if (action === 'login') {
+                await request('login', { code: el('code').value.trim() });
+                el('login').hidden = true;
+                el('code').value = '';
+            } else {
+                const number = latest.orders[0]?.number || 0;
+                const result = await request('action', { action, number, preview: preview?.preview,
+                    reason: el('reason').value, confirmed: action === 'confirm' });
+                preview = result ? { ...result, number } : null;
+                if (action === 'place') selected = 0;
+                el('reason').value = '';
+            }
+        }
+        polling = true;
+        const data = await request('orders');
+        if (data) {
+            if (el('live').textContent === 'Evidence unavailable') showError('');
+            el('live').textContent = '● Live · Local session';
+            render(data);
+        }
+    } catch (error) {
+        preview = null;
+        el('live').textContent = polling ? 'Evidence unavailable' : 'Refresh pending';
+        showError(error.message);
+    } finally {
+        busy = false;
+        if (queued) {
+            const next = queued;
+            queued = null;
+            refresh(next);
+        }
+    }
+}
+for (const id of ['login', 'confirm']) el(id).onsubmit = event => {
+    event.preventDefault();
+    refresh(id);
+};
+el('place').onclick = () => refresh('place');
+el('toggle').onclick = () => refresh(latest.down ? 'restore' : 'interrupt');
+el('preview').onclick = () => refresh('preview');
+el('orders').onchange = () => { selected = Number(el('orders').value); render(latest); };
+refresh();
+setInterval(() => { if (el('login').hidden) refresh(); }, 1800);

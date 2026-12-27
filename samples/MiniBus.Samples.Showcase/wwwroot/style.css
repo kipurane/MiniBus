@@ -1,0 +1,33 @@
+* { box-sizing:border-box }
+body { margin:0; background:#f3f5f8; color:#152740; font:16px/1.5 system-ui,sans-serif }
+header { background:#132944; color:white }
+nav,main { max-width:1040px; margin:auto; padding:20px 5% }
+nav,.bar { display:flex; align-items:center; gap:14px; flex-wrap:wrap }
+nav strong { font-size:23px; letter-spacing:-1px }
+nav span { color:#78e6cc }
+nav b, .steps small { font-size:11px; letter-spacing:1.6px }
+nav b { color:#adc2de }
+nav small { margin-left:auto; color:#92f2d9 }
+.bar { justify-content:space-between }
+h1 { font-size:clamp(28px,4vw,40px); letter-spacing:-1.6px; margin:18px 0 }
+button,select,input { font:inherit; border:1px solid #becbdb; padding:10px 15px; border-radius:8px; background:white; color:inherit }
+button,select,summary { cursor:pointer; font-weight:650 }
+button { background:#194ecd; color:white; border-color:transparent }
+button:hover { filter:brightness(.91) }
+button:disabled { opacity:.5; cursor:default }
+.outline { background:white; color:#183250; border-color:#c8d2de; font-size:14px }
+.controls { margin:4px 0 24px }
+.panel,#login { border:1px solid #dae1ec; background:white; padding:clamp(16px,3vw,30px); border-radius:16px; box-shadow:0 6px 24px #17254508 }
+#login { margin:8vh auto; max-width:540px }
+#state { padding:5px 13px; border-radius:20px; font-size:14px }
+.steps { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:24px 0 }
+.steps div { padding:16px; border-radius:10px; background:#edf2f7; display:grid; gap:8px }
+.steps div.good,.good { background:#dcf7ee; color:#09604d }
+.steps div.bad,.bad,#incident,#error { background:#fff0dd; color:#883605 }
+#incident,#error { padding:18px; border-radius:10px; margin-bottom:22px }
+#incident p { margin:8px 0 }
+details { border-top:1px solid #dde4ef; padding-top:16px }
+pre { background:#10233c; color:#c7e7fa; border-radius:8px; padding:16px; font:13px/1.7 ui-monospace,monospace; white-space:pre-wrap; overflow-wrap:anywhere }
+a,summary { color:#1848ac }
+input { max-width:100%; margin:4px 0 }
+@media(max-width:650px){ .steps { grid-template-columns:1fr } nav b { display:none } }

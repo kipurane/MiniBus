@@ -95,7 +95,7 @@ builder.AddProject<Projects.MiniBus_Samples_Billing_FunctionApp>(AppHostResource
     .WaitForStart(serviceBusEmulator)
     .WaitForStart(functionsStorageContainer);
 
-builder.AddProject<Projects.MiniBus_Samples_Inventory_FunctionApp>(AppHostResourceNames.InventoryFunctionApp)
+var inventory = builder.AddProject<Projects.MiniBus_Samples_Inventory_FunctionApp>(AppHostResourceNames.InventoryFunctionApp)
     .WithArgs("--port", ports.Inventory.ToString())
     .WithEnvironment("AzureWebJobsStorage", functionsStorage)
     .WithEnvironment("FUNCTIONS_WORKER_RUNTIME", "dotnet-isolated")
@@ -126,6 +126,21 @@ var tooling = builder.AddProject<Projects.MiniBus_Tooling_Web>(AppHostResourceNa
 
 if (verification is not null)
 {
+    if (Environment.GetEnvironmentVariable("ShowcaseDirectory") is { } directory)
+    {
+        inventory.WithEnvironment("ShowcaseSession", verification)
+            .WithEnvironment("ShowcaseSql", billingSql)
+            .WaitForCompletion(billingSqlSchemaApplier);
+        builder.AddProject<Projects.MiniBus_Samples_Showcase>("showcase")
+            .WithEnvironment("ShowcaseDirectory", directory)
+            .WithEnvironment("ShowcaseSql", billingSql)
+            .WithEnvironment("ShowcasePort", builder.Configuration["Ports:Showcase"]!)
+            .WithEnvironment("ToolingPort", builder.Configuration["Ports:Tooling"]!)
+            .WithEnvironment("AmqpPort", ports.Amqp.ToString())
+            .WithEnvironment("ManagementPort", ports.EmulatorHttp.ToString())
+            .WaitForCompletion(billingSqlSchemaApplier);
+    }
+
     // A cold SQL container can be running before it accepts logins. The emulator
     // creates its topology against this same server before announcing readiness.
     billingSqlSchemaApplier.OnBeforeResourceStarted(async (_, context, token) =>

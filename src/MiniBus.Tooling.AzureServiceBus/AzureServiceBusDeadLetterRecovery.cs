@@ -37,6 +37,22 @@ public sealed class AzureServiceBusDeadLetterRecovery : IMiniBusDeadLetterRecove
     {
     }
 
+    /// <summary>Use the two published loopback ports of one local Service Bus emulator.</summary>
+    public static AzureServiceBusDeadLetterRecovery ForLocalEmulator(int amqpPort, int managementPort,
+        DeadLetterRoute route, string journalDirectory, Func<string?> authorizedActor)
+    {
+        if (amqpPort is < 1 or > 65535)
+            throw new ArgumentOutOfRangeException(nameof(amqpPort));
+        if (managementPort is < 1 or > 65535 || managementPort == amqpPort)
+            throw new ArgumentOutOfRangeException(nameof(managementPort));
+
+        static string Connection(int port) => $"Endpoint=sb://localhost:{port};" +
+            "SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;";
+
+        return new(new ServiceBusClient(Connection(amqpPort), ClientOptions()),
+            new ServiceBusAdministrationClient(Connection(managementPort)), route, journalDirectory, authorizedActor);
+    }
+
     // The journal must observe the first ambiguous send before any retry.
     internal static ServiceBusClientOptions ClientOptions() => new() { RetryOptions = { MaxRetries = 0 } };
 

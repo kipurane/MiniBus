@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiniBus · Order showcase</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<header><nav><strong><span>↳</span> MiniBus</strong> <b>ORDER SHOWCASE</b><small id="live">Local session</small></nav></header>
+<main>
+<form id="login" hidden>
+<h1>Presenter access</h1>
+<p>Paste the one-time code from the file shown in your terminal.</p>
+<input required type="password" id="code" aria-label="Presenter code" autocomplete="off">
+<button>Start session</button>
+</form>
+<p id="error" role="alert" hidden></p>
+<section id="desk" hidden>
+<div class="bar"><h1>Order journey</h1><button id="place">+ Place order</button></div>
+<div class="bar controls"><strong id="availability"></strong><button class="outline" id="toggle"></button></div>
+<section class="panel">
+<div class="bar"><select id="orders" aria-label="Select order"></select><strong id="state" role="status"></strong></div>
+<p id="empty">Place a sample order to follow it through Billing and Inventory.</p>
+<div id="journey" hidden>
+<div class="steps"></div>
+<div id="incident" hidden>
+<b id="failure"></b>
+<p id="explain"></p>
+<button id="preview">Preview recovery</button>
+<form id="confirm" hidden>
+<p id="destination"></p>
+<input id="reason" placeholder="Reason for recovery" aria-label="Recovery reason" maxlength="256" required>
+<button>Confirm resubmission</button>
+</form>
+</div>
+<details id="technical">
+<summary>Technical details</summary>
+<pre id="history"></pre>
+<a id="tool" target="_blank" rel="noopener">Open read-only MiniBus Tooling ↗</a>
+</details>
+</div>
+</section>
+</section>
+</main>
+</body></html>
