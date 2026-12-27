@@ -43,8 +43,7 @@ Exercise incident scenarios across these changes. Stop a dispatcher, interrupt S
 #### First-class Windows development support
 
 - [x] **Run Windows CI on pull requests.** The `windows-latest` job in [pull request checks](../.github/workflows/verify.yml) restores and builds the solution and runs the infrastructure-free unit tests. [Verification](changes/run-windows-pr-checks/tasks.md#verification).
-
-- [ ] **Support native Windows verification.** Make the [shared Python runner](../eng/verify.py) work without Bash or Unix-only process APIs across all verification stages. Test paths containing spaces, failure propagation, cancellation and child process cleanup on Windows. [Verification](changes/support-native-windows-verification/tasks.md#verification).
+- [x] **Support native Windows verification.** The [shared Python runner](../eng/verify.py) runs without Bash on Windows. The Windows job tests paths containing spaces, failure propagation, cancellation and child process cleanup. [Verification](changes/support-native-windows-verification/tasks.md#verification).
 
 #### Completed verification improvements
 
