@@ -10,16 +10,17 @@ import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import uuid
 import xml.etree.ElementTree as ET
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from verification_report import report as evidence
+from verification_process import launch_owned, stop_owned, wait_owned
+from verification_report import temporary_workspace, report as evidence
 
-RUNTIME = "docker" if os.environ.get("MINIBUS_CONTAINER_RUNTIME") == "docker" else "podman"
+RUNTIME = os.environ.get("MINIBUS_CONTAINER_RUNTIME") or ("docker" if os.name == "nt" else "podman")
+
 COMPOSE = "samples/MiniBus.Samples.Billing.FunctionApp/servicebus-emulator/compose.yaml"
 EMULATOR = "minibus-billing-servicebus-emulator"
 CONTAINERS = [EMULATOR, EMULATOR + "-sql", "minibus-billing-functions-storage"]
@@ -32,6 +33,11 @@ SUITES = {
     "MiniBus.Tooling.Sql.Tests": {"SqlMiniBusToolingReaderIntegrationTests": "SqlMiniBusToolingReaderIntegrationTests.cs"},
     "MiniBus.Persistence.AzureStorage.Tests": {"AzureStoragePayloadStoreIntegrationTests": "AzureStoragePayloadStoreIntegrationTests.cs"},
 }
+
+
+def validate_runtime():
+    if RUNTIME not in ("docker", "podman"):
+        raise SystemExit("MINIBUS_CONTAINER_RUNTIME must be podman or docker.")
 
 
 def container_output(*args):
@@ -92,8 +98,8 @@ def probe(*args):
 def runtime_client():
     if not shutil.which(RUNTIME):
         return None
-    if RUNTIME == "docker":
-        return ["docker"]
+    if RUNTIME == "docker" or sys.platform == "win32":
+        return [RUNTIME]
     if sys.platform == "darwin":
         path = probe("podman", "machine", "inspect", "--format", "{{.ConnectionInfo.PodmanSocket.Path}}")
         if not path:
@@ -103,6 +109,29 @@ def runtime_client():
         directory = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
         host = os.environ.get("DOCKER_HOST") or f"unix://{directory}/podman/podman.sock"
     return ["podman", "--url", host]
+
+
+def configure_local():
+    client = runtime_client()
+    if not client or not shutil.which("dotnet"):
+        raise SystemExit("Check the container runtime and .NET SDK. Run preflight for details.")
+    if RUNTIME == "podman" and len(client) == 3:
+        os.environ["DOCKER_HOST"] = client[-1]
+        if sys.platform == "darwin":
+            os.environ.update(TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="/var/run/docker.sock",
+                              TESTCONTAINERS_RYUK_DISABLED="true")
+    subprocess.run([*client, "info"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if RUNTIME == "docker":
+        subprocess.run(["docker", "compose", "version"], check=True)
+
+    # Never point local tests at inherited broker, database or storage targets.
+    for key in ("SERVICEBUS_EMULATOR_CONNECTION_STRING", "SQLSERVER_TEST_CONNECTION_STRING",
+                "AZURE_STORAGE_TEST_CONNECTION_STRING", "AZURE_SERVICEBUS_CONNECTION_STRING",
+                "ISOLATED_NAME", "ISOLATED_SQL", "PORT_5672", "PORT_5300", "PORT_10000",
+                "PORT_10001", "PORT_10002"):
+        os.environ.pop("MINIBUS_" + key, None)
+    os.environ.update(MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS="false", MINIBUS_BILLING_SQL_PORT="14333",
+                      PODMAN_COMPOSE_WARNING_LOGS="false")
 
 
 def port_state(port):
@@ -240,6 +269,9 @@ def preflight():
     if not readiness_timeout():
         blocked.add("Billing")
         print("Set MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS to a positive integer.")
+    if sys.platform == "win32" and not os.environ.get("MSSQL_SA_PASSWORD"):
+        blocked.add("Billing")
+        print("Set MSSQL_SA_PASSWORD for shared Billing on Windows or use --isolated.")
     integration = python and sdk and runtime and "Billing" not in blocked
     reason = conflict or "Check Billing tools, ports, readiness and startup settings"
     print("Local integration (shared Billing prerequisite)", "ready" if integration else "blocked")
@@ -383,17 +415,14 @@ def run_command(command, env, timeout=None):
         return
 
     # Podman Compose and dotnet spawn children. Stop their whole group before teardown.
-    with subprocess.Popen(command, env=env, start_new_session=True) as process:
+    with launch_owned(command, env=env) as process:
         try:
-            code = process.wait(timeout=timeout)
+            code = wait_owned(process, timeout)
         except BaseException:
             try:
-                os.killpg(process.pid, signal.SIGTERM)
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+                stop_owned(process)
+            except (OSError, subprocess.SubprocessError):
+                print("Could not stop the verification process tree.", file=sys.stderr)
             raise
         if code:
             raise subprocess.CalledProcessError(code, command)
@@ -558,7 +587,7 @@ def main(solution=False, isolated=False):
         for projects in batches:
             label = "Solution" if solution else next(iter(projects))
             with evidence.stage(label, reason="Test command failed or required cases did not pass"), \
-                    tempfile.TemporaryDirectory(prefix="minibus-integration-") as directory:
+                    temporary_workspace(prefix="minibus-integration-") as directory:
                 test_projects(projects, directory, env, solution)
 
 
@@ -572,14 +601,23 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.isolated and (args.preflight or args.offline_filter):
         parser.error("--isolated requires a test run")
+    if os.environ.get("MINIBUS_VERIFICATION_REPORT"):
+        os.environ["MINIBUS_VERIFICATION_REPORT"] = str(Path(os.environ["MINIBUS_VERIFICATION_REPORT"]).absolute())
+    os.chdir(Path(__file__).resolve().parents[1])
     try:
         if args.preflight:
             with evidence.run("preflight"), evidence.stage("Probe prerequisites"):
+                validate_runtime()
                 preflight()
         elif args.offline_filter:
             print(offline_filter())
         else:
             with evidence.run("solution" if args.solution else "integration"):
+                with evidence.stage("Runtime", "blocked", "Check runtime, Compose and required commands"):
+                    validate_runtime()
+                    configure_local()
                 main(solution=args.solution, isolated=args.isolated)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(error.returncode) from None
+    except subprocess.TimeoutExpired as error:
         raise SystemExit(str(error)) from None

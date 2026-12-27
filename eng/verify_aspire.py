@@ -16,7 +16,8 @@ import time
 import uuid
 from pathlib import Path
 
-from verification_report import report
+from verification_process import launch_owned, stop_owned
+from verification_report import temporary_workspace, report
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "samples/MiniBus.Samples.AppHost"
@@ -158,7 +159,7 @@ def verify(process, name, ports, env, on_ready=None):
 
 def stop(process, name):
     runtime = runner["RUNTIME"]
-    # Only track networks attached to this run. Aspire owns their removal.
+    # Track only Aspire session networks attached to this run.
     networks = set()
     owned = {service.replace("minibus-billing", name) for service in runner["SERVICES"]}
     for container in owned:
@@ -170,13 +171,7 @@ def stop(process, name):
                 mappings = None
             if isinstance(mappings, dict):
                 networks.update(key for key in mappings if key.startswith("aspire-session-network-"))
-    if process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(timeout=45)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
+    stop_owned(process, graceful=True)
     for attempt in range(20):
         names = runner["probe"](runtime, "ps", "-a", "--format", "{{.Names}}")
         if names is not None and not owned.intersection(names.splitlines()):
@@ -184,6 +179,10 @@ def stop(process, name):
             if active is not None and not networks.intersection(active.splitlines()):
                 print("Stopped", name, flush=True)
                 return
+            # Forced Windows Job shutdown can leave the AppHost network behind.
+            if sys.platform == "win32" and active and attempt >= 8:
+                for network in networks.intersection(active.splitlines()):
+                    runner["probe"](runtime, "network", "rm", network)
         if attempt == 8 and names is not None:
             for container in owned.intersection(names.splitlines()):
                 runner["probe"](runtime, "rm", "-f", container)
@@ -196,6 +195,7 @@ def main(showcase=False, on_ready=None):
     with report.stage("Prerequisites", "blocked", "Check license acceptance, tools and runtime"):
         if os.environ.get("ACCEPT_EULA") != "Y":
             raise SystemExit("Aspire verification requires ACCEPT_EULA=Y for SQL Server and the Service Bus emulator.")
+        runner["validate_runtime"]()
         for tool in ("dotnet", "func", runner["RUNTIME"]):
             if not shutil.which(tool):
                 raise SystemExit("Missing prerequisite " + tool)
@@ -212,7 +212,7 @@ def main(showcase=False, on_ready=None):
     ports = runner["allocate_ports"]((*EXTRA, "Showcase") if showcase else EXTRA)
     env = environment(name, ports)
     # A distinct AppHost path keeps Aspire's project cleanup separate from manual launches.
-    with tempfile.TemporaryDirectory(prefix=name) as directory:
+    with temporary_workspace(prefix=name) as directory:
         shutil.copy(APP / "MiniBus.Samples.AppHost.csproj", directory)
         shutil.copyfile(APP / "appsettings.json", Path(directory) / "appsettings.json")
         env["MiniBusVerificationDirectory"] = directory
@@ -233,9 +233,9 @@ def main(showcase=False, on_ready=None):
 def run_host(name, ports, env, on_ready=None):
     print("Starting", name, flush=True)
     with report.stage("Launch", reason="AppHost launch failed"):
-        process = subprocess.Popen(["dotnet", "run", "--project", str(APP), "--no-build", "--no-launch-profile"],
-                                   cwd=APP, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                   errors="replace", start_new_session=True)
+        process = launch_owned(["dotnet", "run", "--project", str(APP), "--no-build", "--no-launch-profile"],
+                               cwd=APP, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                               errors="replace")
     try:
         verify(process, name, ports, env, on_ready)
     finally:

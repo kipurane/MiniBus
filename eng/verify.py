@@ -10,11 +10,13 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 
+from verification_process import contain_windows_tree
 from verification_report import Report, RunSummary, elapsed
 
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT = ROOT / "src/MiniBus.Tooling.Web/ClientApp"
 PYTHON = sys.executable
+NPM = "npm.cmd" if sys.platform == "win32" else "npm"
 STAGES = ("preflight", "quick", "integration", "aspire", "release", "audit")
 REPORT = "MINIBUS_VERIFICATION_REPORT"
 
@@ -98,9 +100,9 @@ def quick_checks(env, part=None, check_emulator_skips=False, target=None):
                 raise SystemExit("Missing offline test filter")
             offline_tests(run, evidence, selection)
         if part in (None, "client"):
-            run("Install client", "npm", "ci", cwd=CLIENT)
-            run("Test client", "npm", "test", cwd=CLIENT)
-            run("Build client", "npm", "run", "build", cwd=CLIENT)
+            run("Install client", NPM, "ci", cwd=CLIENT)
+            run("Test client", NPM, "test", cwd=CLIENT)
+            run("Build client", NPM, "run", "build", cwd=CLIENT)
 
 
 def run_stage(command, env):
@@ -152,7 +154,7 @@ def main(argv=None):
     for mode in modes:
         print(f"==> {mode}", flush=True)
         if mode == "preflight":
-            stage(mode, "./eng/test-integration.sh", "--preflight")
+            stage(mode, PYTHON, "eng/run-integration.py", "--preflight")
         elif mode == "quick":
             with summary.stage(mode) as path:
                 quick_checks(env, args.part, args.check_emulator_skips, path)
@@ -160,7 +162,7 @@ def main(argv=None):
             flags = ["--isolated"] if full or args.isolated else []
             if args.solution:
                 flags.append("--solution")
-            stage(mode, "./eng/test-integration.sh", *flags)
+            stage(mode, PYTHON, "eng/run-integration.py", *flags)
         elif mode == "aspire":
             stage(mode, PYTHON, "eng/verify_aspire.py")
         elif mode == "browser":
@@ -183,6 +185,7 @@ if __name__ == "__main__":
 
     signal.signal(signal.SIGTERM, terminate)
     try:
+        contain_windows_tree()
         main()
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)

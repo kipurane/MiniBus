@@ -47,7 +47,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - run: python eng/verify.py quick dotnet
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - run: python eng/verify.py quick
 
   client:
     name: TypeScript and Vite build

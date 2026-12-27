@@ -9,6 +9,10 @@ def local_password(directory=Path(__file__).resolve().parents[1] / "artifacts"):
     if os.environ.get("MSSQL_SA_PASSWORD"):
         return os.environ["MSSQL_SA_PASSWORD"]
 
+    if os.name == "nt":
+        # The POSIX private-file check below cannot establish Windows ACLs.
+        raise SystemExit("Set MSSQL_SA_PASSWORD for shared Billing on Windows or use --isolated.")
+
     directory.mkdir(exist_ok=True)
     path = directory / ".billing-password"
     if not path.exists():

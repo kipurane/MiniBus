@@ -146,10 +146,11 @@ def verify_consumers(root, packages, version):
                DOTNET_CLI_HOME=str(root / "cli-home"))
     subprocess.run(["dotnet", "tool", "install", "MiniBus.Tooling.Cli", "--version", version,
                     "--tool-path", tools, "--source", packages], cwd=root, env=env, check=True)
-    help_text = subprocess.check_output([tools / "minibus", "--help"], cwd=root, env=env, text=True)
+    cli = tools / ("minibus.exe" if os.name == "nt" else "minibus")
+    help_text = subprocess.check_output([cli, "--help"], cwd=root, env=env, text=True)
     if "MiniBus local tooling" not in help_text:
         raise RuntimeError("Installed CLI did not display help")
-    subprocess.run(["./eng/verify-templates.sh", "--no-pack"], cwd=root, env=env, check=True)
+    subprocess.run([sys.executable, "eng/verify_templates.py", "--no-pack"], cwd=root, env=env, check=True)
     # A same-version package from a public feed must never mask a broken local build.
     for name in ("MiniBus.Core", "MiniBus.AzureFunctions", "MiniBus.AzureServiceBus", "MiniBus.Analyzers"):
         filename = f"{name}.{version}.nupkg"
