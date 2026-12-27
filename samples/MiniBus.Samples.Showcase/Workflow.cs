@@ -1,12 +1,11 @@
 using System.Text.Json;
 using Azure.Messaging.ServiceBus;
-using MiniBus.Samples.Billing.FunctionApp;
 using MiniBus.Tooling.Core;
 
-internal sealed record Snapshot(bool Down, List<Order> Orders, int Tooling, bool Empty);
+internal sealed record Snapshot(bool Down, List<Order> Orders, int Tooling, bool Empty, bool QueueAvailable);
 
 internal sealed class Workflow(Store store, ServiceBusReceiver receiver, IMiniBusDeadLetterRecovery recovery,
-    string directory, string connection, int tooling)
+    string directory, int tooling)
 {
     private DeadLetterPreview? _preview;
     private string? _nonce;
@@ -15,7 +14,18 @@ internal sealed class Workflow(Store store, ServiceBusReceiver receiver, IMiniBu
     {
         var (down, orders) = await store.Read(token);
         // Every refresh must inspect the head, even after an earlier peek advanced the cursor.
-        var head = await receiver.PeekMessageAsync(fromSequenceNumber: 0, cancellationToken: token);
+        ServiceBusReceivedMessage? head;
+        using var peek = CancellationTokenSource.CreateLinkedTokenSource(token);
+        peek.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            head = await receiver.PeekMessageAsync(fromSequenceNumber: 0, cancellationToken: peek.Token);
+        }
+        catch (Exception failure) when (!token.IsCancellationRequested &&
+            failure is ServiceBusException or TimeoutException or OperationCanceledException)
+        {
+            return new(down, orders, tooling, Empty: false, QueueAvailable: false);
+        }
         if (head is not null && orders.FirstOrDefault() is { Sequence: null } current &&
             head.MessageId == current.Command && current.Attempts.Any(a => a.Failed))
         {
@@ -42,12 +52,14 @@ internal sealed class Workflow(Store store, ServiceBusReceiver receiver, IMiniBu
             order.Sent = stage is "Sent" or "CompletionUnknown" or "Completed";
             order.Settled = stage == "Completed" && head?.SequenceNumber != order.Sequence;
         }
-        return new(down, orders, tooling, head is null);
+        return new(down, orders, tooling, head is null, QueueAvailable: true);
     }
 
     public async Task<IResult> Act(ActionRequest request, CancellationToken token)
     {
         var state = await Snapshot(token);
+        if (!state.QueueAvailable)
+            return Results.Conflict("Inventory queue unavailable. Refresh before continuing.");
         var current = state.Orders.FirstOrDefault();
         if (request.Number != (current?.Number ?? 0))
             return Results.Conflict("Order changed. Refresh first.");
@@ -65,12 +77,9 @@ internal sealed class Workflow(Store store, ServiceBusReceiver receiver, IMiniBu
         {
             if (current is { Done: false } || !state.Empty)
                 return Results.Conflict("Resolve the current order first.");
-            var id = $"invoice-{Guid.NewGuid():N}";
-            await BillingSampleSeeder.SendCreateInvoiceAsync(connection, new(id, "sample-customer", 123.45m), id,
-                token, message => store.Execute("""
-                    INSERT dbo.ShowcaseOrders (Invoice,MessageId) VALUES(@invoice,@message)
-                    """, token, ("@invoice", id), ("@message", message)));
-            return Results.Ok();
+            return await store.Place(request.Number, token)
+                ? Results.Ok()
+                : Results.Conflict("Order changed. Refresh first.");
         }
         if (state.Down || current is not { Billed: true, Sequence: not null, Recovery: null })
             return Results.Conflict("Restore Inventory and check Billing and the dead letter first.");
