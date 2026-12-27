@@ -148,7 +148,7 @@ public sealed class SqlMiniBusPersistenceSessionFactory : IMiniBusPersistenceSes
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT TOP (0) EndpointName, MessageId, ProcessedUtc, HeadersJson, CorrelationId
+            SELECT TOP (0) EndpointKey, MessageKey, EndpointName, MessageId, ProcessedUtc, HeadersJson, CorrelationId
             FROM {_tableNames.Inbox};
             """;
         if (outbox)
@@ -164,7 +164,7 @@ public sealed class SqlMiniBusPersistenceSessionFactory : IMiniBusPersistenceSes
         if (sagas)
         {
             command.CommandText += $"""
-                SELECT TOP (0) Id, DataType, CorrelationId, Data, IsCompleted, CreatedUtc, UpdatedUtc,
+                SELECT TOP (0) DataTypeKey, CorrelationKey, Id, DataType, CorrelationId, Data, IsCompleted, CreatedUtc, UpdatedUtc,
                     CompletedUtc, Version FROM {_tableNames.Sagas};
                 """;
         }
@@ -176,7 +176,7 @@ public sealed class SqlMiniBusPersistenceSessionFactory : IMiniBusPersistenceSes
         catch (DbException exception) when (!cancellationToken.IsCancellationRequested)
         {
             throw new InvalidOperationException(
-                "Cannot verify MiniBus SQL schema. Check read permissions and apply schema scripts through 005-outbox-retries.sql in filename order.",
+                "Cannot verify MiniBus SQL schema. Check read permissions and apply schema scripts through 006-exact-keys.sql in filename order.",
                 exception);
         }
     }

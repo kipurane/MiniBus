@@ -22,6 +22,12 @@ Open the printed loopback address. In a separate terminal, use `cat` with the pr
 
 The showcase allows one unresolved order at a time and lists the latest 20 orders. Use Ctrl+C in the launcher and wait for the stopped message. Run the command again for a clean session.
 
+## If an order stays in Processing
+
+The showcase saves the order before sending the Billing command. A timeout can leave the send outcome unknown. Keep the session open, select the latest order and check **Technical details**. Use its correlation ID in Tooling to look for the Billing inbox record and outgoing operations. A pending inbox entry in the showcase does not prove that the broker rejected the command.
+
+Do not submit a duplicate. If Billing never receives the command, the unresolved order blocks the next order. The showcase has no in-session resend action. Save any evidence you need, stop the launcher with Ctrl+C and start a fresh disposable session. This discards the session database and broker.
+
 ## If recovery is interrupted
 
 Keep the session running while investigating. A missing acknowledgement or missing settlement evidence requires reconciliation. Never repeat a send based on an empty queue alone. Compare Inventory attempts and reservations with the [provider journal](../../src/MiniBus.Tooling.AzureServiceBus/README.md#reconcile-interrupted-recovery). The journal is in the presenter file's private temporary directory and remains after shutdown when entries exist. Preserve it before the OS removes temporary files. Stopping destroys the session broker and database. Do not clear the journal to force a retry.

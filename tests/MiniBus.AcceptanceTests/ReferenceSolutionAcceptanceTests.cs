@@ -526,6 +526,28 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
     }
 
     [SqlServerFact]
+    public async Task Tier2_ExactKeys_RunsHandlerOncePerDistinctMessageId()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        var counter = new CountingHandler();
+        using var provider = BuildSqlBackedProvider(database, new ReferenceSolutionAcceptanceTests.RecordingServiceBusSender(),
+            services => services.AddSingleton<IHandleMessages<CreateInvoice>>(counter));
+        provider.GetRequiredService<MiniBusProcessorOptions>().EnableSagas = false;
+        var processor = provider.GetRequiredService<MiniBusProcessor>();
+        var expected = 0;
+        foreach (var id in new[] { "Cafe", "cafe", "Café", "Cafe " })
+        {
+            expected++;
+            for (var i = 0; i < 2; i++)
+            {
+                await ProcessAsync(processor, new CreateInvoice("invoice", "customer", 42m), id, "flow");
+                Assert.Equal(expected, counter.Calls);
+                Assert.Equal(expected, await database.CountRowsAsync(database.InboxTableName));
+            }
+        }
+    }
+
+    [SqlServerFact]
     public async Task Tier2_SqlBackedBillingWorkflow_SkipsDuplicateInboxMessages()
     {
         await using var database = await _fixture.CreateDatabaseAsync();

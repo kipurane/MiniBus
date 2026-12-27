@@ -9,6 +9,8 @@ namespace MiniBus.Persistence.Sql;
 
 internal sealed class SqlSagaPersistenceOperations
 {
+    private const string SagaKeyPredicate =
+        "DataTypeKey = CONVERT(varbinary(2048), @DataType) AND CorrelationKey = CONVERT(varbinary(400), @CorrelationId)";
     private const int MaxSize = -1;
     private const int StoreResultSuccess = 1;
     private const int StoreResultStaleVersion = 0;
@@ -45,7 +47,7 @@ internal sealed class SqlSagaPersistenceOperations
         command.CommandText = $"""
             SELECT Data, IsCompleted, Version
             FROM {_tableNames.Sagas}
-            WHERE DataType = @DataType AND CorrelationId = @CorrelationId;
+            WHERE {SagaKeyPredicate};
             """;
         AddStringParameter(command, "@DataType", SqlSagaDataSerializer.GetDataTypeName(typeof(TData)), SqlSagaSchema.DataTypeMaxLength);
         AddStringParameter(command, "@CorrelationId", correlationId, SqlSagaSchema.CorrelationIdMaxLength);
@@ -80,11 +82,15 @@ internal sealed class SqlSagaPersistenceOperations
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = $"""
+            IF COL_LENGTH(@SagaTable, N'CorrelationKey') IS NULL
+                THROW 51006, 'Apply MiniBus SQL migration 006 before creating sagas.', 1;
+
             INSERT INTO {_tableNames.Sagas}
                 (Id, DataType, CorrelationId, Data, IsCompleted, CreatedUtc, UpdatedUtc, CompletedUtc)
             VALUES
                 (@Id, @DataType, @CorrelationId, @Data, @IsCompleted, @CreatedUtc, @UpdatedUtc, @CompletedUtc);
             """;
+        SqlCommandParameters.AddParameter(command, "@SagaTable", _tableNames.Sagas);
         AddGuidParameter(command, "@Id", data.Id);
         AddStringParameter(command, "@DataType", serialized.DataType, SqlSagaSchema.DataTypeMaxLength);
         AddStringParameter(command, "@CorrelationId", data.CorrelationId, SqlSagaSchema.CorrelationIdMaxLength);
@@ -167,28 +173,26 @@ internal sealed class SqlSagaPersistenceOperations
                     WHEN @IsCompleted = 1 THEN CompletedUtc
                     ELSE NULL
                 END
-            WHERE DataType = @DataType
-              AND CorrelationId = @CorrelationId
-                            AND Version = @ExpectedVersion
-                            AND (@IsCompleted = 1 OR IsCompleted = 0);
+            WHERE {SagaKeyPredicate}
+              AND Version = @ExpectedVersion
+              AND (@IsCompleted = 1 OR IsCompleted = 0);
 
             IF @@ROWCOUNT = 1
-                                SET @StoreResult = {StoreResultSuccess};
-                        ELSE IF EXISTS (
-                                SELECT 1
-                                FROM {_tableNames.Sagas}
-                                WHERE DataType = @DataType
-                                    AND CorrelationId = @CorrelationId
-                                    AND Version = @ExpectedVersion
-                                    AND IsCompleted = 1)
-                                SET @StoreResult = {StoreResultCompletionRegression};
+                SET @StoreResult = {StoreResultSuccess};
             ELSE IF EXISTS (
                 SELECT 1
                 FROM {_tableNames.Sagas}
-                WHERE DataType = @DataType AND CorrelationId = @CorrelationId)
-                                SET @StoreResult = {StoreResultStaleVersion};
+                WHERE {SagaKeyPredicate}
+                  AND Version = @ExpectedVersion
+                  AND IsCompleted = 1)
+                SET @StoreResult = {StoreResultCompletionRegression};
+            ELSE IF EXISTS (
+                SELECT 1
+                FROM {_tableNames.Sagas}
+                WHERE {SagaKeyPredicate})
+                SET @StoreResult = {StoreResultStaleVersion};
             ELSE
-                                SET @StoreResult = {StoreResultMissingSaga};
+                SET @StoreResult = {StoreResultMissingSaga};
             """;
         AddBytesParameter(command, "@Data", serialized.Body, MaxSize);
         AddBooleanParameter(command, "@IsCompleted", isCompleted);
@@ -327,6 +331,8 @@ internal sealed class SqlSagaPersistenceOperations
 
     private static void AddStringParameter(DbCommand command, string name, string value, int size)
     {
+        // SqlParameter.Size otherwise truncates a key to another saga's identity.
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(value.Length, size, name);
         var parameter = CreateParameter(command, name, value, DbType.String, size);
         if (parameter is SqlParameter sqlParameter)
         {

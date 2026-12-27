@@ -2,6 +2,10 @@
 
 ## Current status
 
+The latest static review covers [d3b92a0](https://github.com/kipurane/MiniBus/commit/d3b92a0e21ef672ac720c8bf4c9f0286298189fc). Review the [SQL upgrade and open findings](#architecture-follow-ups) before deploying. The verification links below cover earlier fixes.
+
+### Earlier reliability fixes
+
 Reviewed against [80213b0](https://github.com/kipurane/MiniBus/commit/80213b0d1acb33a005b1525181365b0bdb003ed6) on 18 December 2026.
 
 MiniBus is a preview for teams that own their Azure Functions hosts, Service Bus topology and SQL dispatchers. The SQL packaging blocker and all seven high-impact findings from the original review have fixes in the repository. The [production reliability backlog](https://github.com/kipurane/MiniBus/blob/main/openspec/backlog.md#production-reliability) tracks verification and remaining work.
@@ -19,13 +23,44 @@ MiniBus is a preview for teams that own their Azure Functions hosts, Service Bus
 
 Two medium-impact issues also have fixes. The processor validates [inbox and outbox modes](https://github.com/kipurane/MiniBus/blob/main/openspec/changes/define-persistence-modes/tasks.md) and skips retries for [permanent failures](https://github.com/kipurane/MiniBus/blob/main/openspec/changes/harden-processing-recovery/tasks.md).
 
-**Before deploying**, stop old dispatchers and apply the [SQL upgrade scripts](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md#retries-and-quarantine) in order. Monitor quarantined rows and size leases for slow batches. A crash after broker acceptance can still cause duplicate delivery. Test idempotency, settlement failure and subscriber isolation in your own topology. The [live Azure suite](https://github.com/kipurane/MiniBus/blob/main/tests/MiniBus.AzureServiceBus.IntegrationTests/README.md) requires explicit opt-in.
+**Before deploying**, stop processors, writers and dispatchers and apply the [SQL upgrade scripts](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md#setup) in order. Monitor quarantined rows and size leases for slow batches. A crash after broker acceptance can still cause duplicate delivery. Test idempotency, settlement failure and subscriber isolation in your own topology. The [live Azure suite](https://github.com/kipurane/MiniBus/blob/main/tests/MiniBus.AzureServiceBus.IntegrationTests/README.md) requires explicit opt-in.
 
 **Broker diagnostics.** The CLI lists broker entities and available counts. Both the CLI and [web UI](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#dead-letter-samples) can sample dead-letter metadata without settling messages. The browser highlights exact correlation matches in the sample. A missing match leaves delivery status uncertain.
 
 **Browser results.** [Tooling Web](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md) now ignores superseded list and timeline responses and distinguishes inbox rows by endpoint and message ID. See the [regression tests](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/ClientApp/src/App.test.tsx).
 
-[Startup validation](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.AzureFunctions/README.md#validate-endpoint-configuration-at-startup) is available. Better dispatcher health reporting remains on the [backlog](https://github.com/kipurane/MiniBus/blob/main/openspec/backlog.md).
+[Startup validation](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.AzureFunctions/README.md#validate-endpoint-configuration-at-startup) is available. Use [minibus health](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md#operational-health) to check backlog and dispatch progress.
+
+## Processing and recovery
+
+With SQL inbox and outbox enabled, the Functions processor owns the processing attempt. SQL commits before the processor completes the incoming delivery. Dispatch can begin as soon as the transaction commits.
+
+```text
+Service Bus delivery → Functions processor
+  ├─ SQL transaction
+  │    Reserve inbox key → duplicate? Skip handlers and complete delivery
+  │    New key → handlers and sagas → commit inbox, enlisted writes and outbox
+  ├─ After commit → complete delivery
+  └─ On processing failure → retry or dead-letter according to policy
+
+Committed outbox → dispatcher → send to broker → record dispatch in SQL
+Dead letter → authorized operator → preview and confirm → journal intent
+            → send replacement → journal acknowledgement → settle original
+```
+
+A failed completion can cause redelivery. A retained inbox key prevents repeating committed work. A failed dispatch update can cause a second send with the same stored outgoing ID. External calls and independently opened SQL transactions remain outside this protection. The [recovery guide](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.AzureServiceBus/README.md#reconcile-interrupted-recovery) explains how to distinguish an uncertain send from an acknowledged send awaiting settlement.
+
+## Architecture follow-ups
+
+Two high-priority findings from the static review have fixes. [Migration 006](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md#setup) gives inbox and saga keys exact comparisons across database collations. Handler-generated IDs now preserve field boundaries for inputs containing pipes. Review [reprocessing compatibility](https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md#identity-constraints) before replaying historical inputs.
+
+The [OpenSpec backlog](https://github.com/kipurane/MiniBus/blob/main/openspec/backlog.md#architecture-review-follow-ups) tracks verification and these remaining findings.
+
+| Priority | Finding | Current impact |
+| --- | --- | --- |
+| Medium | Showcase submission | `Workflow.Act` records the order before the seeder sends it. A failed send can leave the presenter unable to place another order. See [submission troubleshooting](https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.Showcase/README.md#if-an-order-stays-in-processing). |
+| Medium | Journal coupling | `Workflow.Snapshot` reads provider files and interprets stage names. A format change can break status reporting even when recovery succeeds. |
+| Medium | Processor ownership | `MiniBusProcessor` composes pipeline behaviors in Azure Functions. A second host would need to reuse or reproduce that orchestration. Revisit placement when another host has concrete requirements. |
 
 ## Original findings from 12 December 2026
 

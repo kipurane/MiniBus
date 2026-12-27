@@ -4,7 +4,7 @@ MiniBus is a small Azure-native message-processing framework for .NET applicatio
 
 The goal is to hide repetitive messaging infrastructure concerns while keeping business handlers simple, testable, and independent from Azure SDK and Azure Functions trigger types.
 
-**Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). The [production reliability backlog](openspec/backlog.md#production-reliability) links to the fixes and their verification. Review [permanent failures and retry limits](src/MiniBus.AzureFunctions/README.md#permanent-failures-and-retry-limits) and [sensitive data settings](src/MiniBus.AzureFunctions/README.md#sensitive-data) before upgrading.
+**Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). Check [SQL identity constraints](src/MiniBus.Persistence.Sql/README.md#identity-constraints) before choosing endpoint names and message IDs. The backlog separates [architecture follow-ups](openspec/backlog.md#architecture-review-follow-ups) from [earlier reliability fixes](openspec/backlog.md#production-reliability). Review [permanent failures and retry limits](src/MiniBus.AzureFunctions/README.md#permanent-failures-and-retry-limits) and [sensitive data settings](src/MiniBus.AzureFunctions/README.md#sensitive-data) before upgrading.
 
 ## Try the interactive showcase
 
@@ -49,7 +49,7 @@ An independent dispatcher can send committed outbox rows as soon as the SQL tran
 - [`src/MiniBus.Persistence.AzureStorage`](https://github.com/kipurane/MiniBus/tree/main/src/MiniBus.Persistence.AzureStorage): Azure Blob Storage payload persistence, claim-check support, and audit blob writing.
 - [`src/MiniBus.Tooling.Core`](https://github.com/kipurane/MiniBus/tree/main/src/MiniBus.Tooling.Core): provider-neutral operational tooling read models, filters, timeline fragments, and action contracts.
 - [`src/MiniBus.Tooling.Sql`](https://github.com/kipurane/MiniBus/tree/main/src/MiniBus.Tooling.Sql): SQL-backed tooling readers for inbox, outbox, and saga state plus bounded outbox drain action integration.
-- [`MiniBus.Tooling.AzureServiceBus`](src/MiniBus.Tooling.AzureServiceBus) supplies read-only broker inventory and dead-letter metadata to the CLI.
+- [`MiniBus.Tooling.AzureServiceBus`](src/MiniBus.Tooling.AzureServiceBus) provides broker inspection for the CLI and web UI, plus a separate [authorized recovery action](src/MiniBus.Tooling.AzureServiceBus/README.md#recover-one-dead-lettered-message) for operator hosts.
 - [`src/MiniBus.Tooling.Cli`](https://github.com/kipurane/MiniBus/tree/main/src/MiniBus.Tooling.Cli): first command-line surface for local MiniBus troubleshooting over the tooling core.
 - [`src/MiniBus.Tooling.Web`](https://github.com/kipurane/MiniBus/tree/main/src/MiniBus.Tooling.Web): packaged read-only ASP.NET Core Minimal API and React/TypeScript UI for local MiniBus troubleshooting.
 - [`src/MiniBus.Testing`](https://github.com/kipurane/MiniBus/tree/main/src/MiniBus.Testing): lightweight direct handler and saga handler unit-testing helpers.
@@ -157,7 +157,7 @@ SQL saga persistence uses the configured MiniBus serializer for saga data. Keep 
 
 `MiniBus.Outbox` stores a deterministic outgoing message ID for each captured operation. A crash between broker acceptance and the SQL status update can cause replay with the same ID. The `002-outbox-outgoing-message-id.sql` migration uses row IDs for legacy data because the original capture sequence is unavailable.
 
-Stop old dispatchers and apply all scripts in order through `005-outbox-retries.sql` before upgrading. Failed operations now back off independently and enter quarantine after ten attempts by default. See [retries and quarantine](src/MiniBus.Persistence.Sql/README.md#retries-and-quarantine) for configuration and monitoring. Use the [restricted recovery procedure](docs/recover-outbox.md) to release one repaired operation.
+Stop processors, writers and dispatchers and apply all scripts in order through `006-exact-keys.sql` before upgrading. Failed operations now back off independently and enter quarantine after ten attempts by default. See [retries and quarantine](src/MiniBus.Persistence.Sql/README.md#retries-and-quarantine) for configuration and monitoring. Use the [restricted recovery procedure](docs/recover-outbox.md) to release one repaired operation.
 
 In the dispatching host, register the configured transport under the interface that the SQL dispatcher resolves. The [Billing sample](samples/MiniBus.Samples.Billing.FunctionApp/MiniBusFunctionAppConfiguration.cs) shows the full registration.
 
@@ -531,7 +531,7 @@ minibus outbox drain --max-batches 5
 
 For an authorized host action outside the inspection tools, see [single-message dead-letter recovery](src/MiniBus.Tooling.AzureServiceBus/README.md#recover-one-dead-lettered-message).
 
-The web UI lists operational records, shows selected record details, and displays best-effort timelines with unavailable sources called out explicitly. Tooling omits full message bodies, full saga data, and credentials by default. The local reference stack runs under `samples/MiniBus.Samples.AppHost`. [Peek at a dead-letter sample](src/MiniBus.Tooling.Web/README.md#dead-letter-samples) alongside a timeline with an optional server-side Service Bus setting. Browser-based namespace discovery, DLQ resubmission, message replay, arbitrary console log scraping, Azure Monitor/Application Insights querying, and browser-triggered mutating actions remain deferred.
+The web UI lists operational records, shows selected record details, and displays best-effort timelines with unavailable sources called out explicitly. Tooling omits full message bodies, full saga data, and credentials by default. The local reference stack runs under `samples/MiniBus.Samples.AppHost`. [Peek at a dead-letter sample](src/MiniBus.Tooling.Web/README.md#dead-letter-samples) alongside a timeline with an optional server-side Service Bus setting. Tooling Web remains read-only. The [local showcase](samples/MiniBus.Samples.Showcase/README.md) hosts its own recovery action for the session’s Inventory queue.
 
 ## Development Workflow
 

@@ -29,7 +29,7 @@ For queue recovery use `new DeadLetterRoute("billing")`. Subscription recovery r
 
 Fix the cause first. Check contract compatibility, payload availability, inbox retention and business effects. Compare the preview sequence and enqueue time with inspection results. Supply a non-sensitive incident reference (1–256 characters) and explicitly confirm within five minutes. Only the next available delivery can be locked. A mismatch stops recovery and an unsettled lock may need to expire. No batch or topic replay is available.
 
-The replacement retains payload, application headers including attempt history, and the original MiniBus inbox identity (original header, then logical ID, then broker ID). It gets a deterministic recovery ID for transport duplicate detection. Enable broker duplicate detection and keep the inbox record throughout recovery. Neither protects effects outside their scope or retention window. Use business idempotency keys and reconcile external effects before proceeding.
+The replacement keeps the payload and retry history. It copies application properties except `DeadLetterReason`, `DeadLetterErrorDescription`, `MiniBus.Exception.Type` and `MiniBus.Exception.Message`. It sets the broker and MiniBus message IDs to a deterministic recovery ID for transport duplicate detection. The original ID header preserves the inbox identity using the first nonblank original header, logical ID or broker ID. Enable broker duplicate detection and keep the inbox record throughout recovery. Neither protects effects outside their scope or retention window. Use business idempotency keys and reconcile external effects before proceeding.
 
 ### Local emulator
 
