@@ -98,7 +98,9 @@
       margin-bottom: 12px;
     }
     .features p { max-width: 45ch; margin: 6px 0 0; }
-    #guide { border-top: 1px solid var(--line); padding-top: 32px; }
+    #performance { padding-bottom: 32px; }
+    #performance .grid-2 { margin-bottom: 16px; }
+    #performance, #guide { border-top: 1px solid var(--line); padding-top: 32px; }
     details { margin: 10px 0; padding: 0 24px; overflow-wrap: anywhere; scroll-margin-top: 12px; }
     details[open] { padding-bottom: 24px; }
     summary { cursor: pointer; color: var(--accent); padding: 16px 0; }
@@ -473,10 +475,11 @@
 
     <section id="overview" aria-labelledby="headline">
       <h1 id="headline">Reliable messaging for <span>Azure Functions</span></h1>
-      <p class="lead">Write your business logic in C# handlers. MiniBus handles routing and retries for Azure Service Bus messages.</p>
+      <p class="lead">MiniBus retries transient failures in your C# handlers. With the SQL inbox and outbox, it skips completed work when Azure Service Bus redelivers a message and resumes pending sends after a crash.</p>
       <nav class="actions" aria-label="Explore MiniBus">
         <a class="primary" href="#start">Run the sample</a>
         <a href="#guide">Developer guide ↓</a>
+        <a href="#performance">Performance ↓</a>
         <a href="#scaling">Scale on Azure ↓</a>
         <a href="#tooling">Tooling / monitoring ↓</a>
       </nav>
@@ -494,7 +497,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m0 1 2 2 5-5"/></svg>
             Recover after a crash
           </a>
-          <p>With the SQL inbox and outbox, MiniBus skips completed work on redelivery and retries pending sends.</p>
+          <p>Save an invoice and queue its receipt in one SQL transaction. If the worker stops after commit, another can send the receipt.</p>
         </div>
         <div>
           <a href="#sagas">
@@ -504,6 +507,25 @@
           <p>Use a saga to follow an invoice across messages and act if payment misses its deadline.</p>
         </div>
       </div>
+    </section>
+
+    <section id="performance" aria-labelledby="performance-title">
+      <h2 id="performance-title">How fast is MiniBus with the SQL outbox?</h2>
+      <p>In one local run with SQL Server and the Azure Service Bus emulator, four producers and four consumers processed 100 commands per test, each with a distinct saga key.</p>
+      <div class="grid-2">
+        <div class="mini-card">
+          <h3>Steady traffic</h3>
+          <p>At 50 commands per second, <strong>at least 95 of 100 commands settled within 40 ms</strong> of their scheduled arrival, including time in the queue.</p>
+        </div>
+        <div class="mini-card">
+          <h3>Burst traffic</h3>
+          <p>When all 100 commands arrived together, MiniBus finished sending and settling them in <strong>700 ms</strong>, averaging <strong>143 commands per second</strong>.</p>
+        </div>
+      </div>
+      <p>Across all 24 benchmark cases, including eight with simulated send failures, each command updated its SQL counter exactly once.
+        <a href="https://github.com/kipurane/MiniBus/blob/main/docs/delivery-benchmark.md#local-baseline">See the full results</a>.</p>
+      <p>The local test excludes Azure Functions startup and scaling.
+        <a href="https://github.com/kipurane/MiniBus/blob/main/docs/hosted-delivery.md">Benchmark your Azure deployment</a> to measure capacity for your workload.</p>
     </section>
 
     <section id="guide" aria-labelledby="guide-title">
