@@ -59,6 +59,64 @@ internal sealed class RecoveryJournal : IDisposable
         }
     }
 
+    private static readonly JsonSerializerOptions StatusOptions = new()
+    {
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true,
+        AllowDuplicateProperties = false
+    };
+
+    public static async Task<DeadLetterRecoveryStatus> ReadStatusAsync(string directory, string recoveryId,
+        string ns, string entity, string? topic, string destination, CancellationToken token)
+    {
+        try
+        {
+            var path = Path.Combine(directory, recoveryId + ".jsonl");
+            using var reader = new StreamReader(path);
+            DeadLetterPreview? first = null;
+            var status = DeadLetterRecoveryStatus.Unavailable;
+            while (await reader.ReadLineAsync(token).ConfigureAwait(false) is { } line)
+            {
+                token.ThrowIfCancellationRequested();
+                var entry = JsonSerializer.Deserialize<StatusEntry>(line, StatusOptions);
+                if (entry?.Preview is not { } preview || entry.At == default ||
+                    string.IsNullOrWhiteSpace(entry.Actor) || string.IsNullOrWhiteSpace(entry.Reason) ||
+                    entry.Reason.Length > 256 || preview.RecoveryId != recoveryId ||
+                    preview.Namespace != ns || preview.Entity != entity || preview.Topic != topic ||
+                    preview.Destination != destination || preview.EnqueuedAt == default ||
+                    preview.SequenceNumber <= 0 || preview.ExpiresAt == default ||
+                    first != null && first != (preview with { ExpiresAt = first.ExpiresAt }))
+                {
+                    return DeadLetterRecoveryStatus.Unavailable;
+                }
+
+                first ??= preview;
+                status = (status, entry.Stage) switch
+                {
+                    (DeadLetterRecoveryStatus.Unavailable, nameof(RecoveryStage.SendUnknown)) => DeadLetterRecoveryStatus.SendUnknown,
+                    (DeadLetterRecoveryStatus.SendUnknown, nameof(RecoveryStage.Sent)) => DeadLetterRecoveryStatus.Sent,
+                    (DeadLetterRecoveryStatus.Sent or DeadLetterRecoveryStatus.CompletionUnknown,
+                        nameof(RecoveryStage.CompletionUnknown)) => DeadLetterRecoveryStatus.CompletionUnknown,
+                    (DeadLetterRecoveryStatus.CompletionUnknown, nameof(RecoveryStage.Completed)) => DeadLetterRecoveryStatus.Completed,
+                    _ => DeadLetterRecoveryStatus.Unavailable
+                };
+                if (status == DeadLetterRecoveryStatus.Unavailable)
+                    return status;
+            }
+            return status;
+        }
+        catch (FileNotFoundException)
+        {
+            return DeadLetterRecoveryStatus.Missing;
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return DeadLetterRecoveryStatus.Unavailable;
+        }
+    }
+
+    private sealed record StatusEntry(DateTimeOffset At, DeadLetterPreview Preview, string Actor, string Reason, string Stage);
+
     public void Record(RecoveryStage stage)
     {
         var entry = new Entry(DateTimeOffset.UtcNow, _preview, _actor, _reason, stage);

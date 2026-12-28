@@ -1,11 +1,10 @@
-using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using MiniBus.Tooling.Core;
 
 internal sealed record Snapshot(bool Down, List<Order> Orders, int Tooling, bool Empty, bool QueueAvailable);
 
 internal sealed class Workflow(Store store, ServiceBusReceiver receiver, IMiniBusDeadLetterRecovery recovery,
-    string directory, int tooling)
+    IMiniBusDeadLetterRecoveryStatusReader statuses, int tooling)
 {
     private DeadLetterPreview? _preview;
     private string? _nonce;
@@ -43,16 +42,18 @@ internal sealed class Workflow(Store store, ServiceBusReceiver receiver, IMiniBu
 
         foreach (var order in orders.Where(o => o.Recovery != null))
         {
-            var path = Path.Combine(directory, order.Recovery + ".jsonl");
-            if (!File.Exists(path)) continue;
-            var last = (await File.ReadAllLinesAsync(path, token)).LastOrDefault();
-            if (last is null) continue;
-            using var entry = JsonDocument.Parse(last);
-            var stage = entry.RootElement.GetProperty("Stage").GetString();
-            order.Sent = stage is "Sent" or "CompletionUnknown" or "Completed";
-            order.Settled = stage == "Completed" && head?.SequenceNumber != order.Sequence;
+            await ReadRecoveryAsync(order, head?.SequenceNumber, statuses, token);
         }
         return new(down, orders, tooling, head is null, QueueAvailable: true);
+    }
+
+    internal static async Task ReadRecoveryAsync(Order order, long? headSequence,
+        IMiniBusDeadLetterRecoveryStatusReader statuses, CancellationToken token)
+    {
+        var status = await statuses.GetStatusAsync(order.Recovery!, token);
+        order.Sent = status is DeadLetterRecoveryStatus.Sent or DeadLetterRecoveryStatus.CompletionUnknown
+            or DeadLetterRecoveryStatus.Completed;
+        order.Settled = status == DeadLetterRecoveryStatus.Completed && headSequence != order.Sequence;
     }
 
     public async Task<IResult> Act(ActionRequest request, CancellationToken token)
@@ -111,8 +112,10 @@ internal sealed class Workflow(Store store, ServiceBusReceiver receiver, IMiniBu
         {
             await recovery.ResubmitAsync(preview, request.Reason, true, token);
         }
-        catch (InvalidOperationException) when (!File.Exists(Path.Combine(directory, preview.RecoveryId + ".jsonl")))
+        catch (InvalidOperationException)
         {
+            if (await statuses.GetStatusAsync(preview.RecoveryId, token) != DeadLetterRecoveryStatus.Missing)
+                throw;
             // The provider validates the locked head before opening its mandatory send journal.
             await store.Execute("UPDATE dbo.ShowcaseOrders SET Recovery=NULL WHERE Number=@number", token,
                 ("@number", current.Number));

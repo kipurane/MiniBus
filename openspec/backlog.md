@@ -10,7 +10,7 @@ Build on the [production reliability fixes](#production-reliability) by tackling
 
 ### Architecture review follow-ups
 
-The [review of d3b92a0](../docs/architecture-review.md#architecture-follow-ups) identified five items. The SQL changes address the two high-priority risks. Showcase submission recovery is complete. The other medium-priority items remain proposals.
+The [review of d3b92a0](../docs/architecture-review.md#architecture-follow-ups) identified five items. The SQL changes address the two high-priority risks. Showcase submission recovery and dead-letter recovery status are complete. Host-independent processing remains a proposal.
 
 #### High priority
 
@@ -20,7 +20,7 @@ The [review of d3b92a0](../docs/architecture-review.md#architecture-follow-ups) 
 #### Medium priority
 
 - [x] **Recover interrupted showcase submissions** [Verification](changes/recover-showcase-submissions/tasks.md#verification) (`recover-showcase-submissions`). Make order creation and the intent to send durable together. Evaluate the SQL producer outbox. Exercise failure before send, lost acknowledgement and restart. Show unresolved submissions and let the presenter continue safely without duplicating an invoice.
-- [ ] **Expose dead-letter recovery status** (`expose-dead-letter-recovery-status`). Provide an authorized, read-only status query in tooling. Move journal parsing out of the showcase. Test missing, unreadable, uncertain, acknowledged and completed records after restart. Keep settlement evidence separate from reservation evidence.
+- [x] **Expose dead-letter recovery status** [Verification](changes/expose-dead-letter-recovery-status/tasks.md#verification) (`expose-dead-letter-recovery-status`). Provide an authorized, read-only status query in tooling. Move journal parsing out of the showcase. Test missing, unreadable, uncertain, acknowledged and completed records after restart. Keep settlement evidence separate from reservation evidence.
 - [ ] **Evaluate host-independent processing** (`evaluate-host-independent-processing`). When a second host is proposed, map what it shares with the Functions pipeline. Record whether extraction is warranted. Verify equivalent retry scopes, duplicate handling, commit order and settlement behavior before moving orchestration. Keep Azure SDK types out of Core.
 
 ### Production tooling

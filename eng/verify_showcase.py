@@ -29,11 +29,16 @@ def check_restart(ports, env, stages):
         settings = dict(env, ShowcaseDirectory=directory, ShowcaseSql=env["Parameters__billing-sql"],
                         ShowcasePort=str(port), ToolingPort=str(ports["Tooling"]), AmqpPort=str(ports[5672]),
                         ManagementPort=str(ports[5300]))
-        journal = Path(directory) / "replacement.jsonl"
+        recovery_id = "recover-" + "A" * 64  # ProbeStatus.Id in ShowcaseSmoke
+        journal = Path(directory) / f"{recovery_id}.jsonl"
+        preview = dict(Namespace="localhost", Entity="inventory-queue", Topic=None, SequenceNumber=42,
+                       EnqueuedAt="1970-01-01T00:00:00Z", Destination="inventory-queue",
+                       RecoveryId=recovery_id, ExpiresAt="2026-01-01T00:05:00Z")
         for stage in stages:
-            if stage != "Queued":
+            if stage not in ("Queued", "Missing"):
                 with journal.open("a") as stream:
-                    print(json.dumps({"Stage": stage}), file=stream)
+                    print(json.dumps(dict(Stage=stage, Preview=preview, Actor="presenter", Reason="test",
+                                          At="2026-01-01T00:00:00Z")), file=stream)
             process = subprocess.Popen(["dotnet", "bin/Debug/net10.0/MiniBus.Samples.Showcase.dll"],
                                        cwd=project, env=settings, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -53,7 +58,9 @@ def check_restart(ports, env, stages):
                 if stage == "Queued":
                     if order["submission"] != "Queued" or order["received"] or order["done"]:
                         raise SystemExit("Restarted presenter lost pending submission evidence.")
-                elif not order["sent"] or order["done"] != (stage == "Completed") or order["reservations"] != 1:
+                elif (order["sent"] != (stage in ("Sent", "CompletionUnknown", "Completed"))
+                      or order["settled"] != (stage == "Completed") or order["done"] != order["settled"]
+                      or order["reservations"] != 1):
                     raise SystemExit("Restarted presenter reported an incorrect recovery outcome.")
             finally:
                 connection.close()
@@ -77,7 +84,7 @@ def fresh_session(ports, env):
     smoke("--hold")
     check_restart(ports, env, ["Queued"])
     smoke("--resume")
-    check_restart(ports, env, ["CompletionUnknown", "Completed"])
+    check_restart(ports, env, ["Missing", "SendUnknown", "Sent", "CompletionUnknown", "Completed"])
 
 
 def session(cancel_during_startup=False):
