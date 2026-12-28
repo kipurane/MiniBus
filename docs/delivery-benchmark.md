@@ -8,6 +8,8 @@ ACCEPT_EULA=Y python3 eng/benchmark_delivery.py
 
 The runner builds in Release, starts a disposable Billing stack on free ports and removes its containers and volumes on exit. It clears inherited service targets. The benchmark creates a database on that stack and applies the shipped SQL scripts in filename order. Allow several minutes. A complete run prints 24 JSON objects among the build and container logs. Discard incomplete runs.
 
+For Azure Functions scale-out and timer sizing, see [Testing a deployment](scaling-on-azure.md#test-a-deployment).
+
 ## Workload
 
 Both paths use MiniBus's Azure Service Bus transport and the emulator's Billing queue with broker duplicate detection disabled. Direct producers send immediately. Durable producers commit one inbox reservation and one outgoing operation per input. One SQL dispatcher claims up to 100 rows at a time and waits 5 ms between polls. The harness calls the transport and persistence APIs in process. Azure Functions startup, scaling and timer cadence are outside the measurement.

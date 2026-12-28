@@ -1,5 +1,7 @@
 # MiniBus.AzureFunctions
 
+See [Scaling MiniBus on Azure](https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md#choose-concurrency) for Service Bus trigger settings, hosting plans and shared state.
+
 Configure stable wire identities through `options.MessageIdentities` in `AddMiniBusAzureFunctions`. The processor and dependency-injected transport and SQL services share that registry. See the root README for aliases and deployment order.
 
 `MiniBus.AzureFunctions` provides Azure Functions isolated worker integration for processing Azure Service Bus trigger messages through MiniBus.

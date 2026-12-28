@@ -1,5 +1,7 @@
 # MiniBus.Samples.Billing.FunctionApp
 
+Before running multiple instances, [configure shared saga state and size the Billing dispatcher](../../docs/scaling-on-azure.md#protect-shared-state).
+
 This sample is the runnable Billing reference workflow for MiniBus. Together with the sibling Inventory Function App under `samples/MiniBus.Samples.Inventory.FunctionApp`, it shows a focused two-endpoint local path through Azure Service Bus transport:
 
 - manual queue and topic/subscription Service Bus trigger wrappers

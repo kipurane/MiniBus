@@ -40,6 +40,8 @@ The [processor](src/MiniBus.AzureFunctions/Processing/MiniBusProcessor.cs) follo
 
 An independent dispatcher can send committed outbox rows as soon as the SQL transaction commits. Inbound completion does not wait for the drain. Delivery is at least once, so consumers must tolerate duplicates. An application's separate database transaction, HTTP calls and Blob writes are outside the default SQL transaction.
 
+See [Scaling MiniBus on Azure](docs/scaling-on-azure.md) for hosting plans, concurrent deliveries, SQL outbox capacity and a load test plan.
+
 ## Projects
 
 - [`src/MiniBus.Core`](https://github.com/kipurane/MiniBus/tree/main/src/MiniBus.Core): message contracts, handler APIs, context, serialization, routing, recoverability, saga abstractions, and persistence abstractions.

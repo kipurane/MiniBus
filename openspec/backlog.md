@@ -4,7 +4,7 @@ See the [project guide](project.md) for architecture and design decisions.
 
 ## Remaining feature backlog
 
-Track active and completed work here as OpenSpec changes are proposed, implemented and archived. See [throughput and operations](#throughput-and-operations) for performance work and the [deferred feature backlog](#deferred-feature-backlog) for longer-term ideas.
+Track active and completed work here as OpenSpec changes are proposed, implemented and archived. Start scaling work with [hosted performance and multi-instance testing](#azure-scaling-roadmap) and the [deferred feature backlog](#deferred-feature-backlog) for longer-term ideas.
 
 Build on the [production reliability fixes](#production-reliability) by tackling [production tooling](#production-tooling) in the order below before extending the framework. The [architecture review](../docs/architecture-review.md) records the code paths, local reproductions, comparison with NServiceBus and MassTransit, and measurements behind these TODOs. Unchecked items are proposals for future work.
 
@@ -228,8 +228,29 @@ These are the highest priority fixes from the [review findings](../docs/architec
 Use the [local timing method and workload matrix](../docs/architecture-review.md#bottlenecks-and-how-to-measure-them) to establish a baseline before changing defaults. [Production tooling](#production-tooling) items 5 and 7 cover cleanup and query performance.
 
 - [x] [Benchmark direct and durable delivery](../docs/delivery-benchmark.md) under steady load, bursts and dependency failures. [Verification](changes/benchmark-delivery/tasks.md#verification). Record p50/p95/p99 end-to-end latency, throughput, allocations, pool waits, lock loss, backlog recovery time and duplicate effects across host concurrency and saga key distributions.
-- [ ] Compare sequential dispatch with bounded concurrency, grouped sends and batched SQL writes. Preserve per-row outcomes, scheduling, cancellation and deterministic replay. Verify lease headroom and the timer's ability to catch up.
-- [ ] Measure SQL transaction duration with slow handlers, claim-check reads and writes, and large outgoing batches. Profile serialization, header copies, handler reflection and Blob container checks before optimizing them.
+
+#### Azure scaling roadmap
+
+Follow the [Azure scaling guide](../docs/scaling-on-azure.md) in this order. The existing benchmark runs in process against local services. Keep its results separate from hosted measurements.
+
+##### P0 — Establish capacity and correctness
+
+- [ ] **1. Benchmark end-to-end delivery on Azure Functions** (`benchmark-hosted-delivery`). Extend the local matrix with cold starts, steady traffic, bursts and dependency failures on isolated Azure resources. Compare direct and durable delivery through downstream settlement. Record plan, instance count, concurrency, payload size, key distribution, p50/p95/p99 latency, useful throughput, backlog drain time and cost. Measure transaction duration and pool waits with slow handlers, Blob reads and writes and large outgoing batches. Profile serialization, header copies, handler reflection and Blob container checks before optimizing. Document opt-in, limits and cleanup.
+- [ ] **2. Test multi-instance correctness** (`test-multi-instance-delivery`). Prove overlap across separate workers sharing SQL and Service Bus. Race duplicate IDs, concurrent saga starts and updates, dispatcher claims and lease expiry. Interrupt workers before and after commit and after send. Reconcile inbox keys, business effects, saga versions, replay IDs and settlements after recovery.
+- [ ] **3. Validate production hosting guidance** (`validate-hosting-guidance`). Use the results to publish reproducible host settings, scale limits, lease sizing and rollback criteria for SQL and direct endpoints. Check sample configurations against the [guide](../docs/scaling-on-azure.md) and flag process-local saga state in scaled deployments.
+
+##### P1 — Improve delivery under load
+
+- [ ] **4. Increase SQL outbox throughput** (`scale-sql-outbox-dispatch`). Compare sequential dispatch with bounded concurrency, grouped sends, batched SQL writes and multiple claim owners. Preserve per-row outcomes, scheduling, cancellation and deterministic replay. Verify lease headroom and the timer's ability to catch up.
+- [ ] **5. Support Service Bus sessions** (`support-service-bus-sessions`). Carry business keys across sends, publishes, outbox, retries, timeouts and replay. Cover manual and generated triggers, session-enabled topology, same-key serialization, independent keys, lock loss and ordering limits.
+- [ ] **6. Detect downstream saturation** (`observe-scaling-pressure`). Correlate existing dispatcher health with arrival and settlement rates, host concurrency, SQL waits, throttling, lock loss and saga conflicts. Exercise backpressure during an outage and verify alerts and recovery as load falls.
+
+##### P2 — Optimize specialized workloads
+
+- [ ] **7. Evaluate batch receiving** (`evaluate-batch-receiving`). Compare independent messages with single delivery. Verify per-message scopes, lock budgets, partial failures, retries and settlement before recommending batch sizes.
+- [ ] **8. Evaluate streaming payloads** (`evaluate-streaming-payloads`). Compare peak memory and latency with buffered Blob claim-check under concurrency. Exercise cancellation, retry, retention and stream disposal.
+
+#### Core performance
 
 See the [Core performance review](../docs/performance-review.md#serialization-before-and-after) for benchmark results, regression tests and reproduction steps.
 
@@ -244,7 +265,6 @@ See the [Core performance review](../docs/performance-review.md#serialization-be
 This list captures capabilities that may become valuable later but should not distract from the active framework baseline. Promote an item into the remaining feature backlog only when there is a clear use case, an OpenSpec proposal, and a reason to implement it in the next planning horizon.
 
 - [ ] Add a SQL-managed scheduled-message store and dispatcher if MiniBus needs transport-independent delayed delivery, timeout cancellation/replacement, or operational inspection beyond Azure Service Bus scheduled messages.
-- [ ] Add Service Bus sessions support where ordering or saga-heavy workflows need it.
 - [ ] Add request/reply if a workflow needs typed responses. Define correlation, deadlines, fault replies, late responses and outbox behavior first.
 - [ ] Add optional Azure Table Storage inbox and saga persistence if MiniBus needs a SQL-free Azure Storage reliability mode for lightweight/serverless workloads.
 - [ ] Add an optional one-topic-per-event-type topology if the shared topic plus subscription filter model becomes too limiting.
