@@ -241,7 +241,7 @@ Follow the [Azure scaling guide](../docs/scaling-on-azure.md) in this order. The
 
 ##### P1 — Improve delivery under load
 
-- [ ] **4. Increase SQL outbox throughput** (`scale-sql-outbox-dispatch`). Compare sequential dispatch with bounded concurrency, grouped sends, batched SQL writes and multiple claim owners. Preserve per-row outcomes, scheduling, cancellation and deterministic replay. Verify lease headroom and the timer's ability to catch up.
+- [x] **4. Increase SQL outbox throughput** [Local verification](changes/scale-sql-outbox-dispatch/tasks.md#verification) (`scale-sql-outbox-dispatch`). Compare sequential dispatch with bounded concurrency, grouped sends, batched SQL writes and multiple claim owners. Preserve per-row outcomes, scheduling, cancellation and deterministic replay. Verify lease headroom and the timer's ability to catch up.
 - [ ] **5. Support Service Bus sessions** (`support-service-bus-sessions`). Carry business keys across sends, publishes, outbox, retries, timeouts and replay. Cover manual and generated triggers, session-enabled topology, same-key serialization, independent keys, lock loss and ordering limits.
 - [ ] **6. Detect downstream saturation** (`observe-scaling-pressure`). Correlate existing dispatcher health with arrival and settlement rates, host concurrency, SQL waits, throttling, lock loss and saga conflicts. Exercise backpressure during an outage and verify alerts and recovery as load falls.
 

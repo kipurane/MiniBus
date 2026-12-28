@@ -168,6 +168,8 @@ services.AddSingleton<IMiniBusOutboxDispatcher>(provider =>
     provider.GetRequiredService<AzureServiceBusTransportDispatcher>());
 ```
 
+SQL dispatch defaults to one operation at a time. For independent messages and thread-safe dependencies, set `DispatcherMaxConcurrency` to a positive limit per batch. See [dispatch sizing](docs/scaling-on-azure.md#size-the-outbox-dispatcher).
+
 Outbox claims use `OutboxClaimLeaseDuration` to recover from crashed dispatchers. Measure the time to finish a whole batch. If a lease expires while a worker is still sending, another worker can claim the same operation. Monitor oldest pending age as well as dispatch counts. See [SQL outbox operating limits](src/MiniBus.Persistence.Sql/README.md#operating-limits).
 
 Applications that need custom connection ownership can still provide a concrete SQL connection factory:

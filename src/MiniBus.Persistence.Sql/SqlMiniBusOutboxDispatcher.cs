@@ -67,6 +67,9 @@ public sealed class SqlMiniBusOutboxDispatcher
     internal async Task<SqlMiniBusOutboxDispatchResult> DispatchPendingBatchAsync(
         CancellationToken cancellationToken = default)
     {
+        var concurrency = _options.DispatcherMaxConcurrency;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(concurrency, nameof(_options.DispatcherMaxConcurrency));
+
         var batchScope = _metrics.StartBatch();
         var claimedCount = 0;
         var dispatched = 0;
@@ -79,7 +82,27 @@ public sealed class SqlMiniBusOutboxDispatcher
             failed = claim.FailedCount;
             claim.ThrowIfAllFailed();
 
-            foreach (var operation in claim.Operations)
+            if (concurrency == 1)
+            {
+                foreach (var operation in claim.Operations)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    await DispatchOneAsync(operation).ConfigureAwait(false);
+                }
+            }
+            else
+            {
+                var options = new ParallelOptions
+                {
+                    CancellationToken = cancellationToken,
+                    MaxDegreeOfParallelism = concurrency
+                };
+                // A sibling's status error stops new work but must not cancel in-flight status writes.
+                await Parallel.ForEachAsync(claim.Operations, options,
+                    (operation, _) => DispatchOneAsync(operation)).ConfigureAwait(false);
+            }
+
+            async ValueTask DispatchOneAsync(MiniBusOutboxStoredOperation operation)
             {
                 var operationScope = _metrics.StartOperation();
                 bool recorded;
@@ -91,7 +114,7 @@ public sealed class SqlMiniBusOutboxDispatcher
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
-                    failed++;
+                    Interlocked.Increment(ref failed);
                     var outcome = SqlMiniBusOutboxDispatchOutcomes.Failed;
                     try
                     {
@@ -106,17 +129,17 @@ public sealed class SqlMiniBusOutboxDispatcher
                         _metrics.RecordOperation(operation, operationScope, outcome);
                     }
 
-                    continue;
+                    return;
                 }
 
                 if (recorded)
                 {
-                    dispatched++;
+                    Interlocked.Increment(ref dispatched);
                     _metrics.RecordOperation(operation, operationScope, SqlMiniBusOutboxDispatchOutcomes.Succeeded);
                 }
                 else
                 {
-                    failed++;
+                    Interlocked.Increment(ref failed);
                     _metrics.RecordOperation(operation, operationScope, SqlMiniBusOutboxDispatchOutcomes.ClaimLost);
                 }
             }

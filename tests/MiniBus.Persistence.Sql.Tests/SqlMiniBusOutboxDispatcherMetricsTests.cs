@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using MiniBus.Core.Contracts;
 using MiniBus.Core.Persistence;
@@ -54,7 +55,7 @@ public sealed class SqlMiniBusOutboxDispatcherMetricsTests
 
         Assert.Equal(1, dispatched);
         Assert.Equal(10, store.BatchSize);
-        Assert.Contains(operations[0].Id, store.Dispatched);
+        Assert.Contains(operations[0].Id, store.DispatchStatusAttempts);
         Assert.Contains(operations[1].Id, store.Failed);
 
         var batch = Assert.Single(metrics.Measurements, measurement =>
@@ -113,7 +114,7 @@ public sealed class SqlMiniBusOutboxDispatcherMetricsTests
 
         Assert.Equal(new SqlMiniBusOutboxDispatchResult(1, 0, 1), result);
         Assert.Equal(operation.AttemptCount, Assert.Single(store.StatusAttempts));
-        Assert.Equal(operation.Id, Assert.Single(sendFails ? store.Failed : store.Dispatched));
+        Assert.Equal(operation.Id, Assert.Single(sendFails ? store.Failed : store.DispatchStatusAttempts));
         const string outcome = SqlMiniBusOutboxMetricTags.MiniBusSqlOutboxDispatchOutcome;
         const string kind = SqlMiniBusOutboxMetricTags.MiniBusOutboxOperationKind;
         var perOperation = metrics.Measurements.Where(m => m.Tags.ContainsKey(kind)).ToArray();
@@ -185,7 +186,178 @@ public sealed class SqlMiniBusOutboxDispatcherMetricsTests
         var dispatched = await outboxDispatcher.DispatchPendingAsync();
 
         Assert.Equal(1, dispatched);
-        Assert.Contains(operation.Id, store.Dispatched);
+        Assert.Contains(operation.Id, store.DispatchStatusAttempts);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task DispatchPendingAsync_InvalidConcurrencyDoesNotClaim(int limit)
+    {
+        var store = new RecordingOutboxStore([]);
+        var dispatcher = new SqlMiniBusOutboxDispatcher(store, new RecordingOutboxDispatcher(),
+            new MiniBusSqlPersistenceOptions { DispatcherMaxConcurrency = limit });
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => dispatcher.DispatchPendingAsync());
+        Assert.Null(store.BatchSize);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task DispatchPendingAsync_CancellationStopsAtLimitAndJoinsWorkers(int limit)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var store = new RecordingOutboxStore(Enumerable.Range(0, 6)
+            .Select(_ => CreateOperation(MiniBusOutboxOperationKind.Send)).ToArray());
+        var options = new MiniBusSqlPersistenceOptions();
+        if (limit > 1)
+        {
+            options.DispatcherMaxConcurrency = limit;
+        }
+
+        var started = 0;
+        var finished = 0;
+        var transport = new CallbackDispatcher(async (_, token) =>
+        {
+            if (Interlocked.Increment(ref started) == limit)
+            {
+                cancellation.Cancel();
+            }
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), token);
+            }
+            finally
+            {
+                Interlocked.Increment(ref finished);
+            }
+        });
+        var dispatcher = new SqlMiniBusOutboxDispatcher(store, transport, options);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => dispatcher.DispatchPendingAsync(cancellation.Token));
+        Assert.Equal(limit, started);
+        Assert.Equal(limit, finished);
+        Assert.Empty(store.StatusAttempts);
+    }
+
+    [Fact]
+    public async Task DispatchPendingBatchesAsync_MixedConcurrentResultsStopFurtherClaims()
+    {
+        var sent = CreateOperation(MiniBusOutboxOperationKind.Send);
+        var stale = CreateOperation(MiniBusOutboxOperationKind.Send) with { AttemptCount = 3 };
+        var failed = CreateOperation(MiniBusOutboxOperationKind.Publish);
+        var store = new RecordingOutboxStore([sent, stale, failed]) { LostClaim = stale.Id };
+        var dispatcher = new SqlMiniBusOutboxDispatcher(store,
+            new RecordingOutboxDispatcher { FailingOperationId = failed.Id },
+            new MiniBusSqlPersistenceOptions { DispatcherMaxConcurrency = 2 });
+
+        Assert.Equal(1, await dispatcher.DispatchPendingBatchesAsync(3));
+        Assert.Equal(1, store.Claims);
+        Assert.Equal(failed.Id, Assert.Single(store.Failed));
+        Assert.Contains(stale.Id, store.DispatchStatusAttempts);
+        Assert.Contains(sent.Id, store.DispatchStatusAttempts);
+        Assert.Equal(new[] { 1, 1, 3 }, store.StatusAttempts.Order());
+    }
+
+    [Fact]
+    public async Task DispatchPendingAsync_StatusWritesOccupySlotsUntilCompletion()
+    {
+        var rows = Enumerable.Range(0, 3).Select(_ => CreateOperation(MiniBusOutboxOperationKind.Send)).ToArray();
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var third = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writes = 0;
+        var store = new RecordingOutboxStore(rows)
+        {
+            BeforeDispatchStatus = () =>
+            {
+                if (Interlocked.Increment(ref writes) == 2)
+                {
+                    blocked.SetResult();
+                }
+                return release.Task;
+            }
+        };
+        var transport = new CallbackDispatcher((row, _) =>
+        {
+            if (row.Id == rows[2].Id)
+            {
+                third.SetResult();
+            }
+            return Task.CompletedTask;
+        });
+        var dispatcher = new SqlMiniBusOutboxDispatcher(store, transport,
+            new MiniBusSqlPersistenceOptions { DispatcherMaxConcurrency = 2 });
+
+        var drain = dispatcher.DispatchPendingAsync();
+        await blocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            await Assert.ThrowsAsync<TimeoutException>(() => third.Task.WaitAsync(TimeSpan.FromMilliseconds(100)));
+            Assert.Empty(store.DispatchStatusAttempts);
+        }
+        finally
+        {
+            release.SetResult();
+        }
+        Assert.Equal(3, await drain);
+        Assert.True(third.Task.IsCompletedSuccessfully);
+        Assert.Equal(3, store.DispatchStatusAttempts.Count);
+    }
+
+    [Fact]
+    public async Task DispatchPendingAsync_StatusErrorStillWaitsForSiblingSuccess()
+    {
+        var good = CreateOperation(MiniBusOutboxOperationKind.Send);
+        var bad = CreateOperation(MiniBusOutboxOperationKind.Publish);
+        var queued = CreateOperation(MiniBusOutboxOperationKind.Send);
+        var unexpectedSend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new RecordingOutboxStore([good, bad, queued]) { FailRecording = true };
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = new CallbackDispatcher(async (row, token) =>
+        {
+            if (row.Id == queued.Id)
+            {
+                unexpectedSend.SetResult();
+                return;
+            }
+            if (row.Id == good.Id)
+            {
+                started.SetResult();
+                await release.Task.WaitAsync(token);
+                return;
+            }
+
+            await started.Task;
+            throw new InvalidOperationException("broker");
+        });
+        var dispatcher = new SqlMiniBusOutboxDispatcher(store, transport,
+            new MiniBusSqlPersistenceOptions { DispatcherMaxConcurrency = 2 });
+
+        var drain = dispatcher.DispatchPendingAsync();
+        await store.RecordingFailed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            await Assert.ThrowsAsync<TimeoutException>(() => unexpectedSend.Task.WaitAsync(TimeSpan.FromMilliseconds(100)));
+            Assert.False(drain.IsCompleted);
+        }
+        finally
+        {
+            release.SetResult();
+        }
+        await Assert.ThrowsAsync<IOException>(() => drain);
+        Assert.False(unexpectedSend.Task.IsCompleted);
+        Assert.Equal(good.Id, Assert.Single(store.DispatchStatusAttempts));
+        Assert.Equal(bad.Id, Assert.Single(store.Failed));
+    }
+
+    private sealed class CallbackDispatcher(Func<MiniBusOutboxStoredOperation, CancellationToken, Task> send)
+        : IMiniBusOutboxDispatcher
+    {
+        public Task DispatchAsync(MiniBusOutboxStoredOperation operation, CancellationToken cancellationToken = default)
+            => send(operation, cancellationToken);
     }
 
     private static MiniBusOutboxStoredOperation CreateOperation(MiniBusOutboxOperationKind kind)
@@ -216,7 +388,17 @@ public sealed class SqlMiniBusOutboxDispatcherMetricsTests
 
         public bool RejectStatus { get; init; }
 
-        public List<int> StatusAttempts { get; } = new();
+        public Guid? LostClaim { get; init; }
+
+        public int Claims { get; private set; }
+
+        public Func<Task>? BeforeDispatchStatus { get; init; }
+
+        public bool FailRecording { get; init; }
+
+        public TaskCompletionSource RecordingFailed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ConcurrentBag<int> StatusAttempts { get; } = new();
 
         async Task<SqlMiniBusOutboxClaimResult> ISqlMiniBusOutboxBatchStore.ClaimBatchAsync(
             int batchSize,
@@ -231,29 +413,35 @@ public sealed class SqlMiniBusOutboxDispatcherMetricsTests
 
         public int? BatchSize { get; private set; }
 
-        public List<Guid> Dispatched { get; } = new();
+        public ConcurrentBag<Guid> DispatchStatusAttempts { get; } = new();
 
-        public List<Guid> Failed { get; } = new();
+        public ConcurrentBag<Guid> Failed { get; } = new();
 
         public Task<IReadOnlyList<MiniBusOutboxStoredOperation>> ClaimPendingAsync(
             int batchSize,
             CancellationToken cancellationToken = default)
         {
+            Claims++;
             BatchSize = batchSize;
             return Task.FromResult<IReadOnlyList<MiniBusOutboxStoredOperation>>(
                 _operations
-                    .Where(operation => !Dispatched.Contains(operation.Id))
+                    .Where(operation => !DispatchStatusAttempts.Contains(operation.Id))
                     .ToArray());
         }
 
-        public Task<bool> TryMarkDispatchedAsync(
+        public async Task<bool> TryMarkDispatchedAsync(
             Guid operationId,
             int attemptCount,
             CancellationToken cancellationToken = default)
         {
             StatusAttempts.Add(attemptCount);
-            Dispatched.Add(operationId);
-            return Task.FromResult(!RejectStatus);
+            if (BeforeDispatchStatus is not null)
+            {
+                await BeforeDispatchStatus();
+            }
+
+            DispatchStatusAttempts.Add(operationId);
+            return !RejectStatus && LostClaim != operationId;
         }
 
         public Task<bool> TryMarkFailedAsync(
@@ -264,7 +452,12 @@ public sealed class SqlMiniBusOutboxDispatcherMetricsTests
         {
             StatusAttempts.Add(attemptCount);
             Failed.Add(operationId);
-            return Task.FromResult(!RejectStatus);
+            if (FailRecording)
+            {
+                RecordingFailed.SetResult();
+                throw new IOException("status");
+            }
+            return Task.FromResult(!RejectStatus && LostClaim != operationId);
         }
 
         public Task<int> CleanupAsync(CancellationToken cancellationToken = default)
