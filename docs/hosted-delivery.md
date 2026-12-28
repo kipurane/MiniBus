@@ -1,0 +1,41 @@
+# Measure delivery through Azure Functions
+
+Run one case at a time on disposable resources. The .NET driver uses MiniBus transport and SQL persistence directly, like the [local benchmark](delivery-benchmark.md). A separate Functions app consumes messages, commits SQL saga effects and explicitly completes each delivery. This measures a hosted receiver. The producer and single polling dispatcher run on the driver machine. The experiment bypasses MiniBusProcessor, generated wrappers and the production dispatcher timer.
+
+## Prepare a deployment
+
+1. Set a budget, a time limit and a maximum instance count. Use a fresh resource group with a dedicated Service Bus namespace, SQL server and database named `MiniBusBenchmark`, Storage account and .NET 10 isolated Functions app. Use a non-session queue named `minibus-benchmark` with duplicate detection disabled. Exclude all other senders, consumers and dispatchers. A name check cannot establish resource ownership.
+2. Apply [SQL scripts](../src/MiniBus.Persistence.Sql/Schema) in filename order, then [receipts.sql](../eng/HostedDelivery/receipts.sql) once. Allow both clients to access this database. Use separate queue send and listen credentials. Keep secrets in protected settings.
+3. Set `BenchmarkConsent=isolated`, `BenchmarkQueue=minibus-benchmark`, `BenchmarkSql` (SQL connection string) and `BenchmarkBus` (namespace connection string) on **both** the driver and Functions app. Set `AzureWebJobsStorage` to the isolated storage connection string on the app. Blob cases need container creation, read and write access. Keep the driver's environment out of build artifacts.
+4. From the repository root publish the worker and deploy the contents of the output directory using the app's normal deployment method. Verify that only `MeasureDelivery` is listening. Place the driver in the same region and record its size.
+
+```sh
+dotnet publish eng/HostedDelivery -c Release -o artifacts/hosted
+dotnet artifacts/hosted/HostedDelivery.dll --measure flex direct burst 4 unique 1024 1 0 inline unknown
+```
+
+## Run matched pairs
+
+The arguments after `--measure` are positional. Change one dimension at a time.
+
+| Argument | Options |
+| --- | --- |
+| Plan label | `flex`, `premium`, `consumption` or `local` for a disposable loopback emulator with an exclusive `billing-queue` and no Billing consumers |
+| Path | `direct` or `outbox` |
+| Load | `cold` offers one command. `steady` offers 100 at 20 ms intervals. `burst` and `fault` offer 100 immediately. |
+| Producer workers | 1 or 4 |
+| Saga keys | `shared` or `unique` |
+| ASCII payload bytes before JSON framing | 1024 or 65536 |
+| Commands per producer group | 1 or 20, always 1 for cold. Outbox commits one group per transaction. Direct sends each group sequentially. |
+| Delay inside consumer transaction in ms | 0 or 100 |
+| Storage | `inline` or `blob` to also create/check the container, upload and read back the payload inside the transaction |
+| Case cost in USD | Decimal estimate or `unknown` (JSON null). Reconcile against actual billed usage by time window and run ID. |
+
+For a cold candidate, let the app scale to zero first. Verify startup and instance activity in host traces before labelling a result cold. Repeat separately for each path. Warm up before measuring the other loads. Run steady, burst and fault with both worker counts and both key distributions on each path. Repeat bursts with slow handlers, Blob I/O, larger payloads and groups of 20. Fault injects one pre-send error and one lost acknowledgement. The retry must yield 101 completions and exactly one suppressed duplicate at index 1. This simulates sender failures only.
+
+## Interpret and clean up
+
+- Each JSON row includes a run ID and UTC start. Latency uses nearest ranks from scheduled arrival to the driver's first observation of each post-completion receipt. It includes queueing, the SQL receipt write and polling every 50 ms plus query time. Useful throughput and drain from the last offer include dispatch and the final evidence read. Counter verification runs afterward. Failure, missing evidence or a five-minute driver deadline invalidates the case.
+- Instances count distinct receipt writers using WEBSITE_INSTANCE_ID with machine name fallback. Check overlap separately. Record the deployed [host settings](../eng/HostedDelivery/host.json), overrides, plan size, workers per instance and scale limits. Defaults request eight concurrent calls and no prefetch. The consumer and outbox producer each limit concurrent SQL sessions to two per process. Slot wait sums time acquiring these application pool slots. Open time includes SqlClient pool acquisition and login, plus session creation on the producer. Internal SqlClient pool waits cannot be isolated from these totals. Transaction time sums consumer transaction work including saga retries. Producer transaction time covers outbox reservation through commit. All durations use milliseconds.
+- Capture CPU and allocation profiles on both processes in separate matched runs. Inspect JSON serialization, header copies, Blob container checks and, on the application endpoint using MiniBusProcessor, handler reflection. Save profiles beside configuration and billing evidence before proposing optimizations. Keep local observations separate.
+- On error stop offering traffic. The driver cannot recall accepted sends. Inspect pending rows, active and dead-letter counts and logs, including a possible completion before receipt failure. Discard contaminated runs. Stop the app, export sanitized evidence, then delete only the disposable group including blobs, database, broker and compute. Verify deletion and final charges. The tool never provisions or removes Azure resources.
