@@ -211,17 +211,119 @@
     }
 
     #scaling td[data-label]::before { content: attr(data-label); }
-    .production { text-align: center; margin: 20px 0; }
-    .production > strong, .production .route {
-      display: block;
-      padding: 12px;
-      background: var(--panel-2);
+    .production {
+      margin: 20px 0;
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--bg);
+      font-size: .95rem;
+      line-height: 1.4;
+    }
+    .production svg {
+      width: 21px;
+      height: 21px;
+      flex: none;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .production .source {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 12px;
+    }
+    .production .producers, .production .broker, .production figcaption, .route > div {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .production .producers { justify-self: end; }
+    .production figcaption { justify-content: center; }
+    .production .broker {
+      padding: 10px 20px;
+      border: 1px solid #387ca5;
       border-radius: 12px;
+      background: #102b46;
       color: var(--accent);
     }
-    .production .route { color: var(--accent-2); }
-    .production .route span { display: block; color: var(--text); margin-top: 6px; }
-    .production .grid-3 { margin: 12px 0; gap: 12px; }
+    .production small { display: block; color: var(--muted); font-size: .85rem; }
+    .production strong { font-size: 1.05rem; }
+    .production .grid-3 { gap: 0; align-items: start; }
+    .route { position: relative; padding-inline: 8px; }
+    /* Branch from the broker to the centre of each endpoint. */
+    .route::before {
+      content: "";
+      position: absolute;
+      inset: 20px 0 auto;
+      border-top: 2px solid #609fc4;
+    }
+    .route:first-child::before { left: 50%; }
+    .route:last-child::before { right: 50%; }
+    .production .arrow {
+      display: block;
+      width: 14px;
+      height: 26px;
+      margin: auto;
+      color: #609fc4;
+    }
+    .route .arrow { margin-top: 20px; }
+    @media (min-width: 961px) {
+      .route:nth-child(2)::after {
+        content: "";
+        position: absolute;
+        inset: 0 auto auto calc(50% - 1px);
+        height: 20px;
+        border-left: 2px solid #609fc4;
+      }
+    }
+    .route > div {
+      padding: 12px 16px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-top: 0;
+    }
+    .route .endpoint {
+      background: #103039;
+      border: 1px solid #317267;
+      border-radius: 12px 12px 0 0;
+      color: var(--accent-2);
+    }
+    .route > div:last-child { border-radius: 0 0 12px 12px; }
+    .route .return { color: var(--accent); }
+    .production figcaption {
+      margin-top: 22px;
+      padding-top: 16px;
+      border-top: 1px dashed #455374;
+      color: var(--muted);
+      font-size: .88rem;
+    }
+    @media (max-width: 960px) {
+      .production { padding: 16px 10px; }
+      .production .source { display: flex; flex-direction: column; gap: 4px; }
+      .production .producers { flex-wrap: wrap; justify-content: center; gap: 4px; }
+      .production .to-broker { flex-basis: 100%; transform: rotate(90deg); }
+      .production .broker { width: 100%; justify-content: center; padding-inline: 8px; }
+      .production .grid-3 { padding-left: 16px; }
+      .route { padding: 16px 0 0 18px; }
+      .route::before, .route:first-child::before, .route:last-child::before {
+        inset: 0 auto 0 0;
+        border-left: 2px solid #609fc4;
+        border-top: 0;
+      }
+      .route:last-child::before { height: 50px; }
+      .route .arrow {
+        position: absolute;
+        left: 2px;
+        top: 42px;
+        height: 17px;
+        margin: 0;
+        transform: rotate(-90deg);
+      }
+      .route > div { padding: 12px 10px; }
+    }
 
     .scale-path {
       display: flex;
@@ -242,19 +344,7 @@
     .scale-path .workers span { color: var(--accent-2); }
     @media (max-width: 960px) {
       #scaling td[data-label]::before { content: attr(data-label); }
-    .production { text-align: center; margin: 20px 0; }
-    .production > strong, .production .route {
-      display: block;
-      padding: 12px;
-      background: var(--panel-2);
-      border-radius: 12px;
-      color: var(--accent);
-    }
-    .production .route { color: var(--accent-2); }
-    .production .route span { display: block; color: var(--text); margin-top: 6px; }
-    .production .grid-3 { margin: 12px 0; gap: 12px; }
-
-    .scale-path { flex-direction: column; gap: 4px; }
+      .scale-path { flex-direction: column; gap: 4px; }
       .scale-path > div { width: 100%; }
       .scale-path .workers { grid-template-columns: repeat(2, 1fr); }
       .scale-path b { transform: rotate(90deg); }
@@ -675,15 +765,53 @@
       </table>
 
       <h3 id="production-architecture">Recommended production architecture</h3>
-      <div class="production">
-        <strong>Producers → Service Bus queues and subscriptions</strong>
-        <div class="grid-3">
-          <div class="route">↓ Billing on Flex<span>↓ Billing SQL</span><span>↓ Billing outbox workers</span><span>↩ Service Bus</span></div>
-          <div class="route">↓ Inventory on Flex<span>↓ Inventory SQL</span><span>↓ Inventory outbox workers</span><span>↩ Service Bus</span></div>
-          <div class="route">↓ Notifications on Flex<span>↓ Idempotent notification provider</span></div>
+      <figure class="production" aria-labelledby="production-architecture">
+        <div class="source">
+          <div class="producers">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4l18 8-18 8 3-8z M6 12h15"/></svg>
+            Producers
+            <svg class="to-broker" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12h21m-5-5 5 5-5 5"/></svg>
+          </div>
+          <div class="broker">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v14H2z M6 10v4m4-4v4m4-4v4m4-4v4"/></svg>
+            <div><strong>Azure Service Bus</strong><small>Queues and subscriptions</small></div>
+          </div>
         </div>
-        <strong>Optional Blob Storage for large payloads across all three endpoints</strong>
-      </div>
+        <div class="grid-3">
+          <div class="route">
+            <svg class="arrow" viewBox="0 0 14 26" preserveAspectRatio="none" aria-hidden="true"><path d="M7 0v23m-5-5 5 5 5-5"/></svg>
+            <div class="endpoint">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2 4 14h7l-1 8 10-13h-7z"/></svg>
+              <div><strong>Billing</strong><small>Flex Consumption</small></div>
+            </div>
+            <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0"/></svg> Billing SQL</div>
+            <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13v7h16v-7M12 15V3m-5 5 5-5 5 5"/></svg> Outbox workers</div>
+            <div class="return"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h11a6 6 0 0 1 0 12H8M9 3 4 8l5 5"/></svg> Publish to Service Bus</div>
+          </div>
+          <div class="route">
+            <svg class="arrow" viewBox="0 0 14 26" preserveAspectRatio="none" aria-hidden="true"><path d="M7 0v23m-5-5 5 5 5-5"/></svg>
+            <div class="endpoint">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2 4 14h7l-1 8 10-13h-7z"/></svg>
+              <div><strong>Inventory</strong><small>Flex Consumption</small></div>
+            </div>
+            <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0"/></svg> Inventory SQL</div>
+            <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13v7h16v-7M12 15V3m-5 5 5-5 5 5"/></svg> Outbox workers</div>
+            <div class="return"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h11a6 6 0 0 1 0 12H8M9 3 4 8l5 5"/></svg> Publish to Service Bus</div>
+          </div>
+          <div class="route">
+            <svg class="arrow" viewBox="0 0 14 26" preserveAspectRatio="none" aria-hidden="true"><path d="M7 0v23m-5-5 5 5 5-5"/></svg>
+            <div class="endpoint">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2 4 14h7l-1 8 10-13h-7z"/></svg>
+              <div><strong>Notifications</strong><small>Flex Consumption</small></div>
+            </div>
+            <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0"/></svg> Idempotent notification provider</div>
+          </div>
+        </div>
+        <figcaption>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10"/></svg>
+          Blob Storage is optional for large payloads across all three endpoints.
+        </figcaption>
+      </figure>
       <p class="callout">Use <code>InMemorySagaPersistence</code> only for local development and tests. Production replicas need shared durable state. Even a single instance can restart or scale to zero.</p>
 
       <h3 id="sql-plans">Which Azure SQL Database plan?</h3>
