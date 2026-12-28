@@ -60,7 +60,7 @@ def report_npm(report, packages):
 
 def audit_npm():
     result = subprocess.run([
-        "npm", "audit", "--package-lock-only", "--include=dev", "--include=optional",
+        "npm.cmd" if sys.platform == "win32" else "npm", "audit", "--package-lock-only", "--include=dev", "--include=optional",
         "--audit-level=high", "--json",
     ], cwd=CLIENT, stdout=subprocess.PIPE, text=True)
     report = json.loads(result.stdout)

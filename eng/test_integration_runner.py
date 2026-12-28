@@ -17,6 +17,7 @@ runner = runpy.run_path(str(Path(__file__).with_name("run-integration.py")))
 
 
 class PreflightTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Unix wrapper")
     def test_shell_reports_missing_tools_and_suppresses_failures(self):
         script = Path(__file__).with_name("test-integration.sh")
         with tempfile.TemporaryDirectory() as directory:
@@ -80,7 +81,7 @@ class PreflightTests(unittest.TestCase):
         allocate = Mock(side_effect=port_errors)
         with patch.dict(preflight.__globals__, RUNTIME="docker", probe=probe, allocate_ports=allocate,
                         port_state=lambda p: "listening" if p in listening else "free"), \
-             patch.dict(os.environ, ACCEPT_EULA=accept, MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS=timeout), \
+             patch.dict(os.environ, ACCEPT_EULA=accept, MSSQL_SA_PASSWORD="test", MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS=timeout), \
              patch("shutil.which", side_effect=lambda tool: functions or tool != "func"), \
              patch("subprocess.run") as run, \
              patch("sys.stdout", new_callable=io.StringIO) as report:
@@ -186,6 +187,36 @@ class IsolatedRunnerTests(unittest.TestCase):
             context.start()
             self.addCleanup(context.stop)
 
+    def test_delivery_benchmark_failure_propagates_after_isolated_cleanup(self):
+        self.check_benchmark_failure("raise SystemExit(7)", subprocess.CalledProcessError)
+
+    def test_delivery_benchmark_timeout_propagates_after_isolated_cleanup(self):
+        self.check_benchmark_failure("import time; time.sleep(60)", subprocess.TimeoutExpired)
+
+    def check_benchmark_failure(self, code, error):
+        import benchmark_delivery
+
+        def run_child(args, env, timeout):
+            if args[1] == "run":
+                runner["run_command"]([sys.executable, "-c", code], env, 0.3 if error is subprocess.TimeoutExpired else timeout)
+
+        command = Mock(side_effect=run_child)
+        with patch("runpy.run_path", return_value=dict(runner, configure_local=Mock(), run_command=command)), \
+                patch("os.chdir"), patch("subprocess.run") as compose:
+            with self.assertRaises(error) as failure:
+                benchmark_delivery.main()
+        if error is subprocess.CalledProcessError:
+            self.assertEqual(failure.exception.returncode, 7)
+        build, benchmark = command.call_args_list
+        self.assertEqual(build.args[0][:2], ["dotnet", "build"])
+        self.assertEqual(benchmark.args[0][:2], ["dotnet", "run"])
+        self.assertIn("127.0.0.1,31433", benchmark.args[1]["MINIBUS_ISOLATED_SQL"])
+        self.assertIn("localhost:35672", benchmark.args[1]["MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING"])
+        self.assertGreater(benchmark.kwargs["timeout"], 0)
+        up, down = compose.call_args_list
+        self.assertEqual(up.args[0][:6], down.args[0][:6])
+        self.assertEqual(down.args[0][-2:], ["down", "--volumes"])
+
     def test_scoped_settings_and_cleanup(self):
         with patch("subprocess.run") as run:
             with self.stack() as env:
@@ -229,7 +260,7 @@ class IsolatedRunnerTests(unittest.TestCase):
             previous = signal.getsignal(sig)
             with patch("subprocess.run") as run, self.assertRaises(SystemExit) as raised:
                 with self.stack():
-                    os.kill(os.getpid(), sig)
+                    signal.getsignal(sig)(sig, None)
             self.assertEqual(raised.exception.code, 128 + sig)
             self.assertEqual(signal.getsignal(sig), previous)
             self.assertEqual(run.call_args.args[0][-2:], ["down", "--volumes"])
@@ -256,13 +287,15 @@ class IsolatedRunnerTests(unittest.TestCase):
                             raise ValueError("test failed")
                 self.assertIn("Cleanup failed", errors.getvalue())
 
+    @unittest.skipIf(os.name == "nt", "POSIX process groups")
     def test_interrupted_child_group_is_stopped(self):
         with patch("subprocess.Popen") as popen, patch("os.killpg") as kill:
             child = popen.return_value.__enter__.return_value
-            child.wait.side_effect = [SystemExit(143), 0]
+            child.poll.return_value = None
+            child.wait.side_effect = [SystemExit(143), 0, 0]
             with self.assertRaises(SystemExit):
                 runner["run_command"](["dotnet", "test"], {})
-            kill.assert_called_once_with(child.pid, signal.SIGTERM)
+            self.assertEqual(kill.call_args_list, [call(child.pid, signal.SIGTERM), call(child.pid, signal.SIGKILL)])
 
     def test_remapped_amqp_still_requires_topology(self):
         def output(*args):
@@ -285,11 +318,97 @@ class IntegrationRunnerTests(unittest.TestCase):
         self.assertEqual(compose.count("${MSSQL_SA_PASSWORD:?"), 2)
         with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, MSSQL_SA_PASSWORD=""):
             first = Path(root) / "first"
+            if os.name == "nt":
+                with self.assertRaisesRegex(SystemExit, "MSSQL_SA_PASSWORD"):
+                    local_password(first)
+                self.assertFalse(first.exists())
+                with patch.dict(os.environ, MSSQL_SA_PASSWORD="test"):
+                    self.assertEqual(local_password(first), "test")
+                return
             password = local_password(first)
             self.assertTrue(password == local_password(first))
             self.assertTrue(password != local_password(Path(root) / "second"))
             self.assertEqual((first / ".billing-password").stat().st_mode & 0o077, 0)
 
+
+    def test_local_setup_checks_docker_and_discards_external_settings(self):
+        configure = runner["configure_local"]
+        targets = {f"MINIBUS_{key}": "external" for key in (
+            "SERVICEBUS_EMULATOR_CONNECTION_STRING", "AZURE_SERVICEBUS_CONNECTION_STRING",
+            "SQLSERVER_TEST_CONNECTION_STRING", "AZURE_STORAGE_TEST_CONNECTION_STRING",
+            "ISOLATED_NAME", "ISOLATED_SQL", "PORT_5672", "PORT_5300", "PORT_10000",
+            "PORT_10001", "PORT_10002")}
+        with patch.dict(configure.__globals__, RUNTIME="docker"), patch.dict(os.environ, targets), \
+                patch("shutil.which", return_value="installed"), patch("subprocess.run") as run:
+            configure()
+            self.assertEqual([c.args[0] for c in run.call_args_list],
+                             [["docker", "info"], ["docker", "compose", "version"]])
+            self.assertFalse(targets.keys() & os.environ.keys())
+            self.assertEqual(os.environ["MINIBUS_BILLING_SQL_PORT"], "14333")
+            self.assertEqual(os.environ["MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS"], "false")
+
+    def test_process_tree_shutdown_preserves_unrelated_process(self):
+        # Stand in for Compose so the real isolated runner can fail both startup and teardown.
+        sleeper = [sys.executable, "-c", "import time; time.sleep(30)"]
+        with tempfile.TemporaryDirectory(prefix="owned child ") as directory, subprocess.Popen(sleeper) as other:
+            try:
+                root = Path(directory)
+                (root / "compose").write_text("""
+import signal, socket, subprocess, sys, time
+from pathlib import Path
+if "up" in sys.argv:
+    subprocess.run([sys.executable, "resistant child.py"])
+else:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", int(Path("ready").read_text())))
+    print("port released before teardown", flush=True)
+    sys.exit(42)
+""")
+                (root / "resistant child.py").write_text("""
+import signal, socket, time
+from pathlib import Path
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with socket.socket() as sock:
+    sock.bind(("127.0.0.1", 0))
+    Path("ready").write_text(str(sock.getsockname()[1]))
+    time.sleep(30)
+""")
+                driver = """
+import os, runpy, signal, subprocess, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+runner = runpy.run_path(str(Path(sys.argv[1]) / "run-integration.py"))
+main = runner["main"]
+wait = runner["wait_owned"]
+def interrupt(process, timeout):
+    deadline = time.monotonic() + 6
+    while not Path("ready").exists() and time.monotonic() < deadline:
+        time.sleep(.05)
+    if sys.argv[2] == "cancel":
+        signal.raise_signal(signal.SIGINT)
+    return wait(process, .1)
+main.__globals__.update(RUNTIME=sys.executable, wait_owned=interrupt)
+with runner["evidence"].run("integration"):
+    try:
+        main(isolated=True)
+    except subprocess.TimeoutExpired:
+        sys.exit(124)
+"""
+                for mode, code in (("cancel", 130), ("timeout", 124)):
+                    with self.subTest(mode=mode):
+                        (root / "ready").unlink(missing_ok=True)
+                        report = root / (mode + ".json")
+                        env = dict(os.environ, ACCEPT_EULA="Y", MINIBUS_VERIFICATION_REPORT=str(report),
+                                   MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS="10")
+                        result = subprocess.run([sys.executable, "-c", driver, Path(__file__).resolve().parent, mode],
+                                                env=env, cwd=root, capture_output=True, timeout=15)
+                        self.assertEqual(result.returncode, code, result.stderr)
+                        self.assertIn(b"port released before teardown", result.stdout)
+                        self.assertIn(b"Cleanup failed", result.stderr)
+                        self.assertEqual(json.loads(report.read_text())["cleanup"]["outcome"], "failed")
+                        self.assertIsNone(other.poll())
+            finally:
+                other.terminate()
 
     def test_offline_filter_excludes_only_infrastructure_and_live_cases(self):
         # CI needs just the filter, even when no container client is installed.
@@ -346,6 +465,7 @@ class IntegrationRunnerTests(unittest.TestCase):
             self.assertEqual(commands[4], ["docker", "logs", "--since", started, runner["EMULATOR"]])
             self.assertEqual([call.args[0][1] for call in connect.call_args_list], [5672, 14333, 10000])
 
+    @unittest.skipIf(os.name == "nt", "Unix wrapper")
     def test_docker_unavailable_fails_before_compose_or_tests(self):
         with tempfile.TemporaryDirectory() as directory:
             docker = Path(directory) / "docker"

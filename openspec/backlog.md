@@ -10,7 +10,7 @@ Build on the [production reliability fixes](#production-reliability) by tackling
 
 ### Architecture review follow-ups
 
-The [review of d3b92a0](../docs/architecture-review.md#architecture-follow-ups) identified five items. The SQL changes address the two high-priority risks. The medium-priority IDs remain proposals.
+The [review of d3b92a0](../docs/architecture-review.md#architecture-follow-ups) identified five items. The SQL changes address the two high-priority risks. Showcase submission recovery and dead-letter recovery status are complete. Host-independent processing remains a proposal.
 
 #### High priority
 
@@ -19,8 +19,8 @@ The [review of d3b92a0](../docs/architecture-review.md#architecture-follow-ups) 
 
 #### Medium priority
 
-- [ ] **Recover interrupted showcase submissions** (`recover-showcase-submissions`). Make order creation and the intent to send durable together. Evaluate the SQL producer outbox. Exercise failure before send, lost acknowledgement and restart. Show unresolved submissions and let the presenter continue safely without duplicating an invoice.
-- [ ] **Expose dead-letter recovery status** (`expose-dead-letter-recovery-status`). Provide an authorized, read-only status query in tooling. Move journal parsing out of the showcase. Test missing, unreadable, uncertain, acknowledged and completed records after restart. Keep settlement evidence separate from reservation evidence.
+- [x] **Recover interrupted showcase submissions** [Verification](changes/recover-showcase-submissions/tasks.md#verification) (`recover-showcase-submissions`). Make order creation and the intent to send durable together. Evaluate the SQL producer outbox. Exercise failure before send, lost acknowledgement and restart. Show unresolved submissions and let the presenter continue safely without duplicating an invoice.
+- [x] **Expose dead-letter recovery status** [Verification](changes/expose-dead-letter-recovery-status/tasks.md#verification) (`expose-dead-letter-recovery-status`). Provide an authorized, read-only status query in tooling. Move journal parsing out of the showcase. Test missing, unreadable, uncertain, acknowledged and completed records after restart. Keep settlement evidence separate from reservation evidence.
 - [ ] **Evaluate host-independent processing** (`evaluate-host-independent-processing`). When a second host is proposed, map what it shares with the Functions pipeline. Record whether extraction is warranted. Verify equivalent retry scopes, duplicate handling, commit order and settlement behavior before moving orchestration. Keep Azure SDK types out of Core.
 
 ### Production tooling
@@ -54,6 +54,13 @@ Exercise incident scenarios across these changes. Stop a dispatcher, interrupt S
 - [x] [Demonstrate order processing and single-message recovery](changes/add-interactive-showcase/proposal.md). The [presenter walkthrough](../samples/MiniBus.Samples.Showcase/README.md) and [verification evidence](changes/add-interactive-showcase/tasks.md#verification) cover both orders, the Inventory outage and recovery. Track [additional scenarios](#interactive-showcase-follow-ups) separately.
 
 ### Development and verification improvements
+
+#### First-class Windows development support
+
+- [x] **Run Windows CI on pull requests.** The `windows-latest` job in [pull request checks](../.github/workflows/verify.yml) restores and builds the solution and runs the infrastructure-free unit tests. [Verification](changes/run-windows-pr-checks/tasks.md#verification).
+- [x] **Support native Windows verification.** The [shared Python runner](../eng/verify.py) runs without Bash on Windows. The Windows job tests paths containing spaces, failure propagation, cancellation and child process cleanup. [Verification](changes/support-native-windows-verification/tasks.md#verification).
+
+#### Completed verification improvements
 
 The six planned verification improvements and [verification follow-ups](#verification-follow-ups) are complete. [Endpoint configuration validation at startup](#developer-experience) is also complete.
 
@@ -215,7 +222,7 @@ These are the highest priority fixes from the [review findings](../docs/architec
 
 Use the [local timing method and workload matrix](../docs/architecture-review.md#bottlenecks-and-how-to-measure-them) to establish a baseline before changing defaults. [Production tooling](#production-tooling) items 5 and 7 cover cleanup and query performance.
 
-- [ ] Benchmark direct and durable delivery under steady load, bursts and dependency failures. Record p50/p95/p99 end-to-end latency, throughput, allocations, pool waits, lock loss, backlog recovery time and duplicate effects across host concurrency and saga key distributions.
+- [x] [Benchmark direct and durable delivery](../docs/delivery-benchmark.md) under steady load, bursts and dependency failures. [Verification](changes/benchmark-delivery/tasks.md#verification). Record p50/p95/p99 end-to-end latency, throughput, allocations, pool waits, lock loss, backlog recovery time and duplicate effects across host concurrency and saga key distributions.
 - [ ] Compare sequential dispatch with bounded concurrency, grouped sends and batched SQL writes. Preserve per-row outcomes, scheduling, cancellation and deterministic replay. Verify lease headroom and the timer's ability to catch up.
 - [ ] Measure SQL transaction duration with slow handlers, claim-check reads and writes, and large outgoing batches. Profile serialization, header copies, handler reflection and Blob container checks before optimizing them.
 
@@ -223,7 +230,7 @@ See the [Core performance review](../docs/performance-review.md#serialization-be
 
 - [x] **Reduce inline audit allocations** (`stream-audit-envelope-json`). Encode body memory directly as Base64 in UTF-8 JSON. At 256 KiB, allocated bytes fell 91.5% and encoding time fell 89.0%.
 - [x] **Serialize messages directly to UTF-8** (`serialize-messages-to-utf8`). Preserve the declared type and configured JSON options. At 64 KiB, allocated bytes fell 67.9% and serialization time fell 55.3%.
-- [ ] **Reuse saga lookup results** (`cache-saga-fallback-lookups`). For endpoints with frequent misses or derived messages, evaluate bounded caching per registry snapshot. Preserve exact-match precedence, distinct results and visibility of new registrations under concurrent reads. Recheck hits and misses at 1, 16 and 64 mapped types.
+- [x] **Reuse saga lookup results** ([verification](changes/cache-saga-fallback-lookups/tasks.md#verification)). Cache up to 64 fallback types per registration snapshot. [Benchmarks](../docs/performance-review.md#saga-lookup-before-and-after) show zero allocation for warm derived matches and misses at 1, 16 and 64 mappings.
 
 ---
 

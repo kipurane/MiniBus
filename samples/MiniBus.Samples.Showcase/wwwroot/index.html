@@ -20,10 +20,12 @@
 <section id="desk" hidden>
 <div class="bar"><h1>Order journey</h1><button id="place">+ Place order</button></div>
 <div class="bar controls"><strong id="availability"></strong><button class="outline" id="toggle"></button></div>
+<p id="queue-warning" role="alert" hidden>Inventory queue unavailable. Actions paused until the next successful check.</p>
 <section class="panel">
 <div class="bar"><select id="orders" aria-label="Select order"></select><strong id="state" role="status"></strong></div>
 <p id="empty">Place a sample order to follow it through Billing and Inventory.</p>
 <div id="journey" hidden>
+<p id="submission" hidden></p>
 <div class="steps"></div>
 <div id="incident" hidden>
 <b id="failure"></b>

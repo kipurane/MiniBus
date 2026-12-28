@@ -18,6 +18,21 @@ def cancelled(error):
     return isinstance(error, KeyboardInterrupt) or isinstance(error, SystemExit) and error.code in (130, 143)
 
 
+@contextmanager
+def temporary_workspace(prefix):
+    workspace = tempfile.TemporaryDirectory(prefix=prefix)
+    try:
+        yield workspace.name
+    finally:
+        failed = sys.exc_info()[0] is not None
+        try:
+            workspace.cleanup()
+        except OSError:
+            print("Verification workspace cleanup failed.", file=sys.stderr)
+            if not failed:
+                raise
+
+
 def atomic_write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as directory:
@@ -177,10 +192,3 @@ class Report:
 
 
 report = Report()
-
-
-if __name__ == "__main__":
-    # Called only if the shell entry point exits before handing off to Python.
-    command = "solution" if "--solution" in sys.argv else "integration"
-    with report.run("preflight" if "--preflight" in sys.argv else command):
-        report.record("Runtime", "blocked", "Check runtime, Compose and required commands")

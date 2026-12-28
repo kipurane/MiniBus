@@ -1,6 +1,13 @@
 using Microsoft.Data.SqlClient;
+using MiniBus.Core.Headers;
+using MiniBus.Core.Identity;
+using MiniBus.Core.Persistence;
+using MiniBus.Core.Serialization;
+using MiniBus.Persistence.Sql;
+using MiniBus.Samples.Contracts;
+using MiniBus.Samples.Contracts.Billing;
 
-internal sealed record Order(int Number, string Invoice, string MessageId, bool Received, int Invoices,
+internal sealed record Order(int Number, string Invoice, string MessageId, string Submission, bool Received, int Invoices,
     int Receipts, string? Command, string? Saga, long? Sequence, DateTimeOffset? Enqueued,
     string? Recovery, List<Attempt> Attempts, List<Operation> Outbox)
 {
@@ -18,6 +25,41 @@ internal sealed record Operation(string Type, string Id, DateTimeOffset? Dispatc
 
 internal sealed class Store(string sql)
 {
+    private readonly SqlMiniBusOutboxWriter _writer = CreateWriter();
+
+    private static SqlMiniBusOutboxWriter CreateWriter()
+    {
+        var identities = new MiniBusMessageIdentityRegistry();
+        SampleMessageIdentities.Configure(identities);
+        return new(new MiniBusSqlPersistenceOptions(),
+            new SqlOutboxOperationSerializer(new SystemTextJsonMessageSerializer(), messageIdentities: identities));
+    }
+
+    public async Task<bool> Place(int previousNumber, CancellationToken token)
+    {
+        await using var connection = new SqlConnection(sql);
+        await connection.OpenAsync(token);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(token);
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // Serialize even a replay racing an earlier request whose commit result was lost.
+        command.CommandText = "SELECT ISNULL(MAX(Number),0) FROM dbo.ShowcaseOrders WITH (UPDLOCK,HOLDLOCK)";
+        if ((int)(await command.ExecuteScalarAsync(token))! != previousNumber)
+            return false;
+
+        var invoice = $"invoice-{Guid.NewGuid():N}";
+        var operation = new MiniBusOutboxOperation(MiniBusOutboxOperationKind.Send,
+            new CreateInvoice(invoice, "sample-customer", 123.45m), typeof(CreateInvoice),
+            new Dictionary<string, string> { [MiniBusHeaderNames.CorrelationId] = invoice }, null);
+        var message = await _writer.EnqueueAsync(transaction, "Showcase", operation, token);
+        command.CommandText = "INSERT dbo.ShowcaseOrders (Invoice,MessageId) VALUES(@invoice,@message)";
+        command.Parameters.AddWithValue("@invoice", invoice);
+        command.Parameters.AddWithValue("@message", message);
+        await command.ExecuteNonQueryAsync(token);
+        await transaction.CommitAsync(token);
+        return true;
+    }
+
     public Task Initialize(CancellationToken token) => Execute("""
         IF OBJECT_ID('dbo.ShowcaseOrders') IS NULL
         BEGIN
@@ -59,13 +101,20 @@ internal sealed class Store(string sql)
             SELECT Outage FROM dbo.ShowcaseSettings;
             SELECT TOP (20) Number,Invoice,MessageId,Delivery,Enqueued,Recovery INTO #recent
                 FROM dbo.ShowcaseOrders ORDER BY Number DESC;
-            SELECT r.Number,r.Invoice,r.MessageId,i.ProcessedUtc,s.IsCompleted,r.Delivery,r.Enqueued,r.Recovery
-                FROM #recent r LEFT JOIN MiniBus.Inbox i ON i.MessageId=r.MessageId
+            SELECT r.Number,r.Invoice,r.MessageId,i.ProcessedUtc,s.IsCompleted,r.Delivery,r.Enqueued,r.Recovery,
+                CASE WHEN p.Id IS NULL THEN 'Unknown'
+                     WHEN p.DispatchedUtc IS NOT NULL THEN 'Acknowledged'
+                     WHEN p.QuarantinedUtc IS NOT NULL THEN 'Quarantined'
+                     WHEN p.NextAttemptUtc IS NOT NULL THEN 'Retry pending'
+                     ELSE 'Queued' END
+                FROM #recent r
+                LEFT JOIN MiniBus.Outbox p ON p.OutgoingMessageId=r.MessageId AND p.EndpointName='Showcase'
+                LEFT JOIN MiniBus.Inbox i ON i.MessageId=r.MessageId AND i.EndpointName='Billing'
                 LEFT JOIN MiniBus.Sagas s ON s.CorrelationId=r.Invoice ORDER BY r.Number DESC;
             SELECT r.Number,a.At,a.MessageId,a.Failed,a.OriginalId FROM #recent r
                 JOIN dbo.ShowcaseAttempts a ON a.Invoice=r.Invoice ORDER BY a.Id;
             SELECT r.Number,o.MessageType,o.OutgoingMessageId,o.DispatchedUtc FROM #recent r
-                JOIN MiniBus.Outbox o ON o.IncomingMessageId=r.MessageId ORDER BY o.CreatedUtc;
+                JOIN MiniBus.Outbox o ON o.IncomingMessageId=r.MessageId AND o.EndpointName='Billing' ORDER BY o.CreatedUtc;
             """;
         await using var rows = await command.ExecuteReaderAsync(token);
         await rows.ReadAsync(token);
@@ -74,7 +123,7 @@ internal sealed class Store(string sql)
         await rows.NextResultAsync(token);
         while (await rows.ReadAsync(token))
         {
-            orders.Add(new(rows.GetInt32(0), rows.GetString(1), rows.GetString(2), !rows.IsDBNull(3),
+            orders.Add(new(rows.GetInt32(0), rows.GetString(1), rows.GetString(2), rows.GetString(8), !rows.IsDBNull(3),
                 0, 0, null, rows.IsDBNull(4) ? null : rows.GetBoolean(4) ? "Completed" : "Awaiting payment",
                 rows[5] as long?, rows[6] as DateTimeOffset?, rows[7] as string, [], []));
         }

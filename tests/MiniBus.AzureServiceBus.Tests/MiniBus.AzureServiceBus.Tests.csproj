@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Include="../../eng/DeliveryBenchmark/FaultSender.cs" Link="FaultSender.cs" />
   </ItemGroup>
 
   <ItemGroup>

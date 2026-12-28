@@ -10,11 +10,13 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 
+from verification_process import contain_windows_tree
 from verification_report import Report, RunSummary, elapsed
 
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT = ROOT / "src/MiniBus.Tooling.Web/ClientApp"
 PYTHON = sys.executable
+NPM = "npm.cmd" if sys.platform == "win32" else "npm"
 STAGES = ("preflight", "quick", "integration", "aspire", "release", "audit")
 REPORT = "MINIBUS_VERIFICATION_REPORT"
 
@@ -24,7 +26,7 @@ def parse_args(argv):
     modes = parser.add_subparsers(dest="mode", required=True)
     modes.add_parser("preflight", help="Report local prerequisites")
     quick = modes.add_parser("quick", help="Build and test without local services")
-    quick.add_argument("part", nargs="?", choices=("solution", "client"))
+    quick.add_argument("part", nargs="?", choices=("solution", "dotnet", "client"))
     quick.add_argument("--check-emulator-skips", action="store_true", help="Requires an offline broker")
     integration = modes.add_parser("integration", help="Require SQL, Azurite and emulator tests")
     integration.add_argument("--isolated", action="store_true")
@@ -39,7 +41,7 @@ def parse_args(argv):
     parser.set_defaults(part=None, check_emulator_skips=False, isolated=False, solution=False,
                         ecosystem=None, expected_rid=None)
     args = parser.parse_args(argv)
-    if args.mode == "quick" and args.part == "client" and args.check_emulator_skips:
+    if args.mode == "quick" and args.part in ("client", "dotnet") and args.check_emulator_skips:
         parser.error("--check-emulator-skips requires solution checks")
     if args.mode == "audit" and args.ecosystem == "npm" and args.expected_rid:
         parser.error("--expected-rid requires NuGet checks")
@@ -88,18 +90,19 @@ def quick_checks(env, part=None, check_emulator_skips=False, target=None):
         if part != "client":
             run("Restore", "dotnet", "restore", "MiniBus.sln")
             run("Build", "dotnet", "build", "MiniBus.sln", "--no-restore")
-            for suite in ("integration_runner", "verify_aspire", "verification_report", "verify"):
-                run(suite, PYTHON, f"eng/test_{suite}.py")
-            if check_emulator_skips:
-                run("Emulator skips", PYTHON, "eng/test_emulator_skips.py")
+            if part != "dotnet":
+                for suite in ("integration_runner", "verify_aspire", "verification_report", "verify"):
+                    run(suite, PYTHON, f"eng/test_{suite}.py")
+                if check_emulator_skips:
+                    run("Emulator skips", PYTHON, "eng/test_emulator_skips.py")
             selection = run("Selection", PYTHON, "eng/run-integration.py", "--offline-filter", capture=True).strip()
             if not selection:
                 raise SystemExit("Missing offline test filter")
             offline_tests(run, evidence, selection)
-        if part != "solution":
-            run("Install client", "npm", "ci", cwd=CLIENT)
-            run("Test client", "npm", "test", cwd=CLIENT)
-            run("Build client", "npm", "run", "build", cwd=CLIENT)
+        if part in (None, "client"):
+            run("Install client", NPM, "ci", cwd=CLIENT)
+            run("Test client", NPM, "test", cwd=CLIENT)
+            run("Build client", NPM, "run", "build", cwd=CLIENT)
 
 
 def run_stage(command, env):
@@ -151,7 +154,7 @@ def main(argv=None):
     for mode in modes:
         print(f"==> {mode}", flush=True)
         if mode == "preflight":
-            stage(mode, "./eng/test-integration.sh", "--preflight")
+            stage(mode, PYTHON, "eng/run-integration.py", "--preflight")
         elif mode == "quick":
             with summary.stage(mode) as path:
                 quick_checks(env, args.part, args.check_emulator_skips, path)
@@ -159,7 +162,7 @@ def main(argv=None):
             flags = ["--isolated"] if full or args.isolated else []
             if args.solution:
                 flags.append("--solution")
-            stage(mode, "./eng/test-integration.sh", *flags)
+            stage(mode, PYTHON, "eng/run-integration.py", *flags)
         elif mode == "aspire":
             stage(mode, PYTHON, "eng/verify_aspire.py")
         elif mode == "browser":
@@ -182,6 +185,7 @@ if __name__ == "__main__":
 
     signal.signal(signal.SIGTERM, terminate)
     try:
+        contain_windows_tree()
         main()
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)

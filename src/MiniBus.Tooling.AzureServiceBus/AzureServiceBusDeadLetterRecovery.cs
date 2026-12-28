@@ -11,7 +11,8 @@ namespace MiniBus.Tooling.AzureServiceBus;
 
 public sealed record DeadLetterRoute(string Entity, string? Topic = null, string? RetryQueue = null);
 
-public sealed class AzureServiceBusDeadLetterRecovery : IMiniBusDeadLetterRecovery, IAsyncDisposable
+public sealed class AzureServiceBusDeadLetterRecovery : IMiniBusDeadLetterRecovery,
+    IMiniBusDeadLetterRecoveryStatusReader, IAsyncDisposable
 {
     private readonly ServiceBusClient _client;
     private readonly ServiceBusAdministrationClient _management;
@@ -81,6 +82,22 @@ public sealed class AzureServiceBusDeadLetterRecovery : IMiniBusDeadLetterRecove
         _journalDirectory = Path.GetFullPath(journalDirectory);
         _authorizedActor = authorizedActor;
         _clock = clock ?? TimeProvider.System;
+    }
+
+    public Task<DeadLetterRecoveryStatus> GetStatusAsync(string recoveryId, CancellationToken cancellationToken = default)
+    {
+        Authorize();
+        cancellationToken.ThrowIfCancellationRequested();
+        const string prefix = "recover-";
+        if (recoveryId is null || recoveryId.Length != prefix.Length + 64 ||
+            !recoveryId.StartsWith(prefix, StringComparison.Ordinal) ||
+            recoveryId.AsSpan(prefix.Length).ContainsAnyExcept("0123456789ABCDEF"))
+        {
+            throw new ArgumentException("Expected a recovery ID from a preview.", nameof(recoveryId));
+        }
+
+        return RecoveryJournal.ReadStatusAsync(_journalDirectory, recoveryId, _client.FullyQualifiedNamespace,
+            _entity, _topic, _destination, cancellationToken);
     }
 
     public async Task<DeadLetterPreview?> PreviewAsync(CancellationToken cancellationToken = default)

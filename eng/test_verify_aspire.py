@@ -80,8 +80,7 @@ class AspireTests(unittest.TestCase):
             with self.subTest(failure=failure), patch.dict(aspire.runner, probe=lambda *_: ""):
                 with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"]) as existing:
                     try:
-                        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"],
-                                              start_new_session=True) as owned:
+                        with aspire.launch_owned([sys.executable, "-c", "import time; time.sleep(20)"]) as owned:
                             def pending():
                                 if failure == "cancel":
                                     raise SystemExit(143)
@@ -143,14 +142,16 @@ class AspireTests(unittest.TestCase):
                 return '{"aspire-session-network-run":{}}'
             if command == "ps":
                 return shared if any(call[0] == "rm" for call in calls) else shared + "\n" + owned
-            if command == "network":
+            if command == "network" and args[0] == "ls":
                 return next(networks)
             return ""
 
-        with patch.dict(aspire.runner, probe=probe), patch("time.sleep"):
+        with patch.dict(aspire.runner, probe=probe), patch("time.sleep"), \
+                patch("sys.platform", "win32"), patch.object(aspire, "stop_owned"):
             aspire.stop(Mock(), "private")
         self.assertEqual([args for cmd, args in calls if cmd == "rm"], [("-f", owned)])
-        self.assertEqual(sum(cmd == "network" for cmd, _ in calls), 2)
+        self.assertEqual([args for cmd, args in calls if cmd == "network" and args[0] == "rm"],
+                         [("rm", "aspire-session-network-run")])
 
     def test_cleanup_error_preserves_cancellation(self):
         with patch("subprocess.Popen"), patch.object(aspire, "verify", side_effect=SystemExit(143)), \

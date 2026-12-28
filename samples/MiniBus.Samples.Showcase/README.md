@@ -24,17 +24,25 @@ The showcase allows one unresolved order at a time and lists the latest 20 order
 
 ## If an order stays in Processing
 
-The showcase saves the order before sending the Billing command. A timeout can leave the send outcome unknown. Keep the session open, select the latest order and check **Technical details**. Use its correlation ID in Tooling to look for the Billing inbox record and outgoing operations. A pending inbox entry in the showcase does not prove that the broker rejected the command.
+Placement commits the order and a CreateInvoice command together in SQL. The Billing dispatcher polls the Showcase producer outbox every five seconds in this session. Keep the launcher running. If the Inventory queue check fails, the page still shows SQL evidence and pauses actions until the queue is reachable. If the presenter process restarts, sign in with the new code and select the latest order. Stopping the launcher discards the database and broker.
 
-Do not submit a duplicate. If Billing never receives the command, the unresolved order blocks the next order. The showcase has no in-session resend action. Save any evidence you need, stop the launcher with Ctrl+C and start a fresh disposable session. This discards the session database and broker.
+Check **Submission** in Technical details and look up the message ID in Tooling.
+
+- **Queued** means the order is saved and dispatch is unconfirmed. Check the dispatcher and emulator. An interrupted claim can take five minutes to expire.
+- **Retry pending** means the dispatcher will retry automatically. Restore connectivity and wait. Even if the broker accepted the first send, the retry uses the same ID and Billing's inbox suppresses duplicate processing.
+- **Acknowledged** confirms dispatch. The separate inbox and business counts show what Billing and Inventory actually processed. Once the reservation completes, continue with the next order.
+- **Quarantined** means automatic retries stopped. Fix the cause and have an authorized operator [recover the original row](../../docs/recover-outbox.md) after checking Billing evidence.
+- **Unknown** means the submission row is missing. Reconcile the inbox and outgoing operations before continuing.
+
+Never place a replacement order to retry an uncertain send. If placement itself times out, refresh and check the latest order first. A rolled-back transaction leaves neither an order nor a command.
 
 ## If recovery is interrupted
 
-Keep the session running while investigating. A missing acknowledgement or missing settlement evidence requires reconciliation. Never repeat a send based on an empty queue alone. Compare Inventory attempts and reservations with the [provider journal](../../src/MiniBus.Tooling.AzureServiceBus/README.md#reconcile-interrupted-recovery). The journal is in the presenter file's private temporary directory and remains after shutdown when entries exist. Preserve it before the OS removes temporary files. Stopping destroys the session broker and database. Do not clear the journal to force a retry.
+The presenter reads recovery status through the authorized tooling provider. It checks the queue head before showing settlement and requires a matching Inventory reservation before showing recovery. Keep the session running while investigating. A missing acknowledgement or missing settlement evidence requires reconciliation. Never repeat a send based on an empty queue alone. Compare Inventory attempts and reservations with the [provider journal](../../src/MiniBus.Tooling.AzureServiceBus/README.md#reconcile-interrupted-recovery). The journal is in the presenter file's private temporary directory and remains after shutdown when entries exist. Preserve it before the OS removes temporary files. Stopping destroys the session broker and database. Do not clear the journal to force a retry.
 
 ## Verify the browser workflow
 
-With Google Chrome installed, run the following from the repository root after accepting the same license terms. The check drives Chrome through both orders and recovery, then verifies shutdown. In a fresh session it exercises duplicate reservations and restarts the presenter over simulated recovery journal entries. A final launch tests cancellation during startup.
+With Google Chrome installed, run the following from the repository root after accepting the same license terms. The check drives Chrome through both orders and recovery, then verifies shutdown. The browser also simulates a missing placement response and displays a retry with confirmed Billing evidence. In a fresh session the test forces a rollback, interrupts acknowledgement recording after a real send, verifies replay and continued ordering, checks duplicate reservations and restarts the presenter over simulated tooling status. A final launch tests cancellation during startup.
 
 ```bash
 driver=$(mktemp -d)
@@ -42,4 +50,4 @@ npm install --prefix "$driver" --ignore-scripts playwright-core@1.58.2
 ACCEPT_EULA=Y NODE_PATH="$driver/node_modules" python3 eng/verify_showcase.py
 ```
 
-Set `SHOWCASE_SCREENSHOTS` to an existing directory to capture the three views.
+Set `SHOWCASE_SCREENSHOTS` to an existing directory to capture the four views.

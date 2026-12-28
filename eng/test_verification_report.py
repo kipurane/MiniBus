@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import verify_aspire
-from verification_report import report
+from verification_report import report, temporary_workspace
 
 ENG = Path(__file__).resolve().parent
 runner = runpy.run_path(str(ENG / "run-integration.py"))
@@ -46,6 +46,7 @@ class VerificationReportTests(unittest.TestCase):
         self.assertEqual(self.suites["LiveAzureServiceBus"]["outcome"], "excluded")
         self.assertEqual(self.cleanup, "not_required")
 
+    @unittest.skipIf(os.name == "nt", "Unix wrapper")
     def test_shell_failure_preserves_exit_code(self):
         docker = self.path.with_name("docker")
         docker.write_text("#!/bin/sh\necho SECRET\nexit 42\n")
@@ -152,6 +153,15 @@ class VerificationReportTests(unittest.TestCase):
             runpy.run_path(str(ENG / "audit_dependencies.py"), run_name="__main__")
         self.read("failed")
         self.assertEqual(self.suites["npm"]["outcome"], "failed")
+
+    def test_workspace_cleanup_preserves_primary_error(self):
+        with patch("tempfile.TemporaryDirectory") as workspace:
+            workspace.return_value.cleanup.side_effect = PermissionError("locked")
+            with self.assertRaises(PermissionError), temporary_workspace("test"):
+                pass
+            with self.assertRaises(SystemExit) as failure, temporary_workspace("test"):
+                raise SystemExit(130)
+            self.assertEqual(failure.exception.code, 130)
 
     def test_publication_is_atomic_and_write_failure_preserves_primary_error(self):
         self.path.write_text("previous")

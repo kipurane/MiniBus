@@ -246,7 +246,7 @@ From the repository root, run `python3 eng/verify.py quick` for the solution and
 | Mode | Checks |
 | --- | --- |
 | `preflight` | [Report prerequisites](#run-local-integration-tests) without starting services. A completed report can show blockers and exit zero. |
-| `quick` | Restore, build, run offline tests and build the client. Select `quick solution` or `quick client` for one job. |
+| `quick` | Restore, build, run offline tests and build the client. Select `quick solution`, `quick dotnet` or `quick client` for one job. |
 | `integration` | Require SQL Server, Azurite and emulator tests. Add [`--isolated`](#isolated-runs) alongside running consumers or `--solution` for the entire solution. Both flags can be combined. |
 | `aspire` | Run the [isolated Billing and Inventory workflow](samples/MiniBus.Samples.AppHost/README.md#automated-verification). |
 | `release` | Verify clean and incremental packages, consumers and published assets. |
@@ -260,17 +260,21 @@ Set `MINIBUS_VERIFICATION_REPORT` to collect [verification reports](#verificatio
 
 ### Pull request checks
 
-The [verification workflow](.github/workflows/verify.yml) runs three independent jobs on pull requests, merge groups, pushes to `main` and manual dispatch. No job needs service credentials, a container runtime or license acceptance.
+The [verification workflow](.github/workflows/verify.yml) runs four independent jobs on pull requests, merge groups, pushes to `main` and manual dispatch. No job needs service credentials, a container runtime or license acceptance.
 
 Run `python3 eng/verify.py quick solution` for restore, build, Python runner checks and serial .NET tests with the offline filter.
 
 The filter excludes the local service fixtures in [the integration runner](eng/run-integration.py) and the `LiveAzureServiceBus` category. Unit and direct delivery tests in the same projects still run. Register new local service fixtures in `SUITES` to keep the infrastructure-free and integration runs in sync.
 
-On its clean worker, CI adds `--check-emulator-skips` after `quick solution`. This [offline check](tests/MiniBus.AcceptanceTests/README.md#running-without-the-emulator) requires port 5672 to be unavailable.
+On Windows, use `python eng/verify.py` in PowerShell with the same stage arguments. The Windows job runs `python eng/verify.py quick` with Python 3.12, .NET 10 and Node.js 24. It includes portable runner tests, offline .NET tests and the client build. Unix wrapper and signal fixtures run on Ubuntu. Use `quick dotnet` for the .NET subset.
+
+Windows defaults to Docker with Linux containers. Run `python eng/verify.py preflight` before using services. Prefer `integration --isolated` alongside active consumers. Shared Billing on Windows requires `MSSQL_SA_PASSWORD` in the session because the runner cannot verify POSIX file permissions there. Keep the same password when reusing that stack. License acceptance and the [isolated run prerequisites](#isolated-runs) still apply. Use Ctrl+C to allow teardown to finish. Force-closing the console can leave container resources behind.
+
+On its clean Ubuntu worker, CI adds `--check-emulator-skips` after `quick solution`. This [offline check](tests/MiniBus.AcceptanceTests/README.md#running-without-the-emulator) requires port 5672 to be unavailable.
 
 Run `python3 eng/verify.py quick client` for the locked npm install, React DOM tests, TypeScript check and Vite build in `src/MiniBus.Tooling.Web/ClientApp`. The bundle goes to `../wwwroot` relative to the client.
 
-Run the Release package job from the repository root with Git, Python 3, Bash, Node.js 24 on `PATH` and a stable .NET 10 SDK. The check selects the latest installed .NET 10 feature band in its temporary copy and prints both versions.
+Run the Release package job from the repository root with Git, Python 3, Node.js 24 on `PATH` and a stable .NET 10 SDK. The check selects the latest installed .NET 10 feature band in its temporary copy and prints both versions.
 
 ```bash
 python3 eng/verify.py release
@@ -343,7 +347,7 @@ Run `./eng/test-integration.sh --preflight` from the repository root to check in
 - **Blocked** means a prerequisite is missing or a port is unavailable. The integration command requires Billing before any fixture runs. Check unidentified listeners before stopping anything. Billing Compose and Aspire need the same six infrastructure ports, and ports 7071 and 7072 can indicate competing message consumers.
 - **Skipped** applies to live Azure tests, which this runner always disables.
 
-Preflight uses Podman by default. Set `MINIBUS_CONTAINER_RUNTIME=docker` for Docker. Read the results for the command you plan to run. The overall JSON outcome can be blocked even when your mode is ready.
+Preflight defaults to Docker on Windows and Podman on macOS and Linux. Set `MINIBUS_CONTAINER_RUNTIME=docker` for Docker. Read the results for the command you plan to run. The overall JSON outcome can be blocked even when your mode is ready.
 
 | Command | Preflight result |
 | --- | --- |
@@ -396,7 +400,7 @@ Run `python3 eng/test_integration_runner.py` for offline checks of the runner it
 
 ### Integration CI
 
-The [integration workflow](.github/workflows/integration.yml) runs on pull requests, merge groups, pushes to `main` and manual dispatch. It uses the same command and required test list as local verification. On Ubuntu it selects Docker Compose with `MINIBUS_CONTAINER_RUNTIME=docker` and removes the Billing stack after the run. Podman remains the local default.
+The [integration workflow](.github/workflows/integration.yml) runs on pull requests, merge groups, pushes to `main` and manual dispatch. It uses the same command and required test list as local verification. On Ubuntu it selects Docker Compose with `MINIBUS_CONTAINER_RUNTIME=docker` and removes the Billing stack after the run. Podman remains the default on macOS and Linux.
 
 The job requires no Azure credentials. If you accept the Service Bus emulator and SQL Server container terms for CI, set the GitHub Actions repository variable `MINIBUS_CI_ACCEPT_EULA` to `Y`. The job fails if acceptance is missing, a dependency is unavailable, or a required test fails, skips or goes missing.
 

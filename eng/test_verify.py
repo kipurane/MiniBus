@@ -95,7 +95,7 @@ class VerificationTests(unittest.TestCase):
         verify.main(["full"])
         python = verify.PYTHON
         self.assertEqual(order, [
-            ("./eng/test-integration.sh", "--preflight"),
+            (verify.PYTHON, "eng/run-integration.py", "--preflight"),
             ("dotnet", "restore", "MiniBus.sln"),
             ("dotnet", "build", "MiniBus.sln", "--no-restore"),
             *[(python, f"eng/test_{suite}.py") for suite in
@@ -103,8 +103,8 @@ class VerificationTests(unittest.TestCase):
             (python, "eng/run-integration.py", "--offline-filter"),
             ("dotnet", "test", "MiniBus.sln", "--no-build", "-m:1", "--filter", "offline filter",
              "--", "RunConfiguration.TreatNoTestsAsError=true"),
-            ("npm", "ci"), ("npm", "test"), ("npm", "run", "build"),
-            ("./eng/test-integration.sh", "--isolated"),
+            (verify.NPM, "ci"), (verify.NPM, "test"), (verify.NPM, "run", "build"),
+            (verify.PYTHON, "eng/run-integration.py", "--isolated"),
             (python, "eng/verify_aspire.py"),
             (python, "eng/verify-release.py"),
             (python, "eng/audit_dependencies.py", "nuget"),
@@ -115,14 +115,44 @@ class VerificationTests(unittest.TestCase):
             self.assertEqual(env["MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS"], "false")
             self.assertNotIn("MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING", env)
 
+    def test_dotnet_only_runs_serial_offline_solution(self):
+        verify.main(["quick", "dotnet"])
+        self.assertEqual(self.commands(), [
+            ("dotnet", "restore", "MiniBus.sln"),
+            ("dotnet", "build", "MiniBus.sln", "--no-restore"),
+            (verify.PYTHON, "eng/run-integration.py", "--offline-filter"),
+            ("dotnet", "test", "MiniBus.sln", "--no-build", "-m:1", "--filter", "offline filter",
+             "--", "RunConfiguration.TreatNoTestsAsError=true"),
+        ])
+        for call in self.run.call_args_list:
+            self.assertTrue(call.kwargs["check"])
+            self.assertEqual(call.kwargs["env"]["MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS"], "false")
+            self.assertNotIn("MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING", call.kwargs["env"])
+        self.stage.assert_not_called()
+
+    def test_dotnet_stops_at_failed_command_or_empty_selection(self):
+        for index in range(4):
+            with self.subTest(index=index):
+                self.run.reset_mock()
+                self.run.side_effect = [self.run.return_value] * index + [subprocess.CalledProcessError(17, "step")]
+                with self.assertRaises(subprocess.CalledProcessError) as failure:
+                    verify.main(["quick", "dotnet"])
+                self.assertEqual(failure.exception.returncode, 17)
+                self.assertEqual(self.run.call_count, index + 1)
+        self.run.side_effect = None
+        self.run.return_value.stdout = " "
+        with self.assertRaisesRegex(SystemExit, "offline test filter"):
+            verify.main(["quick", "dotnet"])
+        self.assertEqual(self.commands()[-1][-1], "--offline-filter")
+
     def test_ci_selections(self):
         verify.main(["quick", "client"])
-        self.assertEqual(self.commands(), [("npm", "ci"), ("npm", "test"), ("npm", "run", "build")])
+        self.assertEqual(self.commands(), [(verify.NPM, "ci"), (verify.NPM, "test"), (verify.NPM, "run", "build")])
         self.assertEqual(self.run.call_args.kwargs["cwd"], verify.CLIENT)
         self.run.reset_mock()
         verify.main(["quick", "solution", "--check-emulator-skips"])
         self.assertIn((verify.PYTHON, "eng/test_emulator_skips.py"), self.commands())
-        self.assertFalse(any(cmd[0] == "npm" for cmd in self.commands()))
+        self.assertFalse(any(cmd[0] == verify.NPM for cmd in self.commands()))
         verify.main(["audit", "nuget", "--expected-rid", "linux-x64"])
         verify.main(["audit", "npm"])
         verify.main(["integration"])
@@ -130,8 +160,8 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in self.stage.call_args_list], [
             (verify.PYTHON, "eng/audit_dependencies.py", "nuget", "--expected-rid", "linux-x64"),
             (verify.PYTHON, "eng/audit_dependencies.py", "npm"),
-            ("./eng/test-integration.sh",),
-            ("./eng/test-integration.sh", "--isolated", "--solution"),
+            (verify.PYTHON, "eng/run-integration.py",),
+            (verify.PYTHON, "eng/run-integration.py", "--isolated", "--solution"),
         ])
         self.assertNotIn(verify.REPORT, self.stage.call_args.args[1])
 
@@ -159,7 +189,8 @@ class VerificationTests(unittest.TestCase):
         self.assertFalse(Path(commands[-1][2]).parent.exists())
 
     def test_rejects_conflicting_options_before_execution(self):
-        for args in (["quick", "client", "--check-emulator-skips"], ["audit", "npm", "--expected-rid", "x"],
+        for args in (["quick", "dotnet", "--check-emulator-skips"],
+                     ["quick", "client", "--check-emulator-skips"], ["audit", "npm", "--expected-rid", "x"],
                      ["full", "--live"]):
             with self.assertRaises(SystemExit) as failure:
                 verify.main(args)
@@ -182,6 +213,7 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(self.stage.call_count, 2)
 
 
+@unittest.skipIf(os.name == "nt", "Unix executable and SIGTERM fixtures")
 class ReportingTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -190,15 +222,18 @@ class ReportingTests(unittest.TestCase):
         self.path = self.root / "result.json"
         eng = self.root / "eng"
         eng.mkdir()
-        for name in ("verify.py", "verification_report.py"):
+        for name in ("verify.py", "verification_report.py", "verification_process.py"):
             shutil.copy(verify.ROOT / "eng" / name, eng)
         self.env = dict(os.environ, MINIBUS_VERIFICATION_REPORT=str(self.path),
                         PATH=str(self.root) + os.pathsep + os.environ["PATH"])
         self.command = [verify.PYTHON, str(eng / "verify.py"), "full"]
-        self.script("eng/test-integration.sh", """
+        self.script("eng/run-integration.py", """
 import os, signal, sys, time
 from pathlib import Path
 from verification_report import report
+if "--offline-filter" in sys.argv:
+    print("offline")
+    sys.exit()
 preflight = "--preflight" in sys.argv
 with report.run("preflight" if preflight else "integration"):
     if preflight and os.getenv("FAIL"):
@@ -225,7 +260,6 @@ with report.run("fixture"):
 """)
         for name in ("integration_runner", "verify_aspire", "verification_report", "verify"):
             self.script(f"eng/test_{name}.py", "pass")
-        self.script("eng/run-integration.py", 'print("offline")')
         self.script("dotnet", """
 import sys
 from pathlib import Path
@@ -234,7 +268,7 @@ if "test" in sys.argv:
     (directory / "a.trx").write_text('<Results><UnitTestResult testName="SECRET" outcome="Passed"/>'
                                      '<UnitTestResult outcome="NotExecuted"/></Results>')
 """)
-        self.script("npm", "pass")
+        self.script(verify.NPM, "pass")
         (self.root / "src/MiniBus.Tooling.Web/ClientApp").mkdir(parents=True)
 
     def script(self, name, body):
@@ -295,7 +329,7 @@ if "test" in sys.argv:
         first = json.loads(self.path.read_text())
         self.assertEqual(first["schemaVersion"], 1)
         self.assertEqual(first["outcome"], "blocked")
-        self.script("eng/test-integration.sh", "pass")
+        self.script("eng/run-integration.py", "pass")
         result = subprocess.run(command, env=self.env, capture_output=True)
         self.assertEqual(result.returncode, 1)
         second = self.read()
@@ -317,6 +351,45 @@ if "test" in sys.argv:
 
 
 class RunnerTests(unittest.TestCase):
+    def test_full_failure_from_checkout_with_spaces_keeps_report_and_exit_code(self):
+        with tempfile.TemporaryDirectory(prefix="verification path ") as directory:
+            root = Path(directory)
+            eng = root / "eng"
+            eng.mkdir()
+            for name in ("verify.py", "verification_report.py", "verification_process.py"):
+                shutil.copy(verify.ROOT / "eng" / name, eng)
+            (eng / "run-integration.py").write_text("""
+import sys
+from verification_report import report
+assert sys.argv[1:] == ["--preflight"]
+with report.run("preflight"):
+    sys.exit(42)
+""")
+            report = root / "report folder" / "result file.json"
+            env = dict(os.environ, MINIBUS_VERIFICATION_REPORT=str(report))
+            result = subprocess.run([verify.PYTHON, eng / "verify.py", "full"], env=env, capture_output=True)
+            self.assertEqual(result.returncode, 42, result.stderr)
+            stages = json.loads(report.read_text())["stages"]
+            self.assertEqual(stages[0]["report"]["outcome"], "failed")
+            self.assertTrue(all(row["outcome"] == "not_started" for row in stages[1:]))
+
+    def test_generated_app_paths_and_local_sources(self):
+        import verify_templates
+        with tempfile.TemporaryDirectory(prefix="template path ") as directory, patch("subprocess.run") as run:
+            root = Path(directory)
+            shutil.copy(verify.ROOT / "Directory.Build.props", root)
+            generated = root / "generated"
+            generated.mkdir()
+            ignore = generated / ".gitignore"
+            ignore.write_bytes(b"local.settings.json\r\n")
+            verify_templates.verify(root, root, False)
+            install, generate, checklist, build = [c.args[0] for c in run.call_args_list]
+            self.assertEqual(install[3].parent, root / "artifacts/packages")
+            self.assertEqual(generate[-1], generated)
+            self.assertEqual(checklist, (verify.PYTHON, root / "eng/verify-template-checklist.py", generated))
+            self.assertEqual(build[2], generated / "TemplateVerificationApp.csproj")
+            self.assertEqual(build[6], install[3].parent)
+
     def test_child_exit_code_reaches_caller(self):
         with self.assertRaises(SystemExit) as failure:
             verify.run_stage([verify.PYTHON, "-c", "exit(42)"], {})

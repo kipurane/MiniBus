@@ -58,8 +58,8 @@ The [OpenSpec backlog](https://github.com/kipurane/MiniBus/blob/main/openspec/ba
 
 | Priority | Finding | Current impact |
 | --- | --- | --- |
-| Medium | Showcase submission | `Workflow.Act` records the order before the seeder sends it. A failed send can leave the presenter unable to place another order. See [submission troubleshooting](https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.Showcase/README.md#if-an-order-stays-in-processing). |
-| Medium | Journal coupling | `Workflow.Snapshot` reads provider files and interprets stage names. A format change can break status reporting even when recovery succeeds. |
+| Medium | Showcase submission | `Workflow.Act` previously recorded the order before the seeder sent it. A failed send could leave the presenter unable to place another order. The showcase now commits the order and send together. See [submission troubleshooting](https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.Showcase/README.md#if-an-order-stays-in-processing). |
+| Medium | Journal coupling | Resolved. The showcase reads authorized tooling status and checks settlement and reservation separately. |
 | Medium | Processor ownership | `MiniBusProcessor` composes pipeline behaviors in Azure Functions. A second host would need to reuse or reproduce that orchestration. Revisit placement when another host has concrete requirements. |
 
 ## Original findings from 12 December 2026
@@ -129,6 +129,8 @@ For a team choosing today, MiniBus fits a controlled Azure pilot where the team 
 ## Bottlenecks and how to measure them
 
 ### Production
+
+The [delivery baseline](delivery-benchmark.md) measures direct sends and SQL outbox delivery through broker settlement under steady load, bursts and injected failures.
 
 **Single-worker SQL observation.** A temporary Release-mode .NET 10 probe used SQL Server 2022 CU14 in local Podman, read-committed snapshot enabled, the shipped schema and a single dispatcher. Each iteration committed 100 empty command bodies in one session, then timed one `DispatchPendingAsync` call including SQL claim and status updates. A stub awaited `Task.Delay` per send. After one warm-up batch, three alternating runs per delay produced the following elapsed times.
 

@@ -37,7 +37,7 @@ await using var receiver = client.CreateReceiver(BillingTopology.InventoryQueue,
 var context = app.Services.GetRequiredService<IHttpContextAccessor>();
 await using var recovery = AzureServiceBusDeadLetterRecovery.ForLocalEmulator(amqp, management,
     new(BillingTopology.InventoryQueue), directory, () => context.HttpContext?.Items["actor"] as string);
-var workflow = new Workflow(store, receiver, recovery, directory, Emulator(amqp), tooling);
+var workflow = new Workflow(store, receiver, recovery, recovery, tooling);
 var gate = new SemaphoreSlim(1);
 using (var startup = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
 {
