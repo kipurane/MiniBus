@@ -58,7 +58,7 @@ The [OpenSpec backlog](https://github.com/kipurane/MiniBus/blob/main/openspec/ba
 
 | Priority | Finding | Current impact |
 | --- | --- | --- |
-| Medium | Showcase submission | `Workflow.Act` records the order before the seeder sends it. A failed send can leave the presenter unable to place another order. See [submission troubleshooting](https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.Showcase/README.md#if-an-order-stays-in-processing). |
+| Medium | Showcase submission | `Workflow.Act` previously recorded the order before the seeder sent it. A failed send could leave the presenter unable to place another order. The showcase now commits the order and send together. See [submission troubleshooting](https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.Showcase/README.md#if-an-order-stays-in-processing). |
 | Medium | Journal coupling | `Workflow.Snapshot` reads provider files and interprets stage names. A format change can break status reporting even when recovery succeeds. |
 | Medium | Processor ownership | `MiniBusProcessor` composes pipeline behaviors in Azure Functions. A second host would need to reuse or reproduce that orchestration. Revisit placement when another host has concrete requirements. |
 

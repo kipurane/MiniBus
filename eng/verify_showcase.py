@@ -20,8 +20,8 @@ def walkthrough(origin, presenter, fresh):
                     env.get("SHOWCASE_SCREENSHOTS", "")], env=env, cwd=ROOT, check=True, timeout=300)
 
 
-def check_restart(ports, env):
-    # Start a new presenter process twice over the same isolated SQL records and synthetic journal.
+def check_restart(ports, env, stages):
+    # Each stage starts a new presenter against the same isolated SQL database.
     project = ROOT / "samples/MiniBus.Samples.Showcase"
     port = verify_aspire.runner["allocate_ports"](["Probe"])["Probe"]
     origin = f"http://127.0.0.1:{port}"
@@ -30,9 +30,10 @@ def check_restart(ports, env):
                         ShowcasePort=str(port), ToolingPort=str(ports["Tooling"]), AmqpPort=str(ports[5672]),
                         ManagementPort=str(ports[5300]))
         journal = Path(directory) / "replacement.jsonl"
-        for stage in ("CompletionUnknown", "Completed"):
-            with journal.open("a") as stream:
-                print(json.dumps({"Stage": stage}), file=stream)
+        for stage in stages:
+            if stage != "Queued":
+                with journal.open("a") as stream:
+                    print(json.dumps({"Stage": stage}), file=stream)
             process = subprocess.Popen(["dotnet", "bin/Debug/net10.0/MiniBus.Samples.Showcase.dll"],
                                        cwd=project, env=settings, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -49,7 +50,10 @@ def check_restart(ports, env):
                 cookie = login.getheader("Set-Cookie").split(";")[0]
                 connection.request("GET", "/api/orders", headers={"Cookie": cookie})
                 order = json.loads(connection.getresponse().read())["orders"][0]
-                if not order["sent"] or order["done"] != (stage == "Completed") or order["reservations"] != 1:
+                if stage == "Queued":
+                    if order["submission"] != "Queued" or order["received"] or order["done"]:
+                        raise SystemExit("Restarted presenter lost pending submission evidence.")
+                elif not order["sent"] or order["done"] != (stage == "Completed") or order["reservations"] != 1:
                     raise SystemExit("Restarted presenter reported an incorrect recovery outcome.")
             finally:
                 connection.close()
@@ -64,10 +68,16 @@ def check_restart(ports, env):
 
 def fresh_session(ports, env):
     walkthrough(f"http://127.0.0.1:{ports['Showcase']}", str(Path(env["ShowcaseDirectory"]) / "presenter"), True)
-    # Only the disposable second session receives the synthetic duplicate and recovery records.
-    subprocess.run(["dotnet", "run", "--project", "eng/ShowcaseSmoke"], cwd=ROOT, check=True, timeout=120,
-                   env=dict(os.environ, ShowcaseSql=env["Parameters__billing-sql"]))
-    check_restart(ports, env)
+
+    def smoke(phase):
+        subprocess.run(["dotnet", "run", "--project", "eng/ShowcaseSmoke", "--", phase],
+                       cwd=ROOT, check=True, timeout=120,
+                       env=dict(os.environ, ShowcaseSql=env["Parameters__billing-sql"]))
+
+    smoke("--hold")
+    check_restart(ports, env, ["Queued"])
+    smoke("--resume")
+    check_restart(ports, env, ["CompletionUnknown", "Completed"])
 
 
 def session(cancel_during_startup=False):
