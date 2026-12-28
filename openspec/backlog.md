@@ -60,9 +60,14 @@ Exercise incident scenarios across these changes. Stop a dispatcher, interrupt S
 - [x] **Run Windows CI on pull requests.** The `windows-latest` job in [pull request checks](../.github/workflows/verify.yml) restores and builds the solution and runs the infrastructure-free unit tests. [Verification](changes/run-windows-pr-checks/tasks.md#verification).
 - [x] **Support native Windows verification.** The [shared Python runner](../eng/verify.py) runs without Bash on Windows. The Windows job tests paths containing spaces, failure propagation, cancellation and child process cleanup. [Verification](changes/support-native-windows-verification/tasks.md#verification).
 
+Prioritize the other active backlog items before taking on further Windows work.
+
+- [ ] **Verify Docker Desktop integration on Windows.** Run the isolated integration suite against Linux containers for SQL Server, Azurite and the Service Bus emulator. Confirm required tests run without skips and cleanup leaves existing services available.
+- [ ] **Document Windows setup in PowerShell.** Add prerequisites and copyable commands to the [README](../README.md) for installing tools, configuring Docker Desktop, building, running tests and starting the Aspire sample. Verify the instructions from a clean Windows checkout.
+
 #### Completed verification improvements
 
-The six planned verification improvements and [verification follow-ups](#verification-follow-ups) are complete. [Endpoint configuration validation at startup](#developer-experience) is also complete.
+The six original verification improvements and [verification follow-ups](#verification-follow-ups) are complete. [Endpoint configuration validation at startup](#developer-experience) is also complete.
 
 - [x] Add report-only [`./eng/test-integration.sh --preflight`](../README.md#run-local-integration-tests). [Verification](changes/integration-preflight/tasks.md#verification) covers tool and runtime checks, service readiness, port ownership, integration and Aspire predictions, recovery guidance and credential suppression.
 - [x] [Audit direct and transitive NuGet and tooling npm dependencies](../README.md#dependency-audits) on pull requests and a weekly schedule. [Verification](changes/audit-dependencies/tasks.md#verification) covers platform-specific Dashboard packages, resolved versions, advisory links and high or critical failures.
