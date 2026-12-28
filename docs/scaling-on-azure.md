@@ -1,0 +1,172 @@
+# Scaling MiniBus on Azure
+
+Start with the rate at which downstream consumers must finish work. A Billing queue can empty while customers wait longer for receipts. Track both the incoming queue and the oldest pending SQL outbox operation.
+
+## Choose a hosting plan
+
+For a new serverless deployment, start with **Flex Consumption**. Give each logical endpoint a stable name and share its durable state across all replicas.
+
+| Plan | Scaling behavior | When to consider it |
+| --- | --- | --- |
+| Flex Consumption | Service Bus functions can scale independently. Optional always-ready instances reduce startup delay. | Bursts and uneven demand across queues or subscriptions. |
+| Consumption (legacy) | Functions in the app scale together and can scale to zero. | Existing apps. Measure cold starts and contention between triggers before migration. |
+| Premium | Keeps warm capacity and scales apps on a provisioned plan. | Predictable sustained traffic or strict startup latency targets. Compare cost at measured demand. |
+
+On Flex, the configured maximum applies to each independently scaling group. Add always-ready capacity separately and check regional memory quota. Two functions sharing SQL can each reach their own ceiling. See Microsoft’s [hosting comparison](https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale), [trigger scaling rules](https://learn.microsoft.com/en-us/azure/azure-functions/event-driven-scaling) and [Flex limits](https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan#maximum-instance-count).
+
+## Recommended production architecture
+
+Give Billing and Inventory their own SQL state and dispatcher capacity. Both publish back to Service Bus. The Notifications consumer in this design calls an idempotent provider. All three endpoints can use Blob Storage for large payloads.
+
+```mermaid
+flowchart TD
+    P[Producers] --> SB[Service Bus queues and subscriptions]
+    SB --> B[Billing on Flex Consumption]
+    SB --> I[Inventory on Flex Consumption]
+    SB --> N[Notifications on Flex Consumption]
+    B --> BS[(Billing SQL)]
+    I --> ISQL[(Inventory SQL)]
+    BS --> BD[Billing outbox workers]
+    ISQL --> IDP[Inventory outbox workers]
+    BD --> SB
+    IDP --> SB
+    N --> NP[Notification provider]
+    B -.-> Blob[(Optional Blob Storage)]
+    I -.-> Blob
+    N -.-> Blob
+```
+
+> Use `InMemorySagaPersistence` only for local development and tests. Production replicas need shared durable state. Even a single instance can restart or scale to zero.
+
+## Choose an Azure SQL Database plan
+
+For a continuously busy MiniBus endpoint, benchmark **General Purpose with provisioned compute** first as a cost baseline. Choose the service tier for storage and availability, then choose compute for the traffic pattern. Flex Consumption can use provisioned SQL.
+
+| Option | When to test it | What to check |
+| --- | --- | --- |
+| General Purpose, provisioned | Steady traffic or frequent outbox polling | Measure commit latency and sustained drain rate at peak load. |
+| General Purpose, serverless | Intermittent bursts with long idle periods | Polling can prevent auto-pause. Test the first delivery after resume, connection retries and lock loss. Disable auto-pause if the delay is unacceptable. |
+| Business Critical | Low storage latency or fast failover is essential | Compare p99 commit time and recovery under the same write load. |
+| Hyperscale | Rapid data growth or independent storage and compute scaling | Model retained inbox, saga and outbox data after cleanup. Compare cost and peak write throughput. |
+
+Replay the same burst at two vCore sizes. Watch CPU, data I/O, log writes and worker utilization alongside SQL pool waits and oldest eligible outbox age. Choose the smallest configuration that meets latency and drain targets with headroom. If only one saga key stalls, investigate conflicting updates before buying more compute.
+
+See [Azure SQL service tiers](https://learn.microsoft.com/en-us/azure/azure-sql/database/service-tiers-sql-database-vcore), [serverless compute](https://learn.microsoft.com/en-us/azure/azure-sql/database/serverless-tier-overview) and [Azure SQL metrics](https://learn.microsoft.com/en-us/azure/azure-sql/database/monitoring-metrics-alerts).
+
+## Choose concurrency
+
+Functions runs multiple invocations per instance. MiniBus creates a dependency injection scope for each processing attempt and invokes handlers for that message in sequence. Keep mutable per-message data out of singletons. A process-local lock cannot coordinate replicas.
+
+For a first experiment with single-message, non-session Service Bus triggers using extension 5.x, merge these settings into the app's `host.json`. These are trial values. The [Billing sample](../samples/MiniBus.Samples.Billing.FunctionApp/host.json) uses host defaults.
+
+```json
+{
+  "version": "2.0",
+  "concurrency": { "dynamicConcurrencyEnabled": false },
+  "extensions": {
+    "serviceBus": {
+      "maxConcurrentCalls": 8,
+      "prefetchCount": 0,
+      "maxAutoLockRenewalDuration": "00:05:00"
+    }
+  }
+}
+```
+
+1. Estimate in-flight work by multiplying active instances by effective concurrent calls per instance for each trigger. Account for core count. Five instances with eight effective calls each can have 40 messages in progress. At 200 ms per call that suggests 200 completions/s under ideal conditions. This calculation excludes startup, retries and contention.
+2. Budget SQL connections and API quotas across all triggers and dispatchers. A SQL processing transaction can stay open through Blob reads and slow handlers. Begin with a scale limit the dependencies can sustain. Raise one setting at a time while watching pool waits, throttling and tail latency.
+3. Start without prefetch. Prefetched messages spend lock time waiting. Check processing duration including immediate retries against lock renewal and function timeout before increasing prefetch. The renewal setting does not change the broker's initial lock duration.
+4. Compare dynamic concurrency in a separate run. It overrides fixed call limits for this trigger mode. Continue watching SQL and external API limits even when the host is healthy.
+
+See [Service Bus binding settings](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-service-bus#hostjson-settings) and [Functions concurrency](https://learn.microsoft.com/en-us/azure/azure-functions/functions-concurrency).
+
+## Protect shared state
+
+Enable [SQL persistence](../src/MiniBus.Persistence.Sql/README.md) with the inbox and outbox for durable workflows. Apply the schema scripts in order and point every replica of an endpoint at the same database and schema. The [Billing configuration](../samples/MiniBus.Samples.Billing.FunctionApp/MiniBusFunctionAppConfiguration.cs) falls back to in-memory sagas without SQL. A timeout seven days later may reach another process, even with a one-instance limit.
+
+### Same message delivered twice
+
+[Service Bus locks](https://learn.microsoft.com/en-us/azure/service-bus-messaging/message-transfers-locks-settlement) normally keep competing workers off the same delivery. Lock loss or failed settlement can cause redelivery. With the SQL inbox enabled, the endpoint name and logical message ID identify the reservation.
+
+```mermaid
+sequenceDiagram
+    participant A as Worker A
+    participant DB as Shared SQL
+    participant B as Worker B
+    A->>DB: Reserve message 123
+    B->>DB: Reserve message 123 and wait
+    alt A commits
+        A->>DB: Commit inbox, enlisted changes and outbox
+        DB-->>B: Duplicate, skip business work
+    else A rolls back
+        A->>DB: Release reservation
+        DB-->>B: Reservation acquired, run handler
+    end
+```
+
+Keep IDs stable on retries and retain inbox records through the replay window. Enlist business writes in the [handler transaction](../src/MiniBus.Persistence.Sql/README.md#handler-sql-commands). Use idempotency keys for external calls. A dispatcher can send again after losing an acknowledgement. Without an inbox, handlers must handle redelivery themselves.
+
+### Different messages for the same saga
+
+Payment and inventory messages can both load order 123 at version 1. When payment commits version 2, the stale inventory save fails the SQL rowversion check. MiniBus routes the failure through recoverability. A retry can reload version 2. Bound retries and monitor conflicts and dead letters. More workers can increase contention on a hot order.
+
+[Service Bus sessions](https://learn.microsoft.com/en-us/azure/service-bus-messaging/message-sessions) could serialize processing by order within one queue or subscription while other orders proceed concurrently. **End-to-end MiniBus session support is [planned](../openspec/backlog.md#azure-scaling-roadmap).** A correlation ID alone provides no ordering. Separate entities and rescheduled retries can still change arrival order. Design handlers for early or late events and review the [missing-saga policy](../src/MiniBus.AzureFunctions/README.md#events-that-arrive-before-the-saga-starts).
+
+## Size the outbox dispatcher
+
+In this example two Billing instances compete for work. Inventory can scale separately and owns its own state.
+
+```mermaid
+flowchart LR
+    Q[Service Bus invoice queue] --> A[Billing instance A]
+    Q --> B[Billing instance B]
+    A --> DB[(Billing SQL inbox, sagas and outbox)]
+    B --> DB
+    DB --> D[Billing dispatcher]
+    D --> R[Receipt queue]
+    D --> E[InvoiceCreated topic]
+    D --> I[Inventory queue]
+    I --> F[Inventory instances]
+    F --> S[(Inventory SQL)]
+```
+
+The [Billing handler](../samples/MiniBus.Samples.Billing.FunctionApp/Handlers/CreateInvoiceHandler.cs) emits three operations per invoice. Count later saga timeouts and retries separately. The [sample timer](../samples/MiniBus.Samples.Billing.OutboxDispatcher.FunctionApp/BillingOutboxDispatcherFunction.cs) drains bounded batches. [Azure runs a single invocation of a given timer at a time](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-timer#scale-out), even as incoming workers scale out.
+
+| Example using local settings | Calculation |
+| --- | --- |
+| Incoming demand | 20 invoices/s × 3 operations = 60 rows/s |
+| Scheduled capacity | 5 batches × 100 rows every 15 seconds ≈ 33 rows/s |
+| Growth with full batches and on-time ticks | 900 arrivals − 500 sends = 400 pending rows every 15 seconds |
+
+This is a sizing example. The [dispatcher](../src/MiniBus.Persistence.Sql/SqlMiniBusOutboxDispatcher.cs) awaits each send and status update in sequence. Slow sends, retries and missed ticks can lower capacity further. Measure a full batch under load and allow lease headroom through the last status update. An expired claim can be reclaimed while the original worker is still sending.
+
+If eligible work keeps aging, check failures and [dispatcher health](../README.md#operational-tooling) first. Adjust cadence or batches within the invocation and lease budgets. For sustained demand, evaluate independent workers sharing SQL claims. Verify replay safety and SQL headroom before adding workers. Parallel sends within a batch remain roadmap work.
+
+## Handle large payloads
+
+Use [Blob claim-check](../src/MiniBus.AzureFunctions/README.md#azure-storage-payload-persistence-and-claim-check) to keep large bodies off the broker. Configure the payload store and enable resolution on receiving endpoints. Set retention beyond scheduling, retries and outbox replay.
+
+```mermaid
+flowchart LR
+    P[Producer] -->|Upload body| B[(Blob Storage)]
+    P -->|Send reference| Q[Service Bus]
+    Q --> F[Function]
+    F -->|Read body| B
+    F -->|Deserialize| H[Handler]
+```
+
+The consumer still buffers the payload. Sixteen simultaneous 20 MiB bodies require 320 MiB for body bytes alone. Measure peak memory including deserialization. Reduce concurrency or partition large inputs into independently retryable messages when memory is tight.
+
+## Test a deployment
+
+Start with the [local delivery benchmark](delivery-benchmark.md). It exercises transport and persistence in process. To measure Azure capacity, use an isolated deployment with a cost limit and a cleanup plan. The following is a proposed test plan. No Azure throughput figures are claimed here.
+
+| Exercise | Evidence to collect |
+| --- | --- |
+| Cold start, steady load and bursts across distinct keys | Record plan, active instances, concurrency, useful completions/s, p50/p95/p99 from enqueue through downstream settlement, cost and time to drain. |
+| Same IDs on overlapping workers, interruption around commit and send | Reconcile logical IDs with committed effects, duplicate skips, outbox replay and final settlements. Confirm distinct worker IDs overlapped. |
+| Concurrent saga starts and updates on one key versus many | Check final state, conflicts, retries, missing events and dead letters. |
+| Multiple dispatchers, expired claims, SQL outage and broker throttling | Track oldest eligible age, lock loss, pool waits, retry rates and recovery after restoring dependencies. |
+| Large inline and Blob-backed messages | Compare peak memory, transaction duration, Blob latency and failures. |
+
+Stop increasing load when backlog grows under steady traffic, dependency errors rise or latency exceeds the application's target. Return to the last stable settings and confirm the backlog drains. Reconcile business outcomes before deleting test resources. Record hosted results separately from local runs.

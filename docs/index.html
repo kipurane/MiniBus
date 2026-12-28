@@ -210,6 +210,56 @@
       color: inherit;
     }
 
+    #scaling td[data-label]::before { content: attr(data-label); }
+    .production { text-align: center; margin: 20px 0; }
+    .production > strong, .production .route {
+      display: block;
+      padding: 12px;
+      background: var(--panel-2);
+      border-radius: 12px;
+      color: var(--accent);
+    }
+    .production .route { color: var(--accent-2); }
+    .production .route span { display: block; color: var(--text); margin-top: 6px; }
+    .production .grid-3 { margin: 12px 0; gap: 12px; }
+
+    .scale-path {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 20px 0;
+      color: var(--accent);
+      text-align: center;
+    }
+    .scale-path > div { flex: 1; display: grid; gap: 8px; }
+    .scale-path span {
+      background: var(--panel-2);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px 6px;
+      color: var(--text);
+    }
+    .scale-path .workers span { color: var(--accent-2); }
+    @media (max-width: 960px) {
+      #scaling td[data-label]::before { content: attr(data-label); }
+    .production { text-align: center; margin: 20px 0; }
+    .production > strong, .production .route {
+      display: block;
+      padding: 12px;
+      background: var(--panel-2);
+      border-radius: 12px;
+      color: var(--accent);
+    }
+    .production .route { color: var(--accent-2); }
+    .production .route span { display: block; color: var(--text); margin-top: 6px; }
+    .production .grid-3 { margin: 12px 0; gap: 12px; }
+
+    .scale-path { flex-direction: column; gap: 4px; }
+      .scale-path > div { width: 100%; }
+      .scale-path .workers { grid-template-columns: repeat(2, 1fr); }
+      .scale-path b { transform: rotate(90deg); }
+    }
+
     .flow {
       width: 100%;
       overflow-x: auto;
@@ -334,6 +384,7 @@
       <nav class="actions" aria-label="Explore MiniBus">
         <a class="primary" href="#start">Run the sample</a>
         <a href="#guide">Developer guide ↓</a>
+        <a href="#scaling">Scale on Azure ↓</a>
       </nav>
 
       <div class="features grid-3">
@@ -607,6 +658,88 @@
             local dispatch timings and a comparison with NServiceBus and MassTransit.</p>
         </div>
       </div>
+    </details>
+
+    <details id="scaling" class="card">
+      <summary><h3>Scaling MiniBus on Azure</h3></summary>
+      <h3 id="hosting-plans">Which Azure Functions hosting plan?</h3>
+      <p>Start with Flex Consumption for a new serverless app. Include every independently scaling trigger and any always-ready instances when budgeting SQL connections.
+        <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale">Compare Azure Functions plans.</a></p>
+      <table class="comparison" aria-labelledby="hosting-plans">
+        <thead><tr><th scope="col">Plan</th><th scope="col">Scaling behavior</th><th scope="col">When to consider it</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Flex Consumption</th><td data-label="Scaling behavior">Service Bus functions can scale independently. Optional always-ready instances reduce startup delay.</td><td data-label="When to consider it">Bursts and uneven demand across queues or subscriptions.</td></tr>
+          <tr><th scope="row">Consumption (legacy)</th><td data-label="Scaling behavior">Functions in the app scale together and can scale to zero.</td><td data-label="When to consider it">Existing apps. Measure cold starts and contention between triggers before migration.</td></tr>
+          <tr><th scope="row">Premium</th><td data-label="Scaling behavior">Keeps warm capacity and scales apps on a provisioned plan.</td><td data-label="When to consider it">Predictable sustained traffic or strict startup latency targets. Compare cost at measured demand.</td></tr>
+        </tbody>
+      </table>
+
+      <h3 id="production-architecture">Recommended production architecture</h3>
+      <div class="production">
+        <strong>Producers → Service Bus queues and subscriptions</strong>
+        <div class="grid-3">
+          <div class="route">↓ Billing on Flex<span>↓ Billing SQL</span><span>↓ Billing outbox workers</span><span>↩ Service Bus</span></div>
+          <div class="route">↓ Inventory on Flex<span>↓ Inventory SQL</span><span>↓ Inventory outbox workers</span><span>↩ Service Bus</span></div>
+          <div class="route">↓ Notifications on Flex<span>↓ Idempotent notification provider</span></div>
+        </div>
+        <strong>Optional Blob Storage for large payloads across all three endpoints</strong>
+      </div>
+      <p class="callout">Use <code>InMemorySagaPersistence</code> only for local development and tests. Production replicas need shared durable state. Even a single instance can restart or scale to zero.</p>
+
+      <h3 id="sql-plans">Which Azure SQL Database plan?</h3>
+      <p>For steady traffic, benchmark General Purpose with provisioned compute first. Flex Consumption can use provisioned SQL.</p>
+      <table class="comparison" aria-labelledby="sql-plans">
+        <thead><tr><th scope="col">Option</th><th scope="col">When to test it</th><th scope="col">What to check</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">General Purpose, provisioned</th><td data-label="When to test it">Steady traffic or frequent outbox polling</td><td data-label="What to check">Measure commit latency and sustained drain rate at peak load.</td></tr>
+          <tr><th scope="row">General Purpose, serverless</th><td data-label="When to test it">Intermittent bursts with long idle periods</td><td data-label="What to check">Polling can prevent auto-pause. Test the first delivery after resume, connection retries and lock loss. Disable auto-pause if the delay is unacceptable.</td></tr>
+          <tr><th scope="row">Business Critical</th><td data-label="When to test it">Low storage latency or fast failover is essential</td><td data-label="What to check">Compare p99 commit time and recovery under the same write load.</td></tr>
+          <tr><th scope="row">Hyperscale</th><td data-label="When to test it">Rapid data growth or independent storage and compute scaling</td><td data-label="What to check">Model retained inbox, saga and outbox data after cleanup. Compare cost and peak write throughput.</td></tr>
+        </tbody>
+      </table>
+      <p>Repeat the same burst at two vCore sizes. Compare CPU, data I/O, log writes and worker utilization with pool waits and outbox age.
+        Choose the smallest size that meets latency and drain targets with headroom. Check for hot saga keys before scaling up.
+        See <a href="https://learn.microsoft.com/en-us/azure/azure-sql/database/service-tiers-sql-database-vcore">SQL tiers</a>
+        and <a href="https://learn.microsoft.com/en-us/azure/azure-sql/database/serverless-tier-overview">serverless compute</a>.</p>
+
+      <h3>How Billing workers share state</h3>
+      <div class="scale-path" role="img" aria-label="Two Billing workers compete for invoices on one Service Bus queue. Both write to shared SQL. A timer drains the outbox to Service Bus.">
+        <div><span>Invoice queue</span></div>
+        <b aria-hidden="true">→</b>
+        <div class="workers"><span>Billing worker A</span><span>Billing worker B</span></div>
+        <b aria-hidden="true">→</b>
+        <div><span>Shared SQL inbox, sagas and outbox</span></div>
+        <b aria-hidden="true">→</b>
+        <div><span>Timer dispatcher</span></div>
+        <b aria-hidden="true">→</b>
+        <div><span>Service Bus queues and topics</span></div>
+      </div>
+
+      <h3>What happens when two workers overlap?</h3>
+      <div class="grid-2">
+        <div class="mini-card">
+          <h4>Same invoice message twice</h4>
+          <p>After lock loss, another worker can receive the same message. With the SQL inbox enabled, it waits for the first reservation.
+            A commit skips duplicate work. A rollback lets the next attempt proceed. Give external calls idempotency keys.</p>
+        </div>
+        <div class="mini-card">
+          <h4>Two events for the same invoice</h4>
+          <p>Both events can read the same saga version. SQL rejects a stale update and MiniBus applies the retry policy.
+            Monitor conflicts on busy keys. Use shared SQL for <a href="#sagas">sagas</a> because in-memory state stays with one worker.</p>
+        </div>
+      </div>
+
+      <h3>Can receipts keep up with invoices?</h3>
+      <p>With the SQL outbox enabled, each Billing command creates three outgoing operations.
+        At 20 invoices per second, the dispatcher needs to send 900 operations every 15 seconds.
+        The local timer can drain at most five batches of 100 per tick. Even with full batches and on-time ticks,
+        <strong>400 more rows would be waiting after each interval</strong>. This is a sizing example.
+        <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-timer#scale-out">Only one copy of the timer runs at once.</a></p>
+      <p>Test steady traffic and bursts. Increase <code>maxConcurrentCalls</code> gradually while watching SQL waits,
+        lock loss, the oldest pending outbox row and time to downstream completion. If large bodies dominate memory,
+        try Blob claim-check and measure again. Each receiver still loads the body.</p>
+      <p><a href="https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md">Read the scaling guide and sample host.json</a>
+        or <a href="https://github.com/kipurane/MiniBus/blob/main/docs/delivery-benchmark.md">run the local delivery benchmark</a>.</p>
     </details>
 
     <details id="projects" class="card">

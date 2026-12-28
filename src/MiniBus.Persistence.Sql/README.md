@@ -2,6 +2,8 @@
 
 `MiniBus.Persistence.Sql` provides SQL Server and Azure SQL persistence for MiniBus inbox, outbox, outbox dispatch, cleanup, and saga state.
 
+See [Size the outbox dispatcher](https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md#size-the-outbox-dispatcher) for batch limits, timer cadence and lease sizing.
+
 It includes:
 
 - SQL inbox duplicate detection by endpoint and logical message id.
