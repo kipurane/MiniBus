@@ -187,6 +187,36 @@ class IsolatedRunnerTests(unittest.TestCase):
             context.start()
             self.addCleanup(context.stop)
 
+    def test_delivery_benchmark_failure_propagates_after_isolated_cleanup(self):
+        self.check_benchmark_failure("raise SystemExit(7)", subprocess.CalledProcessError)
+
+    def test_delivery_benchmark_timeout_propagates_after_isolated_cleanup(self):
+        self.check_benchmark_failure("import time; time.sleep(60)", subprocess.TimeoutExpired)
+
+    def check_benchmark_failure(self, code, error):
+        import benchmark_delivery
+
+        def run_child(args, env, timeout):
+            if args[1] == "run":
+                runner["run_command"]([sys.executable, "-c", code], env, 0.3 if error is subprocess.TimeoutExpired else timeout)
+
+        command = Mock(side_effect=run_child)
+        with patch("runpy.run_path", return_value=dict(runner, configure_local=Mock(), run_command=command)), \
+                patch("os.chdir"), patch("subprocess.run") as compose:
+            with self.assertRaises(error) as failure:
+                benchmark_delivery.main()
+        if error is subprocess.CalledProcessError:
+            self.assertEqual(failure.exception.returncode, 7)
+        build, benchmark = command.call_args_list
+        self.assertEqual(build.args[0][:2], ["dotnet", "build"])
+        self.assertEqual(benchmark.args[0][:2], ["dotnet", "run"])
+        self.assertIn("127.0.0.1,31433", benchmark.args[1]["MINIBUS_ISOLATED_SQL"])
+        self.assertIn("localhost:35672", benchmark.args[1]["MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING"])
+        self.assertGreater(benchmark.kwargs["timeout"], 0)
+        up, down = compose.call_args_list
+        self.assertEqual(up.args[0][:6], down.args[0][:6])
+        self.assertEqual(down.args[0][-2:], ["down", "--volumes"])
+
     def test_scoped_settings_and_cleanup(self):
         with patch("subprocess.run") as run:
             with self.stack() as env:
