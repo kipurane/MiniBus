@@ -222,7 +222,7 @@ These are the highest priority fixes from the [review findings](../docs/architec
 
 Use the [local timing method and workload matrix](../docs/architecture-review.md#bottlenecks-and-how-to-measure-them) to establish a baseline before changing defaults. [Production tooling](#production-tooling) items 5 and 7 cover cleanup and query performance.
 
-- [ ] Benchmark direct and durable delivery under steady load, bursts and dependency failures. Record p50/p95/p99 end-to-end latency, throughput, allocations, pool waits, lock loss, backlog recovery time and duplicate effects across host concurrency and saga key distributions.
+- [x] [Benchmark direct and durable delivery](../docs/delivery-benchmark.md) under steady load, bursts and dependency failures. [Verification](changes/benchmark-delivery/tasks.md#verification). Record p50/p95/p99 end-to-end latency, throughput, allocations, pool waits, lock loss, backlog recovery time and duplicate effects across host concurrency and saga key distributions.
 - [ ] Compare sequential dispatch with bounded concurrency, grouped sends and batched SQL writes. Preserve per-row outcomes, scheduling, cancellation and deterministic replay. Verify lease headroom and the timer's ability to catch up.
 - [ ] Measure SQL transaction duration with slow handlers, claim-check reads and writes, and large outgoing batches. Profile serialization, header copies, handler reflection and Blob container checks before optimizing them.
 

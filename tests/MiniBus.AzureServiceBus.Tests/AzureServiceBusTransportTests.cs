@@ -10,11 +10,24 @@ using MiniBus.Core.Recoverability;
 using MiniBus.Core.Sagas;
 using MiniBus.Core.Serialization;
 using MiniBus.Core.Identity;
+using MiniBus.DeliveryBenchmark;
 
 namespace MiniBus.AzureServiceBus.Tests;
 
 public sealed class AzureServiceBusTransportTests
 {
+    [Fact]
+    public async Task BenchmarkSender_RejectsLateReplayAfterExpectedSettlement()
+    {
+        var sender = new FaultSender(new RecordingSender(), enabled: false);
+        var message = new ServiceBusMessage("ordinary") { MessageId = "stable" };
+        await sender.SendAsync("queue", message, default);
+        sender.Verify(settled: 1);
+
+        await sender.SendAsync("queue", message, default);
+        Assert.Throws<InvalidOperationException>(() => sender.Verify(settled: 1));
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(1000)]
