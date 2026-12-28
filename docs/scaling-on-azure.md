@@ -159,7 +159,7 @@ The consumer still buffers the payload. Sixteen simultaneous 20 MiB bodies requi
 
 ## Test a deployment
 
-Start with the [local delivery benchmark](delivery-benchmark.md). It exercises transport and persistence in process. Use the [cross-process recovery check](delivery-benchmark.md#cross-process-recovery) to exercise overlapping workers and crash recovery on local services. To measure Azure capacity, use an isolated deployment with a cost limit and a cleanup plan. The following is a proposed test plan. No Azure throughput figures are claimed here.
+Start with the [local delivery benchmark](delivery-benchmark.md). It exercises transport and persistence in process. Use the [cross-process recovery check](delivery-benchmark.md#cross-process-recovery) to exercise overlapping workers and crash recovery on local services. Run the [Functions delivery benchmark](hosted-delivery.md) on an isolated deployment with a cost limit and a cleanup plan. The following is a proposed test plan. No Azure throughput figures are claimed here.
 
 | Exercise | Evidence to collect |
 | --- | --- |
