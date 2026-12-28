@@ -230,7 +230,7 @@ See the [Core performance review](../docs/performance-review.md#serialization-be
 
 - [x] **Reduce inline audit allocations** (`stream-audit-envelope-json`). Encode body memory directly as Base64 in UTF-8 JSON. At 256 KiB, allocated bytes fell 91.5% and encoding time fell 89.0%.
 - [x] **Serialize messages directly to UTF-8** (`serialize-messages-to-utf8`). Preserve the declared type and configured JSON options. At 64 KiB, allocated bytes fell 67.9% and serialization time fell 55.3%.
-- [ ] **Reuse saga lookup results** (`cache-saga-fallback-lookups`). For endpoints with frequent misses or derived messages, evaluate bounded caching per registry snapshot. Preserve exact-match precedence, distinct results and visibility of new registrations under concurrent reads. Recheck hits and misses at 1, 16 and 64 mapped types.
+- [x] **Reuse saga lookup results** ([verification](changes/cache-saga-fallback-lookups/tasks.md#verification)). Cache up to 64 fallback types per registration snapshot. [Benchmarks](../docs/performance-review.md#saga-lookup-before-and-after) show zero allocation for warm derived matches and misses at 1, 16 and 64 mappings.
 
 ---
 

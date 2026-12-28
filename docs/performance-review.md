@@ -20,11 +20,19 @@ The baseline used the serializers from `434655f`. Both versions ran locally on m
 
 **Audit encoding** (`stream-audit-envelope-json`). [The envelope serializer](../src/MiniBus.Core/Auditing/MiniBusAuditEnvelopeJsonSerializer.cs) gives System.Text.Json nullable byte memory to encode as Base64 directly in the UTF-8 envelope. This avoids copying the body and building intermediate Base64 and JSON strings. The final envelope is still buffered. [AzureStoragePayloadStoreTests](../tests/MiniBus.Persistence.AzureStorage.Tests/AzureStoragePayloadStoreTests.cs) covers omitted, empty and binary bodies and metadata. JSON may now contain a literal plus sign where the previous writer escaped it as `\u002B`. Decoded Base64 values are unchanged. Capture and redaction remain in the [record factory](../src/MiniBus.AzureFunctions/Processing/Pipeline/MiniBusAuditRecordFactory.cs). Measurements exclude Blob upload.
 
-## Remaining opportunity
+## Saga lookup before and after
 
-The [backlog](../openspec/backlog.md#throughput-and-operations) tracks this lower-priority finding from the original review.
+[SagaRegistry](../src/MiniBus.Core/Sagas/SagaRegistry.cs) checks exact mappings first. Each registration publishes a fresh snapshot. Within that snapshot, the registry reuses up to 64 fallback results, including misses. A new fallback at capacity clears the cache, so larger working sets can still incur frequent scans.
 
-**Saga lookup.** With sagas enabled, [SagaRegistry](../src/MiniBus.Core/Sagas/SagaRegistry.cs) scans mapped types on every non-exact lookup. A miss took 157, 376 and 1,120 ns at 1, 16 and 64 types respectively, allocating 424 bytes each time. At 64 types a derived match took 1,151 ns and 624 bytes. An exact match took 10 ns and 48 bytes. These timings exclude persistence and handler execution.
+The table compares `170af97` with the updated registry using the Release harness below on macOS 27.2.1 Arm64, .NET 10.0.16. Each column shows baseline → updated median for warm lookups. Allocations were identical across mapping counts for each lookup kind. These measurements exclude cold scans, contention, persistence and handler execution.
+
+| Lookup | 1 mapping (ns) | 16 mappings (ns) | 64 mappings (ns) | Bytes/op |
+| --- | ---: | ---: | ---: | ---: |
+| Exact | 9.9 → 7.6 | 10.0 → 7.8 | 10.0 → 7.4 | 48 → 24 |
+| Derived | 221.5 → 9.1 | 461.6 → 9.6 | 1131.8 → 9.7 | 624 → 0 |
+| Miss | 155.3 → 9.1 | 388.0 → 9.4 | 1198.1 → 9.4 | 424 → 0 |
+
+[Registry tests](../tests/MiniBus.Core.Tests/SagaRegistryTests.cs) cover precedence, distinct results, eviction and concurrent registration.
 
 ## Reproduce
 
@@ -37,6 +45,6 @@ for run in 1 2 3; do
 done
 ```
 
-Each version completed 22 cases in each of three fresh processes. To reproduce the baseline, use the same benchmark with the two serializer source files from `434655f` in a separate worktree. The harness checks message round trips, UTF-8 reference bytes, decoded audit bodies and saga match counts. It warms each synchronous operation and doubles batch size until a batch takes at least 15 ms. It reports the median per-operation time across 11 batches, its reciprocal in operations per second and mean current-thread allocation. The tables and discussion use the median of three process results per metric.
+Each version completed 22 cases in each of three fresh processes. To reproduce the serialization baseline, use the same benchmark with the two serializer source files from `434655f` in a separate worktree. The harness checks message round trips, UTF-8 reference bytes, decoded audit bodies and saga match counts. It warms each synchronous operation and doubles batch size until a batch takes at least 15 ms. It reports the median per-operation time across 11 batches, its reciprocal in operations per second and mean current-thread allocation. The tables and discussion use the median of three process results per metric.
 
 Compare on the same runtime and hardware. Pool reuse and GC can affect allocations and timing. For example, 64 KiB serialization ranged from 34.6 to 39.6 µs before the change. Allocated bytes measure cumulative allocation, not peak memory. Timing stays outside CI pass criteria. For end-to-end throughput, dependency failures and SQL dispatch, see the [delivery workload matrix](architecture-review.md#bottlenecks-and-how-to-measure-them).
