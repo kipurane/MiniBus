@@ -12,13 +12,26 @@ if (!sql.DataSource.StartsWith("127.0.0.1,", StringComparison.Ordinal) ||
     throw new InvalidOperationException("Run through eng/benchmark_delivery.py with isolated dependencies.");
 }
 
-await using (var admin = new SqlConnection(sql.ConnectionString))
+var adminConnection = sql.ConnectionString;
+sql.InitialCatalog = "DeliveryBenchmark";
+var producer = new MiniBusSqlPersistenceOptions
+{
+    ConnectionFactory = () => new SqlConnection(sql.ConnectionString),
+    OutboxInitialRetryDelay = TimeSpan.FromSeconds(1)
+};
+await using var client = new ServiceBusClient(broker);
+if (args is ["--worker", var role])
+{
+    await new RecoveryWorker(producer, client).RunAsync(role);
+    return;
+}
+
+await using (var admin = new SqlConnection(adminConnection))
 {
     await admin.OpenAsync();
     await using var create = new SqlCommand("CREATE DATABASE DeliveryBenchmark", admin);
     await create.ExecuteNonQueryAsync();
 }
-sql.InitialCatalog = "DeliveryBenchmark";
 await using (var connection = new SqlConnection(sql.ConnectionString))
 {
     await connection.OpenAsync();
@@ -29,12 +42,12 @@ await using (var connection = new SqlConnection(sql.ConnectionString))
     }
 }
 
-var producer = new MiniBusSqlPersistenceOptions
+if (args is ["--correctness"])
 {
-    ConnectionFactory = () => new SqlConnection(sql.ConnectionString),
-    OutboxInitialRetryDelay = TimeSpan.FromSeconds(1)
-};
-await using var client = new ServiceBusClient(broker);
+    await new RecoveryChecks(sql.ConnectionString, client).RunAsync();
+    return;
+}
+
 await using var sender = new AzureServiceBusSender(client);
 await using var receiver = client.CreateReceiver(Workload.Queue);
 foreach (var durable in new[] { false, true })
