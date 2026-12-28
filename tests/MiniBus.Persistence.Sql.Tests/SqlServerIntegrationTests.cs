@@ -536,6 +536,48 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
     }
 
     [SqlServerFact]
+    public async Task Outbox_ConcurrentDrainStopsAfterMixedBatchAndReplaysStoredSchedule()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync(options => options.DispatcherMaxConcurrency = 2);
+        var due = DateTimeOffset.UtcNow.AddDays(1);
+        await using var session = await database.CreateSessionAsync();
+        await session.CommitAsync(database.CreateInboxMessage("parallel"),
+        [
+            CreateOutboxOperation(),
+            CreateOutboxOperation() with { Kind = MiniBusOutboxOperationKind.Schedule, DueTime = due }
+        ]);
+
+        var both = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sends = new ConcurrentBag<MiniBusOutboxStoredOperation>();
+        var dispatcher = database.CreateOutboxDispatcher(new CallbackOutboxDispatcher(async row =>
+        {
+            sends.Add(row);
+            if (sends.Count == 2)
+            {
+                both.TrySetResult();
+            }
+            await both.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (row.Kind == MiniBusOutboxOperationKind.Schedule)
+            {
+                throw new IOException("lost acknowledgement");
+            }
+        }));
+
+        Assert.Equal(1, await dispatcher.DispatchPendingBatchesAsync(3));
+        Assert.Equal(2, sends.Count);
+        var scheduled = Assert.Single(sends, row => row.Kind == MiniBusOutboxOperationKind.Schedule);
+        Assert.Equal(due, scheduled.DueTime);
+        Assert.Empty(await database.CreateOutboxStore().ClaimPendingAsync(2));
+        await database.ExecuteNonQueryAsync($"UPDATE {database.OutboxTableName} SET NextAttemptUtc = SYSUTCDATETIME() WHERE NextAttemptUtc IS NOT NULL");
+        var retry = new RecordingOutboxDispatcher();
+        Assert.Equal(1, await database.CreateOutboxDispatcher(retry).DispatchPendingAsync());
+        var replay = Assert.Single(retry.DispatchedSnapshot);
+        Assert.Equal(scheduled.OutgoingMessageId, replay.OutgoingMessageId);
+        Assert.Equal(due, replay.DueTime);
+        Assert.Equal(2, replay.AttemptCount);
+    }
+
+    [SqlServerFact]
     public async Task Outbox_MixedIdentityBatchDispatchesValidRowsAndCountsDecodeFailures()
     {
         await using var database = await _fixture.CreateDatabaseAsync();

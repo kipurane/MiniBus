@@ -587,7 +587,7 @@
           <tr class="key-benefit">
             <th scope="row"><span class="badge">Key benefit</span> Reliable outgoing work</th>
             <td><a href="https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-transactions">Service Bus transactions</a> group broker operations. Coordinating those with SQL writes takes application code.</td>
-            <td><strong>Recover pending sends after a crash.</strong> The optional SQL outbox commits outgoing operations with the inbox and SQL saga changes. A dispatcher reuses stable message IDs on replay.</td>
+            <td><strong>Recover pending sends after a crash.</strong> The optional SQL outbox commits outgoing operations with the inbox and SQL saga changes. A dispatcher reuses stable message IDs on replay. Independent sends can overlap with <a href="https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md#size-the-outbox-dispatcher"><code>DispatcherMaxConcurrency</code></a>.</td>
           </tr>
           <tr>
             <th scope="row">Dispatch recovery</th>

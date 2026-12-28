@@ -138,9 +138,25 @@ The [Billing handler](../samples/MiniBus.Samples.Billing.FunctionApp/Handlers/Cr
 | Scheduled capacity | 5 batches × 100 rows every 15 seconds ≈ 33 rows/s |
 | Growth with full batches and on-time ticks | 900 arrivals − 500 sends = 400 pending rows every 15 seconds |
 
-This is a sizing example. The [dispatcher](../src/MiniBus.Persistence.Sql/SqlMiniBusOutboxDispatcher.cs) awaits each send and status update in sequence. Slow sends, retries and missed ticks can lower capacity further. Measure a full batch under load and allow lease headroom through the last status update. An expired claim can be reclaimed while the original worker is still sending.
+This is a sizing example. The [dispatcher](../src/MiniBus.Persistence.Sql/SqlMiniBusOutboxDispatcher.cs) awaits each send and status update in sequence by default. Slow sends, retries and missed ticks can lower capacity further. Measure a full batch under load and allow lease headroom through the last status update. An expired claim can be reclaimed while the original worker is still sending.
 
-If eligible work keeps aging, check failures and [dispatcher health](../README.md#operational-tooling) first. Adjust cadence or batches within the invocation and lease budgets. For sustained demand, evaluate independent workers sharing SQL claims. Verify replay safety and SQL headroom before adding workers. Parallel sends within a batch remain roadmap work.
+If eligible work keeps aging, check failures and [dispatcher health](../README.md#operational-tooling) first. Adjust cadence or batches within the invocation and lease budgets. For sustained demand, evaluate independent workers sharing SQL claims. Verify replay safety and SQL headroom before adding workers. For independent messages, try `options.DispatcherMaxConcurrency = 4;` in SQL configuration. This limits concurrent send and status work per batch. It cannot raise the 500-row tick ceiling. Check ordering, thread safety and pool capacity across all workers. Return to one if throttling, pool waits or claim losses increase.
+
+### Local comparison
+
+[Three warm runs](../openspec/changes/scale-sql-outbox-dispatch/comparison.md) per strategy used SQL Server 2022 under Podman and a simulated 10 ms broker delay. Times cover claim through status for 100 ready sends. Actual Service Bus costs and hosted capacity remain unmeasured.
+
+| Strategy | Elapsed ms | Median ms |
+| --- | --- | --- |
+| Sequential | 1407, 1311, 1414 | 1407 |
+| Four slots in one claim | 340, 337, 338 | 338 |
+| Simulated groups of ten with individual SQL writes | 195, 210, 210 | 210 |
+| Sequential sends with one SQL update per ten successes | 1239, 1192, 1277 | 1239 |
+| Four sequential workers claiming up to 25 each, up to four batches each | 706, 692, 664 | 692 |
+
+Grouping assumes compatible destinations, sizes and schedules. A lost acknowledgement could replay the entire group. Deferred SQL updates also leave more accepted sends outstanding on a crash. Bounded concurrency retains individual transport calls and guarded updates. Competing claim owners can take partial batches. In an initial single pass they claimed only 52 rows in total.
+
+With four slots, the Billing timer’s bounded drain method took 1.778, 1.465 and 1.050 seconds on successive calls. Seeding 600, then 300 and 300 rows left 100, zero and zero pending. Even the longest whole drain used under two seconds of the 15-second interval, bounding each batch well inside its five-minute lease. This models arrivals between calls and excludes host scheduling delays. Repeat with real payloads, transport retries and outages before sizing a deployment.
 
 ## Handle large payloads
 

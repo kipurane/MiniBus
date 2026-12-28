@@ -21,6 +21,9 @@ public sealed class MiniBusSqlPersistenceOptions
 
     public int DispatcherBatchSize { get; set; } = 100;
 
+    /// <summary>Maximum concurrent sends including status updates per claim. Values above one require thread-safe dependencies.</summary>
+    public int DispatcherMaxConcurrency { get; set; } = 1;
+
     public TimeSpan OutboxClaimLeaseDuration { get; set; } = TimeSpan.FromMinutes(5);
 
     public TimeSpan OutboxInitialRetryDelay { get; set; } = TimeSpan.FromSeconds(30);

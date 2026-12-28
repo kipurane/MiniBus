@@ -144,6 +144,10 @@ services.AddSingleton<IMiniBusOutboxDispatcher>(provider =>
     provider.GetRequiredService<AzureServiceBusTransportDispatcher>());
 ```
 
+Set `options.DispatcherMaxConcurrency = 4;` in SQL persistence configuration to let up to four independent operations overlap within each claimed batch. The default is one. Nonpositive limits fail before claiming. Each slot covers transport and its SQL status update. Manual, timer and hosted drains use the same setting. Separate invocations and workers each have their own budget.
+
+Values above one can reorder delivery. Use thread-safe senders and stores, and return a fresh connection from each factory call. Check pool waits and broker throttling before increasing the limit. A failed operation does not cancel its siblings. If recording failure throws, the parallel loop stops taking work and waits for started rows. Host cancellation reaches in-flight operations. Unfinished claims can replay after lease expiry with their original IDs and schedules.
+
 Manual dispatch remains the default. A timer or worker can drain one batch per call.
 
 ```csharp
@@ -264,7 +268,7 @@ Inspect `LastError` in a restricted session. Resolve the cause and check for pri
 ## Operating limits
 
 - Dispatchers need routes, contracts and aliases for every row they can claim. [Scope claims by producing endpoint](#sharing-an-outbox-across-endpoints) or use separate tables when routing domains differ.
-- The default batch is 100 operations with a five-minute lease. Sends and status updates run sequentially without automatic renewal. At three seconds per operation a full batch consumes the entire lease. Measure `minibus.sql_outbox.dispatch.batch_duration` under load, including transport retries. Reduce `DispatcherBatchSize` or increase `OutboxClaimLeaseDuration` if slow batches approach the lease. A longer lease delays crash recovery.
+- The default batch is 100 operations with a five-minute lease. The lease does not renew automatically. By default sends and status updates run sequentially. At three seconds per operation a full batch consumes the entire lease. Measure `minibus.sql_outbox.dispatch.batch_duration` under load, including transport retries. Reduce `DispatcherBatchSize` or increase `OutboxClaimLeaseDuration` if slow batches approach the lease. A longer lease delays crash recovery.
 - Alert on quarantine, oldest pending age, repeated attempts and lease expiry. A zero dispatch count alone does not establish an empty outbox.
 
 ## Preview and run cleanup
