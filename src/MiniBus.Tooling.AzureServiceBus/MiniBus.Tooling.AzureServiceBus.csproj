@@ -12,7 +12,7 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.20.1" />
+        <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.21.0" />
         <ProjectReference Include="../MiniBus.Core/MiniBus.Core.csproj" />
         <ProjectReference Include="../MiniBus.Tooling.Core/MiniBus.Tooling.Core.csproj" />
     </ItemGroup>
