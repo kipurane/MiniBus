@@ -264,6 +264,7 @@ See the [Core performance review](../docs/performance-review.md#serialization-be
 
 This list captures capabilities that may become valuable later but should not distract from the active framework baseline. Promote an item into the remaining feature backlog only when there is a clear use case, an OpenSpec proposal, and a reason to implement it in the next planning horizon.
 
+- [ ] **Provision the full MiniBus stack with Bicep** (`provision-minibus-azure-stack`). Provide reusable Bicep modules and a reference deployment for Azure Functions, Service Bus queues, topics, subscriptions and filters, Azure SQL, and Storage for host state and claim-check payloads. Include managed identities and least-privilege access, application settings, and monitoring. Document environment parameters, SQL schema deployment in script order, validation with `minibus doctor`, and safe cleanup. Keep secrets out of templates and distinguish application-owned resources from shared resources.
 - [ ] Add a SQL-managed scheduled-message store and dispatcher if MiniBus needs transport-independent delayed delivery, timeout cancellation/replacement, or operational inspection beyond Azure Service Bus scheduled messages.
 - [ ] Add request/reply if a workflow needs typed responses. Define correlation, deadlines, fault replies, late responses and outbox behavior first.
 - [ ] Add optional Azure Table Storage inbox and saga persistence if MiniBus needs a SQL-free Azure Storage reliability mode for lightweight/serverless workloads.
