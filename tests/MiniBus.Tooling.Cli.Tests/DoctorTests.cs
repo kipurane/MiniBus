@@ -57,6 +57,14 @@ public sealed class DoctorTests
             Assert.Equal(["deployment", "dispatchers", "retry", "retention.inbox", "retention.failedOutbox", "retention.payload", "telemetry"],
                 partial.Where(c => c.Status == "pass").Select(c => c.Check));
 
+            var sessions = Manifest.Replace("\"queues\":", "\"sessionQueues\":[\"orders\"], \"queues\":")
+                .Replace("\"sqlRules\":", "\"requiresSession\":true, \"sqlRules\":");
+            await File.WriteAllTextAsync(config, sessions);
+            Assert.Contains(await Run(2), c => c.Check == "deployment" && c.Status == "pass");
+            await File.WriteAllTextAsync(config, sessions.Replace("\"sessionQueues\":[\"orders\"]", "\"sessionQueues\":[\"unknown\"]"));
+            Assert.Contains(await Run(1), c => c.Check == "deployment" && c.Status == "fail");
+
+            await File.WriteAllTextAsync(config, Manifest);
             await Observe(-6);
             Assert.Equal("telemetry", Assert.Single(await Run(1), c => c.Status == "fail").Check);
             await File.WriteAllTextAsync(config, Manifest.Replace("150", "149"));
@@ -123,6 +131,39 @@ public sealed class DoctorTests
         Assert.Equal("fail", (await MiniBusDoctor.InspectContainerAsync(() => new Container(404), default)).Status);
     }
 
+    [Theory]
+    [InlineData(true, true, "pass")]
+    [InlineData(false, false, "pass")]
+    [InlineData(true, false, "fail")]
+    [InlineData(false, true, "fail")]
+    public async Task Doctor_ChecksSessionModes(bool expected, bool actual, string status)
+    {
+        var deployment = JsonSerializer.Deserialize<Deployment>(Manifest, JsonSerializerOptions.Web)!;
+        deployment = deployment with { SessionQueues = expected ? ["orders"] : [] };
+        deployment.Subscriptions[0] = deployment.Subscriptions[0] with { RequiresSession = expected };
+        Assert.True(deployment.IsValid());
+        Assert.False((deployment with { SessionQueues = ["unknown"] }).IsValid());
+        var checks = await MiniBusDoctor.InspectBrokerAsync(deployment, () => new SessionBroker(actual), default);
+        Assert.Equal(status, checks.Single(c => c.Check == "queues[0]").Status);
+        Assert.Equal(status, checks.Single(c => c.Check == "subscriptions[0]").Status);
+    }
+
+    private sealed class SessionBroker(bool enabled) : Broker
+    {
+        public override Task<Response<QueueProperties>> GetQueueAsync(string name, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Response.FromValue(ServiceBusModelFactory.QueueProperties(name,
+                status: EntityStatus.Active, requiresSession: enabled, lockDuration: TimeSpan.FromSeconds(30), maxSizeInMegabytes: 1024,
+                defaultMessageTimeToLive: TimeSpan.FromDays(1), autoDeleteOnIdle: TimeSpan.FromHours(1),
+                duplicateDetectionHistoryTimeWindow: TimeSpan.FromMinutes(10), maxDeliveryCount: 10,
+                userMetadata: "", forwardTo: null, forwardDeadLetteredMessagesTo: null), null!));
+
+        public override Task<Response<SubscriptionProperties>> GetSubscriptionAsync(string topicName, string subscriptionName,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(Response.FromValue(ServiceBusModelFactory.SubscriptionProperties(topicName, subscriptionName,
+                TimeSpan.FromSeconds(30), enabled, TimeSpan.FromDays(1), TimeSpan.FromHours(1), false, 10, true,
+                EntityStatus.Active, null, null, ""), null!));
+    }
+
     private sealed class Container(int status) : BlobContainerClient
     {
         public override Task<Response<BlobContainerProperties>> GetPropertiesAsync(
@@ -131,7 +172,7 @@ public sealed class DoctorTests
                 : throw new RequestFailedException(status, "private");
     }
 
-    private sealed class Broker : ServiceBusAdministrationClient
+    private class Broker : ServiceBusAdministrationClient
     {
         public bool ExtraRule { get; set; }
         public override Task<Response<QueueProperties>> GetQueueAsync(string name, CancellationToken cancellationToken = default) =>

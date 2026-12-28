@@ -12,6 +12,34 @@ namespace MiniBus.AzureFunctions.SourceGenerators.Tests;
 public sealed class MiniBusAzureFunctionsWrapperGeneratorTests
 {
     [Fact]
+    public void SessionDeclarationsEnableQueueAndSubscriptionWithManualSettlement()
+    {
+        var result = RunGenerator("""
+using MiniBus.AzureFunctions.SourceGenerators.Declarations;
+using Microsoft.Azure.Functions.Worker;
+using Azure.Messaging.ServiceBus;
+using MiniBus.AzureFunctions.Processing;
+
+[assembly: MiniBusSourceGeneratedServiceBusQueueFunction("Commands", "orders", "Bus", IsSessionsEnabled = true)]
+[assembly: MiniBusSourceGeneratedServiceBusTopicFunction("Events", "events", "orders", "Bus", IsSessionsEnabled = true)]
+
+public sealed class Manual(MiniBusProcessor processor)
+{
+    [Function("Timeouts")]
+    public System.Threading.Tasks.Task Run(
+        [ServiceBusTrigger("timeouts", Connection = "Bus", IsSessionsEnabled = true, AutoCompleteMessages = false)]
+        ServiceBusReceivedMessage message, ServiceBusMessageActions actions, System.Threading.CancellationToken cancellationToken)
+        => processor.ProcessAsync(message, actions, cancellationToken);
+}
+""", verifyCompilation: true);
+
+        Assert.Empty(result.Diagnostics);
+        var wrappers = result.GeneratedSources.Where(source => source.HintName.EndsWith("Function.g.cs", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, wrappers.Length);
+        Assert.All(wrappers, wrapper => Assert.Contains("IsSessionsEnabled = true, AutoCompleteMessages = false", wrapper.Source));
+    }
+
+    [Fact]
     public void QueueDeclarationGeneratesThinWrapper()
     {
         var result = RunGenerator("""
@@ -268,7 +296,7 @@ using MiniBus.AzureFunctions.SourceGenerators.Declarations;
         return packageName.StartsWith("Microsoft.CodeAnalysis", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static GeneratorRunResult RunGenerator(string source)
+    private static GeneratorRunResult RunGenerator(string source, bool verifyCompilation = false)
     {
         var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp13);
         var compilation = CSharpCompilation.Create(
@@ -279,7 +307,11 @@ using MiniBus.AzureFunctions.SourceGenerators.Declarations;
 
         var generator = new MiniBusAzureFunctionsWrapperGenerator();
         GeneratorDriver driver = CSharpGeneratorDriver.Create([generator.AsSourceGenerator()], parseOptions: parseOptions);
-        driver = driver.RunGenerators(compilation);
+        driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+        if (verifyCompilation)
+        {
+            Assert.Empty(output.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        }
 
         var result = Assert.Single(driver.GetRunResult().Results);
         return new GeneratorRunResult(
@@ -292,6 +324,9 @@ using MiniBus.AzureFunctions.SourceGenerators.Declarations;
         var assemblies = new[]
         {
             typeof(object).Assembly,
+            System.Reflection.Assembly.Load("System.Runtime"),
+            System.Reflection.Assembly.Load("netstandard"),
+            typeof(ServiceBusTriggerAttribute).BaseType!.Assembly,
             typeof(Console).Assembly,
             typeof(Enumerable).Assembly,
             typeof(Task).Assembly,

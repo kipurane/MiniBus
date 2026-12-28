@@ -9,6 +9,25 @@ public sealed class AzureServiceBusTransportRoutes
     private readonly Dictionary<Type, string> _scheduledDestinations = new();
     private readonly Dictionary<Type, string> _delayedRetryQueues = new();
 
+    private readonly HashSet<string> _sessionDestinations = new(StringComparer.OrdinalIgnoreCase);
+
+    public void RequireSession(string destination)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(destination);
+        _sessionDestinations.Add(destination);
+    }
+
+    internal void ValidateSession(string destination, IReadOnlyDictionary<string, string>? headers)
+    {
+        if (!_sessionDestinations.Contains(destination)) return;
+
+        // Only the exact wire header counts, even for case-insensitive caller dictionaries.
+        if (headers is null || !headers.Keys.Contains(Core.Headers.MiniBusHeaderNames.SessionId, StringComparer.Ordinal))
+        {
+            throw new InvalidOperationException($"Destination '{destination}' requires a session ID.");
+        }
+    }
+
     public void MapDelayedRetry<TMessage>(string queue)
         where TMessage : IMessage
     {

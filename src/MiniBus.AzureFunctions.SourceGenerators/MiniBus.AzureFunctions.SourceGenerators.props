@@ -1,0 +1,8 @@
+<Project>
+  <!-- The worker generators cannot see wrappers emitted by another Roslyn generator.
+       Use assembly metadata and the default executor for both manual and generated functions. -->
+  <PropertyGroup>
+    <FunctionsEnableWorkerIndexing>false</FunctionsEnableWorkerIndexing>
+    <FunctionsEnableExecutorSourceGen>false</FunctionsEnableExecutorSourceGen>
+  </PropertyGroup>
+</Project>

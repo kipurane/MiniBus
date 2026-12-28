@@ -87,16 +87,64 @@ public sealed class ProcessorHarnessTests
     }
 
     [Fact]
-    public async Task FailedCompletion_PropagatesWithoutRetryAndRedeliveryOnlySettles()
+    public async Task InvalidSession_DeadLettersWithoutHandlerOrRetryAndSkipsCommittedDuplicates()
+    {
+        var handler = new Handler();
+        await using var harness = new ProcessorHarness(scenario =>
+        {
+            scenario.EnableInbox = true;
+            scenario.Services.AddSingleton<IHandleMessages<Start>>(handler);
+            scenario.Routes.MapEvent<Finished>("events");
+            scenario.Routes.MapDelayedRetry<Start>("retry");
+            scenario.ConfigureProcessor = options =>
+            {
+                options.Recoverability.ImmediateRetries = 1;
+                options.Recoverability.DelayedRetries.Add(TimeSpan.FromMinutes(1));
+            };
+        });
+        var message = harness.CreateMessage(new Start("A"));
+        message.SessionId = " ";
+        await harness.DeliverAsync(message);
+        Assert.Equal(RecoverabilityDecisionMaker.PermanentFailureDeadLetterReason,
+            Assert.Single(harness.Broker.Settlements).DeadLetterReason);
+        Assert.Empty(harness.Broker.Dispatches);
+
+        Assert.Equal(0, handler.Calls);
+        message.SessionId = "valid";
+        await harness.DeliverAsync(message);
+        Assert.Null(harness.Broker.Settlements[1].DeadLetterReason);
+        Assert.Single(harness.Broker.Dispatches);
+
+        message.SessionId = " ";
+        await harness.DeliverAsync(message);
+        Assert.Null(harness.Broker.Settlements[2].DeadLetterReason);
+        Assert.Equal(1, handler.Calls);
+        Assert.Single(harness.Broker.Dispatches);
+    }
+
+    [Fact]
+    public Task SessionLockLost_PropagatesAfterCommitAndRedeliveryOnlySettles() =>
+        VerifyFailedCompletionAsync(new ServiceBusException("lost", ServiceBusFailureReason.SessionLockLost), "order-A");
+
+    [Fact]
+    public Task FailedCompletion_PropagatesWithoutRetryAndRedeliveryOnlySettles() =>
+        VerifyFailedCompletionAsync(new TimeoutException("lock lost"), null);
+
+    private static async Task VerifyFailedCompletionAsync<TException>(TException failure, string? sessionId)
+        where TException : Exception
     {
         await using var harness = CreateHarness(true, retry: true);
-        var failure = new TimeoutException("lock lost");
         harness.Broker.FailNext(BrokerOperation.Complete, failure);
         var message = harness.CreateMessage(new Start("A"));
-        Assert.Same(failure, await Assert.ThrowsAsync<TimeoutException>(() => harness.DeliverAsync(message)));
+        message.SessionId = sessionId;
+
+        Assert.Same(failure, await Assert.ThrowsAsync<TException>(() => harness.DeliverAsync(message)));
         Assert.Same(failure, Assert.Single(harness.Broker.Settlements).Failure);
+        Assert.Equal(sessionId, Assert.Single(harness.Broker.Dispatches).Message.SessionId);
+
         await harness.DeliverAsync(message);
         Assert.Single(harness.Broker.Dispatches);
+        Assert.Equal(2, harness.Broker.Settlements.Count);
         Assert.Null(harness.Broker.Settlements[1].Failure);
         Assert.Null(harness.Broker.Settlements[1].DeadLetterReason);
     }
@@ -291,8 +339,13 @@ public sealed class ProcessorHarnessTests
 
     private sealed class Handler : IHandleMessages<Start>
     {
+        public int Calls { get; private set; }
+
         public Task Handle(Start message, MiniBusContext context, CancellationToken token)
-            => context.Publish(new Finished(message.Key), token);
+        {
+            Calls++;
+            return context.Publish(new Finished(message.Key), token);
+        }
     }
 
     public sealed class State : ISagaData

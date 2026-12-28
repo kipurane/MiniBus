@@ -31,6 +31,7 @@ public sealed class AzureServiceBusTransportDispatcher : IMiniBusOutboxDispatche
 
         var messageType = typeof(TCommand);
         var destination = _routes.GetCommandQueue(messageType);
+        _routes.ValidateSession(destination, headers);
         var message = await _messageFactory
             .CreateMessageAsync(command, messageType, headers, cancellationToken)
             .ConfigureAwait(false);
@@ -48,6 +49,7 @@ public sealed class AzureServiceBusTransportDispatcher : IMiniBusOutboxDispatche
 
         var messageType = typeof(TEvent);
         var destination = _routes.GetEventTopic(messageType);
+        _routes.ValidateSession(destination, headers);
         var message = await _messageFactory
             .CreateMessageAsync(@event, messageType, headers, cancellationToken)
             .ConfigureAwait(false);
@@ -66,6 +68,7 @@ public sealed class AzureServiceBusTransportDispatcher : IMiniBusOutboxDispatche
 
         var messageType = typeof(TMessage);
         var destination = _routes.GetScheduledDestination(messageType);
+        _routes.ValidateSession(destination, headers);
         var serviceBusMessage = await _messageFactory
             .CreateMessageAsync(message, messageType, headers, cancellationToken)
             .ConfigureAwait(false);
@@ -93,6 +96,7 @@ public sealed class AzureServiceBusTransportDispatcher : IMiniBusOutboxDispatche
         {
             [TransportMessageMapping.MiniBusHeaderNames.MessageId] = operation.OutgoingMessageId
         };
+        _routes.ValidateSession(destination, headers);
         var message = _messageFactory.CreateMessage(operation.Body, operation.MessageType, headers);
 
         if (operation.Kind == MiniBusOutboxOperationKind.Schedule)

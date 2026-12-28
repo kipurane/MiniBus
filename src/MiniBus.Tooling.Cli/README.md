@@ -102,6 +102,7 @@ Set `MINIBUS_TOOLING_DEPLOYMENT_FILE` to a trusted local JSON export from the de
 }
 ```
 
+- List every session-enabled queue in both `queues` and `sessionQueues`, including retry and timeout queues. Set `"requiresSession": true` on each session-enabled subscription. Omitted settings mean ordinary listeners. Doctor checks each entity against its declared mode.
 - List every SQL outbox endpoint exactly once across logical dispatcher groups. Combine replicas of the same worker. Doctor checks assignments, not worker liveness. Compare the [health report](#operational-health) for dispatch progress.
 - Use effective whole seconds. Set a positive replay window covering redelivery and manual replay. Keep inbox entries at least that long. Doctor flags any failed-outbox threshold because it cannot verify that every cleanup job has upgraded to preview-only failure retention. Payload retention must cover maximum scheduled delay, the sum of SQL retry delays (doubling up to 64 times the initial delay) and replay. Add margin for outages and processing time. Use `null` for the container and 0 for payload retention when claim-check is off.
 - `MINIBUS_TOOLING_SQL_CONNECTION_STRING` needs schema or database VIEW DEFINITION and SELECT on Inbox, Outbox and Sagas. Doctor checks column names through script 006, enabled unfiltered key sequences and uniqueness. It does not compare types, included columns or defaults. It counts undeclared endpoints with undispatched rows including quarantine. This can scan the outbox.

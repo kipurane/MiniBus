@@ -1,3 +1,4 @@
+using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using MiniBus.AzureFunctions.DependencyInjection;
@@ -13,6 +14,58 @@ namespace MiniBus.AzureFunctions.Tests;
 
 public sealed partial class MiniBusProcessorTests
 {
+    private sealed class SessionTriggers
+    {
+        [Function("Input")]
+        public void Input([ServiceBusTrigger("input", IsSessionsEnabled = true)] string body) { }
+
+        [Function("Retry")]
+        public void Retry([ServiceBusTrigger("retry", IsSessionsEnabled = true)] string body) { }
+
+        [Function("Event")]
+        public void Event([ServiceBusTrigger("events", "sub", IsSessionsEnabled = true)] string body) { }
+    }
+
+    [Theory]
+    [InlineData("input")]
+    [InlineData("retry")]
+    [InlineData("events")]
+    [InlineData(null)]
+    public async Task Startup_ChecksSessionModes(string? mismatch)
+    {
+        using var host = new HostBuilder().ConfigureServices(services =>
+        {
+            services.AddMiniBusAzureFunctions();
+            services.AddSingleton<IMessageSerializer, SystemTextJsonMessageSerializer>();
+            services.AddScoped<HandlerRecorder>();
+            services.AddScoped<IHandleMessages<TestCommand>, RecordingCommandHandler>();
+            var routes = new AzureServiceBusTransportRoutes();
+            routes.MapCommand<TestCommand>("input");
+            routes.MapDelayedRetry<TestCommand>("retry");
+            routes.MapEvent<OutgoingEvent>("events");
+            services.AddSingleton(routes);
+            services.AddMiniBusEndpointValidation(endpoint =>
+            {
+                endpoint.IncludeTriggersFromAssemblyOf<SessionTriggers>();
+                endpoint.Queue<TestCommand>("input", requiresSession: mismatch != "input");
+                endpoint.RetryQueue<TestCommand>("retry", requiresSession: mismatch != "retry");
+                endpoint.Subscription<OutgoingEvent>("events", "sub", requiresSession: mismatch != "events");
+                endpoint.AllowUnhandledEvent<OutgoingEvent>();
+            });
+        }).Build();
+
+        if (mismatch != null)
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync());
+            Assert.Contains("Session mode mismatch", error.Message);
+            Assert.Contains(mismatch, error.Message);
+            return;
+        }
+
+        await host.StartAsync();
+        await host.StopAsync();
+    }
+
     [Fact]
     public async Task Startup_AcceptsDedicatedCommandRetryTrigger()
     {
@@ -45,6 +98,8 @@ public sealed partial class MiniBusProcessorTests
     [InlineData("identity", "identity")]
     [InlineData("route", "other")]
     [InlineData("trigger", "No Service Bus trigger")]
+    [InlineData("missing-session", "No Service Bus trigger")]
+    [InlineData("missing-ordinary", "No Service Bus trigger")]
     [InlineData("retry", "local queue")]
     [InlineData("saga", "SagaInvoker")]
     public async Task Startup_RejectsInvalidInputBeforeHostedServicesStart(string fault, string diagnostic)
@@ -69,7 +124,14 @@ public sealed partial class MiniBusProcessorTests
                     endpoint.IncludeTriggersFrom<StartupProbe>();
                 }
 
-                endpoint.Queue<TestCommand>("input", fault == "identity" ? "wrong" : "test");
+                if (fault is "missing-session" or "missing-ordinary")
+                {
+                    endpoint.Queue<TestCommand>("input", requiresSession: fault == "missing-session");
+                }
+                else
+                {
+                    endpoint.Queue<TestCommand>("input", fault == "identity" ? "wrong" : "test");
+                }
             });
             if (fault != "serializer")
             {

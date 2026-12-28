@@ -1594,7 +1594,7 @@ public sealed partial class MiniBusProcessorTests
             [MiniBusHeaderNames.MessageType] = typeof(StartTimeoutSaga).AssemblyQualifiedName!,
             [MiniBusHeaderNames.MessageId] = "message-1",
             [MiniBusHeaderNames.CorrelationId] = "correlation-1"
-        });
+        }, sessionId: "order-A");
         var actions = new RecordingMessageActions();
 
         await processor.ProcessAsync(message, actions);
@@ -1605,6 +1605,7 @@ public sealed partial class MiniBusProcessorTests
         Assert.Empty(session.CommittedOperations);
         Assert.Equal(!usesSession, await persistence.LoadAsync<BillingSagaData>("billing-1") is not null);
         var schedule = Assert.Single(sender.Schedules);
+        Assert.Equal("order-A", schedule.Message.SessionId);
         Assert.Equal("billing-timeouts", schedule.Destination);
         Assert.Equal(dueTime, schedule.DueTime);
         Assert.Equal("message-1", schedule.Message.ApplicationProperties[MiniBusHeaderNames.CausationId]);
@@ -1637,12 +1638,13 @@ public sealed partial class MiniBusProcessorTests
             [MiniBusHeaderNames.MessageType] = typeof(StartTimeoutSaga).AssemblyQualifiedName!,
             [MiniBusHeaderNames.MessageId] = "message-1",
             [MiniBusHeaderNames.CorrelationId] = "correlation-1"
-        });
+        }, sessionId: "order-A");
         var actions = new RecordingMessageActions();
 
         await processor.ProcessAsync(message, actions);
 
         var operation = Assert.Single(session.CommittedOperations);
+        Assert.Equal("order-A", operation.Headers[MiniBusHeaderNames.SessionId]);
         Assert.Equal(MiniBusOutboxOperationKind.Schedule, operation.Kind);
         Assert.Equal(typeof(BillingTimeout), operation.MessageType);
         Assert.Equal(new BillingTimeout("billing-1"), operation.Message);
@@ -2329,12 +2331,13 @@ public sealed partial class MiniBusProcessorTests
         services.AddSingleton<IAzureServiceBusDelayedRetryScheduler, AzureServiceBusDelayedRetryScheduler>();
     }
 
-    private static ServiceBusReceivedMessage CreateMessage(Dictionary<string, object>? properties = null)
+    private static ServiceBusReceivedMessage CreateMessage(Dictionary<string, object>? properties = null, string? sessionId = null)
     {
         return ServiceBusModelFactory.ServiceBusReceivedMessage(
             body: BinaryData.FromString("{}"),
             messageId: "sdk-message-id",
             correlationId: "sdk-correlation-id",
+            sessionId: sessionId,
             properties: properties);
     }
 

@@ -14,7 +14,7 @@ To keep sample Functions running, use [isolated verification](../../README.md#is
 
 For shared runs, the Service Bus emulator tests require the [Billing sample stack](../../samples/MiniBus.Samples.Billing.FunctionApp/README.md). Stop the sample Function hosts before running the tests so they do not consume the same messages. The SQL-backed emulator scenario also uses the compose SQL endpoint on `localhost:14333`, applies the packaged schema scripts and drains Billing outbox work. The default emulator endpoint is `localhost:5672`. Set `MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING` for another endpoint or `MINIBUS_SERVICEBUS_EMULATOR_RECEIVE_TIMEOUT_SECONDS` to increase the default 10-second receive wait.
 
-Restart the emulator after updating the Billing topology. Run `dotnet test tests/MiniBus.AcceptanceTests --filter FullyQualifiedName~DelayedRetry` to check repeated scheduling on a duplicate-detecting queue, isolation between two subscriptions and the SQL inbox after two failures. The broker tests use the dedicated `retry-test-queue` and `retry-test-events` entities.
+Restart the emulator after updating the Billing topology. The session test uses two independent clients on `session-test-queue` to check exclusive ownership and progress on a second key. Run `dotnet test tests/MiniBus.AcceptanceTests --filter FullyQualifiedName~DelayedRetry` to check repeated scheduling on a duplicate-detecting queue, isolation between two subscriptions and the SQL inbox after two failures. The broker tests use the dedicated `retry-test-queue` and `retry-test-events` entities.
 
 ## Required local integration run
 
@@ -22,7 +22,7 @@ Use the [local integration command](../../README.md#run-local-integration-tests)
 
 ## Running without the emulator
 
-Run `dotnet test MiniBus.sln` without excluding the emulator fixture. When `localhost:5672` is unreachable and no connection override is set, xUnit skips all four emulator workflows. An explicit connection string bypasses the local broker probe. Connection errors on that path fail the test.
+Run `dotnet test MiniBus.sln` without excluding the emulator fixture. When `localhost:5672` is unreachable and no connection override is set, xUnit skips all emulator workflows. An explicit connection string bypasses the local broker probe. Connection errors on that path fail the test.
 
 To see individual skip reasons, run the fixture with normal console verbosity from the repository root after building the solution.
 
@@ -32,4 +32,4 @@ dotnet test tests/MiniBus.AcceptanceTests --no-build --filter FullyQualifiedName
 
 With the broker running, an unavailable compose SQL port skips only the SQL outbox workflow. A missing Inventory queue skips the two Billing workflows. Running sample Function hosts skip the workflows that check for competing consumers. SQL Server and Azurite fixtures outside this class have their own prerequisites.
 
-With the default broker offline, `python3 eng/test_emulator_skips.py` checks that the installed adapter records all four skips and the required integration verifier rejects the report. Use the [required local run](#required-local-integration-run) for broker coverage.
+With the default broker offline, `python3 eng/test_emulator_skips.py` checks that the installed adapter records all emulator skips and the required integration verifier rejects the report. Use the [required local run](#required-local-integration-run) for broker coverage.

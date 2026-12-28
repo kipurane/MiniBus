@@ -2,18 +2,22 @@ using MiniBus.Tooling.Core;
 
 namespace MiniBus.Tooling.Cli;
 
-internal sealed record Subscription(string Topic, string Name, Dictionary<string, string> SqlRules);
+internal sealed record Subscription(string Topic, string Name, Dictionary<string, string> SqlRules, bool RequiresSession = false);
 
 internal sealed record Deployment(string[] Endpoints, Dictionary<string, string[]> Dispatchers,
     int MaxAttempts, int InitialRetrySeconds, int ReplaySeconds, int ScheduleSeconds,
     int InboxRetentionSeconds, int? FailedOutboxRetentionSeconds, int PayloadRetentionSeconds, string[] Queues,
     Subscription[] Subscriptions, string? ClaimCheckContainer)
 {
+    public string[] SessionQueues { get; init; } = [];
+
     internal bool IsValid() =>
         Endpoints is { Length: > 0 } && ValidNames(Endpoints)
         && Dispatchers is not null && Dispatchers.All(d => !string.IsNullOrWhiteSpace(d.Key)
             && d.Value is not null && ValidNames(d.Value))
         && Queues is not null && ValidNames(Queues) && Subscriptions is not null
+        && SessionQueues is not null && ValidNames(SessionQueues)
+        && SessionQueues.All(queue => Queues.Contains(queue, StringComparer.OrdinalIgnoreCase))
         && Queues.Length + Subscriptions.Length > 0
         && Subscriptions.All(s => s is not null && !string.IsNullOrWhiteSpace(s.Name)
             && !string.IsNullOrWhiteSpace(s.Topic) && s.SqlRules is { Count: > 0 }

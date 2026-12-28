@@ -47,6 +47,114 @@ public sealed class AzureServiceBusTransportTests
     }
 
     [Fact]
+    public async Task SessionRoute_BlocksLegacyOutboxAndKeylessProducerAndRetry()
+    {
+        var sender = new RecordingSender();
+        var routes = new AzureServiceBusTransportRoutes();
+        routes.MapCommand<TestCommand>("orders");
+        routes.RequireSession("ORDERS");
+        var dispatcher = new AzureServiceBusTransportDispatcher(
+            routes, new AzureServiceBusMessageFactory(new RecordingSerializer()), sender);
+        var command = new TestCommand(Guid.NewGuid());
+        var legacy = new MiniBusOutboxStoredOperation(Guid.NewGuid(), "stable", MiniBusOutboxOperationKind.Send,
+            BinaryData.FromString("{}"), typeof(TestCommand), new Dictionary<string, string>(), null, 2);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => dispatcher.DispatchAsync(legacy));
+        Assert.Empty(sender.Sends);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => dispatcher.SendAsync(command));
+        Assert.Empty(sender.Sends);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => dispatcher.ScheduleAsync(command, DateTimeOffset.UtcNow));
+        Assert.Empty(sender.Schedules);
+        var headers = new Dictionary<string, string> { [MiniBusHeaderNames.SessionId] = "A" };
+        var scheduler = new AzureServiceBusDelayedRetryScheduler(routes, sender);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => scheduler.ScheduleRetryAsync(
+            ServiceBusModelFactory.ServiceBusReceivedMessage(messageId: "id"), typeof(TestCommand), DateTimeOffset.UtcNow, headers));
+        Assert.Empty(sender.Schedules);
+        await dispatcher.DispatchAsync(legacy with { Headers = headers });
+        Assert.Equal("A", Assert.Single(sender.Sends).Message.SessionId);
+    }
+
+    [Fact]
+    public async Task Dispatcher_SendsAndPublishesWithExplicitSession()
+    {
+        var sender = new RecordingSender();
+        var dispatcher = CreateDispatcher(sender, routes =>
+        {
+            routes.MapCommand<TestCommand>("commands");
+            routes.MapEvent<TestEvent>("events");
+        });
+        var headers = new Dictionary<string, string> { [MiniBusHeaderNames.SessionId] = "order-A" };
+        await dispatcher.SendAsync(new TestCommand(Guid.NewGuid()), headers);
+        var command = Assert.Single(sender.Sends);
+        Assert.Equal("commands", command.Destination);
+        Assert.Equal("order-A", command.Message.SessionId);
+
+        await dispatcher.PublishAsync(new TestEvent(Guid.NewGuid()), headers);
+        Assert.Equal(2, sender.Sends.Count);
+        Assert.Equal("events", sender.Sends[1].Destination);
+        Assert.Equal("order-A", sender.Sends[1].Message.SessionId);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(129)]
+    public async Task Dispatcher_RejectsInvalidSessionBeforeClaimCheck(int length)
+    {
+        var sender = new RecordingSender();
+        var store = new RecordingPayloadStore();
+        var dispatcher = CreateDispatcher(sender, routes => routes.MapCommand<TestCommand>("commands"),
+            claimCheckOptions: new MiniBusClaimCheckOptions { Enabled = true, PayloadThresholdBytes = 3 },
+            payloadStore: store);
+        var headers = new Dictionary<string, string>
+        {
+            [MiniBusHeaderNames.SessionId] = length == 0 ? " " : new string('x', length)
+        };
+
+        await Assert.ThrowsAnyAsync<ArgumentException>(() => dispatcher.SendAsync(new TestCommand(Guid.NewGuid()), headers));
+        Assert.Empty(store.Writes);
+        Assert.Empty(sender.Sends);
+    }
+
+    [Fact]
+    public async Task DelayedRetryScheduler_RejectsBlankBrokerSession()
+    {
+        var sender = new RecordingSender();
+        var routes = new AzureServiceBusTransportRoutes();
+        routes.MapCommand<TestCommand>("commands");
+        var scheduler = new AzureServiceBusDelayedRetryScheduler(routes, sender);
+        var received = ServiceBusModelFactory.ServiceBusReceivedMessage(messageId: "original", sessionId: " ");
+        await Assert.ThrowsAsync<ArgumentException>(() => scheduler.ScheduleRetryAsync(
+            received, typeof(TestCommand), DateTimeOffset.UtcNow,
+            new Dictionary<string, string> { [MiniBusHeaderNames.SessionId] = "wrong" }));
+        Assert.Empty(sender.Schedules);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("order-A")]
+    public async Task ReceivedSession_OverridesApplicationPropertiesAndRetryHeaders(string? key)
+    {
+        var sender = new RecordingSender();
+        var routes = new AzureServiceBusTransportRoutes();
+        routes.MapCommand<TestCommand>("commands");
+        var scheduler = new AzureServiceBusDelayedRetryScheduler(routes, sender);
+        var received = ServiceBusModelFactory.ServiceBusReceivedMessage(
+            messageId: "original", sessionId: key, correlationId: "unrelated",
+            properties: new Dictionary<string, object> { [MiniBusHeaderNames.SessionId] = "wrong" });
+        var mapped = AzureServiceBusHeaderMapper.ReadHeaders(received);
+        Assert.Equal(key, mapped.GetValueOrDefault(MiniBusHeaderNames.SessionId));
+        await scheduler.ScheduleRetryAsync(received, typeof(TestCommand), DateTimeOffset.UtcNow,
+            new Dictionary<string, string> { [MiniBusHeaderNames.SessionId] = "wrong" });
+        var retry = Assert.Single(sender.Schedules).Message;
+        Assert.Equal(key, retry.SessionId);
+        Assert.Equal(key is not null, retry.ApplicationProperties.ContainsKey(MiniBusHeaderNames.SessionId));
+        if (key is not null)
+        {
+            Assert.Equal(key, retry.ApplicationProperties[MiniBusHeaderNames.SessionId]);
+        }
+    }
+
+    [Fact]
     public async Task Dispatcher_UsesRegisteredIdentitiesForSendPublishAndSchedule()
     {
         var sender = new RecordingSender();
@@ -288,6 +396,7 @@ public sealed class AzureServiceBusTransportTests
             typeof(TestCommand),
             new Dictionary<string, string>(StringComparer.Ordinal)
             {
+                [MiniBusHeaderNames.SessionId] = "order-A",
                 [MiniBusHeaderNames.MessageId] = "outbox-message-1",
                 [MiniBusHeaderNames.CorrelationId] = "correlation-1",
                 [MiniBusHeaderNames.CausationId] = "incoming-message-1"
@@ -300,10 +409,29 @@ public sealed class AzureServiceBusTransportTests
         var send = Assert.Single(sender.Sends);
         Assert.Equal("billing-queue", send.Destination);
         Assert.Equal("{\"id\":\"42\"}", send.Message.Body.ToString());
+        Assert.Equal("order-A", send.Message.SessionId);
         Assert.Equal("stored-outgoing-message-1", send.Message.MessageId);
         Assert.Equal("stored-outgoing-message-1", send.Message.ApplicationProperties[MiniBusHeaderNames.MessageId]);
         Assert.Equal("correlation-1", send.Message.CorrelationId);
         Assert.Equal("incoming-message-1", send.Message.ApplicationProperties[MiniBusHeaderNames.CausationId]);
+    }
+
+    [Fact]
+    public async Task Dispatcher_ReplaysPublishedEventWithStoredSession()
+    {
+        var sender = new RecordingSender();
+        var dispatcher = CreateDispatcher(sender, routes => routes.MapEvent<TestEvent>("events"));
+        var operation = new MiniBusOutboxStoredOperation(
+            Guid.NewGuid(), "event-1", MiniBusOutboxOperationKind.Publish, BinaryData.FromString("{}"),
+            typeof(TestEvent), new Dictionary<string, string> { [MiniBusHeaderNames.SessionId] = "order-A" },
+            DueTime: null, AttemptCount: 2);
+
+        await dispatcher.DispatchAsync(operation);
+
+        var publication = Assert.Single(sender.Sends);
+        Assert.Equal("events", publication.Destination);
+        Assert.Equal("event-1", publication.Message.MessageId);
+        Assert.Equal("order-A", publication.Message.SessionId);
     }
 
     [Fact]
@@ -345,6 +473,7 @@ public sealed class AzureServiceBusTransportTests
             typeof(TestTimeout),
             new Dictionary<string, string>(StringComparer.Ordinal)
             {
+                [MiniBusHeaderNames.SessionId] = "order-A",
                 [MiniBusHeaderNames.MessageId] = "original-outbox-message",
                 [MiniBusHeaderNames.CorrelationId] = "correlation-1",
                 [MiniBusHeaderNames.CausationId] = "incoming-message-1"
@@ -358,6 +487,7 @@ public sealed class AzureServiceBusTransportTests
         Assert.Equal("saga-timeouts", schedule.Destination);
         Assert.Equal(dueTime, schedule.ScheduledEnqueueTime);
         Assert.Equal("{\"correlationId\":\"saga-1\"}", schedule.Message.Body.ToString());
+        Assert.Equal("order-A", schedule.Message.SessionId);
         Assert.Equal("stored-timeout-message-1", schedule.Message.MessageId);
         Assert.Equal("stored-timeout-message-1", schedule.Message.ApplicationProperties[MiniBusHeaderNames.MessageId]);
         Assert.Equal("correlation-1", schedule.Message.CorrelationId);

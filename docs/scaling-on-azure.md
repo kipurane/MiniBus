@@ -110,7 +110,41 @@ Keep IDs stable on retries and retain inbox records through the replay window. E
 
 Payment and inventory messages can both load order 123 at version 1. When payment commits version 2, the stale inventory save fails the SQL rowversion check. MiniBus routes the failure through recoverability. A retry can reload version 2. Bound retries and monitor conflicts and dead letters. More workers can increase contention on a hot order.
 
-[Service Bus sessions](https://learn.microsoft.com/en-us/azure/service-bus-messaging/message-sessions) could serialize processing by order within one queue or subscription while other orders proceed concurrently. **End-to-end MiniBus session support is [planned](../openspec/backlog.md#azure-scaling-roadmap).** A correlation ID alone provides no ordering. Separate entities and rescheduled retries can still change arrival order. Design handlers for early or late events and review the [missing-saga policy](../src/MiniBus.AzureFunctions/README.md#events-that-arrive-before-the-saga-starts).
+### Service Bus sessions
+
+Use [Service Bus sessions](https://learn.microsoft.com/en-us/azure/service-bus-messaging/message-sessions) for exclusive processing per order within one queue or subscription. Set the same opaque business key on every producer operation in the flow. Give each message its own ID.
+
+```csharp
+var headers = new Dictionary<string, string>
+{
+    [MiniBus.Core.Headers.MiniBusHeaderNames.SessionId] = orderKey
+};
+await dispatcher.SendAsync(command, headers, cancellationToken);
+await dispatcher.PublishAsync(orderCreated, headers, cancellationToken);
+```
+
+Use a nonblank key of [at most 128 characters](https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-quotas). MiniBus rejects invalid keys before writing a claim-check payload. Invalid broker keys on new deliveries use permanent failure policy before handlers run. Committed duplicates still skip processing. MiniBus maps `MiniBus.SessionId` to the broker property. On receive the broker value wins, even when absent. Correlation alone never creates a session. Handler sends, publishes and saga timeouts inherit the key through normal header propagation. Adding this header to `SensitiveHeaders` suppresses propagation to new operations. Use a nonsecret key because application properties, SQL outbox rows and diagnostic headers can expose it. Stored replay reuses the saved key. Delayed retries copy the original broker session.
+
+1. Provision new queues and topic **subscriptions** with `RequiresSession = true`, including dedicated retry and timeout queues. Route only keyed traffic to these entities. A missing key can dead-letter a message. The Billing emulator config includes `session-test-queue`. Recreate an old emulator or use isolated verification to load it.
+2. Enable sessions on each corresponding listener. For a manual function, keep the same message, actions and cancellation token parameters and delegate to `MiniBusProcessor.ProcessAsync`.
+
+   ```csharp
+   [ServiceBusTrigger("orders", Connection = "Bus", IsSessionsEnabled = true, AutoCompleteMessages = false)]
+   ```
+
+   For generated functions use the named property on the declaration.
+
+   ```csharp
+   [assembly: MiniBusSourceGeneratedServiceBusQueueFunction("Commands", "orders", "Bus", IsSessionsEnabled = true)]
+   [assembly: MiniBusSourceGeneratedServiceBusTopicFunction("Events", "events", "orders", "Bus", IsSessionsEnabled = true)]
+   ```
+
+3. Before changing dispatcher routes, stop old producers and drain or isolate all unkeyed SQL outbox rows under their original mappings. Include pending, claimed, retrying and quarantined work. Check scheduled deliveries and old consumers that can still produce unkeyed work. Replay resolves the current destination from the stored type. Keep a separate dispatcher and endpoint for legacy work if it cannot drain before cutover.
+4. Call `routes.RequireSession("orders")` for every required destination in producers, handlers and outbox workers. Include retry and timeout routes. For topics this guard applies to every publication to the topic. It rejects missing keys before transport dispatch so legacy rows stay subject to outbox retry and quarantine. Resolve any stranded rows through the original mappings. Leave mixed topics unguarded only if filters exclude unkeyed traffic from session subscriptions.
+5. For startup validation call `endpoint.IncludeTriggersFromAssemblyOf<OrdersFunction>()` with a marker type from the function app, then declare `endpoint.Queue<CreateOrder>("orders", requiresSession: true)`. Use the same flag for `Subscription`, `RetryQueue` and timeout queues. Explicit `true` and `false` both require registered listener evidence. Omitted mode assumes an ordinary listener when checking triggers. Match these declarations in the [doctor manifest](../src/MiniBus.Tooling.Cli/README.md#deployment-doctor).
+6. Start listeners before switching producers. Keep old routes available for rollback. Budget [maxConcurrentSessions](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-service-bus) against SQL and downstream capacity. Process one delivery at a time per session and size lock renewal for the slowest handler.
+
+Other sessions can run concurrently. Parallel dispatch, separate entities, retry scheduling and dead-letter replay can change arrival order. A lost session lock permits another owner while work may still be running. Completion failure propagates even after SQL commit. Keep inbox deduplication and idempotent effects, and handle [early events](../src/MiniBus.AzureFunctions/README.md#events-that-arrive-before-the-saga-starts). Tooling preserves the key on supported resubmissions. Its existing restriction on session-required target queues still applies.
 
 ## Size the outbox dispatcher
 

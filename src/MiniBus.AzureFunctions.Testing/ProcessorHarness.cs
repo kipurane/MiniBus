@@ -103,6 +103,7 @@ public sealed class ProcessorHarness : IAsyncDisposable
             messageId: string.IsNullOrWhiteSpace(message.MessageId)
                 ? _generatedIds.GetValue(message, static _ => Guid.NewGuid().ToString("N"))
                 : message.MessageId,
+            sessionId: message.SessionId,
             correlationId: message.CorrelationId,
             subject: message.Subject,
             contentType: message.ContentType,

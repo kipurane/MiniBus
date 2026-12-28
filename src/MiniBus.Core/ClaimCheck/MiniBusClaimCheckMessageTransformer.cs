@@ -148,6 +148,12 @@ public sealed class MiniBusClaimCheckMessageTransformer
 
     private static void AddDefaultHeaders(IDictionary<string, string> headers)
     {
+        // Validate before a direct send or SQL outbox write can create a payload.
+        if (headers.TryGetValue(MiniBusHeaderNames.SessionId, out var sessionId))
+        {
+            MiniBusHeaderNames.ValidateSessionId(sessionId);
+        }
+
         headers.TryAdd(MiniBusHeaderNames.MessageId, Guid.NewGuid().ToString("N"));
         headers.TryAdd(MiniBusHeaderNames.ContentType, DefaultContentType);
     }
