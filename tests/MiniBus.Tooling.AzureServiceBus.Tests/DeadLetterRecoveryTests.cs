@@ -22,6 +22,86 @@ public sealed class DeadLetterRecoveryTests : IDisposable
         new AzureServiceBusDeadLetterRecovery(_client, _management, new DeadLetterRoute("billing", topic, retry),
             _directory.FullName, () => _actor, _clock);
 
+    private IMiniBusDeadLetterRecoveryStatusReader Reader(string? topic = null, string? retry = null) =>
+        (IMiniBusDeadLetterRecoveryStatusReader)Action(topic, retry);
+
+    [Fact]
+    public async Task GetStatus_AuthorizesEveryReadAndRejectsUnsafeIdsWithoutCreatingFiles()
+    {
+        var reader = Reader();
+        var id = "recover-" + new string('A', 64);
+        Assert.Equal(DeadLetterRecoveryStatus.Missing, await reader.GetStatusAsync(id));
+        Assert.Empty(_directory.GetFiles());
+        Assert.Null(_client.Source.Entity);
+        Assert.Null(_client.Target);
+        await Assert.ThrowsAsync<ArgumentException>(() => reader.GetStatusAsync("recover-" + new string('/', 64)));
+        await Assert.ThrowsAsync<ArgumentException>(() => reader.GetStatusAsync("../another"));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reader.GetStatusAsync(id, new(true)));
+        _actor = null;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => reader.GetStatusAsync(id));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => reader.GetStatusAsync("../another"));
+    }
+
+    [Fact]
+    public async Task GetStatus_DoesNotTrustLockedCorruptOrUnrelatedEvidence()
+    {
+        var action = Action("orders", "retry");
+        var preview = (await action.PreviewAsync())!;
+        await action.ResubmitAsync(preview, "repair", true);
+        var id = preview.RecoveryId;
+        var path = Path.Combine(_directory.FullName, id + ".jsonl");
+        var original = Audit();
+        Assert.Equal(DeadLetterRecoveryStatus.Completed, await Reader("orders", "retry").GetStatusAsync(id));
+        Assert.Equal(DeadLetterRecoveryStatus.Unavailable, await Reader("orders", "other").GetStatusAsync(id));
+        Assert.Equal(DeadLetterRecoveryStatus.Unavailable, await Reader("other", "retry").GetStatusAsync(id));
+        Assert.Equal(original, Audit());
+        using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.Equal(DeadLetterRecoveryStatus.Unavailable, await Reader("orders", "retry").GetStatusAsync(id));
+
+        foreach (var invalid in new[] { "", original + "{", original.Replace(id, "different"),
+            original.Replace("Sent", "Completed"), original.Replace("Completed", "Unexpected"),
+            original.Replace("example.servicebus.windows.net", "other") })
+        {
+            await File.WriteAllTextAsync(path, invalid);
+            Assert.Equal(DeadLetterRecoveryStatus.Unavailable, await Reader("orders", "retry").GetStatusAsync(id));
+            Assert.Equal(invalid, Audit());
+        }
+        Assert.Single(_client.Sender.Messages);
+        Assert.Equal(1, _client.Receiver.Receives);
+        Assert.Equal(1, _client.Receiver.Completed);
+    }
+
+    [Fact]
+    public async Task GetStatus_RejectsIncompleteAmbiguousOrChangedRecords()
+    {
+        var action = Action();
+        var preview = (await action.PreviewAsync())!;
+        await action.ResubmitAsync(preview, "repair", true);
+        var path = Assert.Single(_directory.GetFiles()).FullName;
+        var lines = await File.ReadAllLinesAsync(path);
+        var last = lines[^1];
+        foreach (var field in new[] { "Actor", "Reason", "At", "Preview", "Stage", "SequenceNumber", "Topic" })
+        {
+            lines[^1] = last.Replace($"\"{field}\":", "\"Removed\":");
+            Assert.NotEqual(last, lines[^1]);
+            await File.WriteAllLinesAsync(path, lines);
+            Assert.Equal(DeadLetterRecoveryStatus.Unavailable, await Reader().GetStatusAsync(preview.RecoveryId));
+        }
+
+        foreach (var invalid in new[]
+        {
+            last.Replace("\"At\":", "\"At\":{},\"Other\":"),
+            last.Replace("\"Stage\":", "\"Stage\":\"Sent\",\"Stage\":"),
+            last.Replace("\"SequenceNumber\":1", "\"SequenceNumber\":2")
+        })
+        {
+            Assert.NotEqual(last, invalid);
+            lines[^1] = invalid;
+            await File.WriteAllLinesAsync(path, lines);
+            Assert.Equal(DeadLetterRecoveryStatus.Unavailable, await Reader().GetStatusAsync(preview.RecoveryId));
+        }
+    }
+
     private string Audit() => File.ReadAllText(Assert.Single(Directory.GetFiles(_directory.FullName)));
 
     [Theory]
@@ -139,6 +219,9 @@ public sealed class DeadLetterRecoveryTests : IDisposable
         Assert.DoesNotContain("Completed", Audit());
         Assert.Equal(0, _client.Receiver.Completed);
 
+        Assert.Equal(sendUnknown ? DeadLetterRecoveryStatus.SendUnknown : DeadLetterRecoveryStatus.CompletionUnknown,
+            await Reader().GetStatusAsync(preview.RecoveryId));
+        _clock.Now = _clock.Now.AddHours(1);
         _client.Sender.Fail = _client.Receiver.Fail = false;
         action = Action();
         preview = (await action.PreviewAsync())!;
@@ -152,6 +235,7 @@ public sealed class DeadLetterRecoveryTests : IDisposable
             await action.ResubmitAsync(preview, "resume", true);
             Assert.Equal(1, _client.Receiver.Completed);
             Assert.Contains("Completed", Audit());
+            Assert.Equal(DeadLetterRecoveryStatus.Completed, await Reader().GetStatusAsync(preview.RecoveryId));
         }
         Assert.Single(_client.Sender.Messages);
     }
@@ -167,6 +251,7 @@ public sealed class DeadLetterRecoveryTests : IDisposable
         _client.Sender.FailDisposal = true;
         await Assert.ThrowsAsync<IOException>(() => action.ResubmitAsync(preview, "repair", true));
         Assert.Equal(["SendUnknown", "Sent"], Stages());
+        Assert.Equal(DeadLetterRecoveryStatus.Sent, await Reader().GetStatusAsync(preview.RecoveryId));
         Assert.Single(_client.Sender.Messages);
         Assert.Equal(0, _client.Receiver.Completed);
 

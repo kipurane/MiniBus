@@ -38,11 +38,11 @@ Never place a replacement order to retry an uncertain send. If placement itself 
 
 ## If recovery is interrupted
 
-Keep the session running while investigating. A missing acknowledgement or missing settlement evidence requires reconciliation. Never repeat a send based on an empty queue alone. Compare Inventory attempts and reservations with the [provider journal](../../src/MiniBus.Tooling.AzureServiceBus/README.md#reconcile-interrupted-recovery). The journal is in the presenter file's private temporary directory and remains after shutdown when entries exist. Preserve it before the OS removes temporary files. Stopping destroys the session broker and database. Do not clear the journal to force a retry.
+The presenter reads recovery status through the authorized tooling provider. It checks the queue head before showing settlement and requires a matching Inventory reservation before showing recovery. Keep the session running while investigating. A missing acknowledgement or missing settlement evidence requires reconciliation. Never repeat a send based on an empty queue alone. Compare Inventory attempts and reservations with the [provider journal](../../src/MiniBus.Tooling.AzureServiceBus/README.md#reconcile-interrupted-recovery). The journal is in the presenter file's private temporary directory and remains after shutdown when entries exist. Preserve it before the OS removes temporary files. Stopping destroys the session broker and database. Do not clear the journal to force a retry.
 
 ## Verify the browser workflow
 
-With Google Chrome installed, run the following from the repository root after accepting the same license terms. The check drives Chrome through both orders and recovery, then verifies shutdown. The browser also simulates a missing placement response and displays a retry with confirmed Billing evidence. In a fresh session the test forces a rollback, interrupts acknowledgement recording after a real send, verifies replay and continued ordering, checks duplicate reservations and restarts the presenter over simulated recovery journal entries. A final launch tests cancellation during startup.
+With Google Chrome installed, run the following from the repository root after accepting the same license terms. The check drives Chrome through both orders and recovery, then verifies shutdown. The browser also simulates a missing placement response and displays a retry with confirmed Billing evidence. In a fresh session the test forces a rollback, interrupts acknowledgement recording after a real send, verifies replay and continued ordering, checks duplicate reservations and restarts the presenter over simulated tooling status. A final launch tests cancellation during startup.
 
 ```bash
 driver=$(mktemp -d)

@@ -37,7 +37,11 @@ For an isolated development session use `AzureServiceBusDeadLetterRecovery.ForLo
 
 ### Reconcile interrupted recovery
 
-Review the JSON lines file named for the recovery ID. Each entry includes UTC time, preview, actor, reason and stage. A send acknowledgement does not prove handler success.
+Keep the preview's recovery ID. After restart, use the same route, namespace and journal directory. Pass only `IMiniBusDeadLetterRecoveryStatusReader` to inspection code and call `await reader.GetStatusAsync(recoveryId, cancellationToken)`. The provider checks the current actor on each lookup and returns a status without contacting the broker or exposing audit details.
+
+`Missing` means the file was absent. `Unavailable` includes locked, empty, malformed and route-mismatched journals. Neither proves it is safe to send. A completed settlement still requires separate evidence of business success.
+
+For a detailed audit, review the JSON lines file named for the recovery ID. Each entry includes UTC time, preview, actor, reason and stage. A send acknowledgement does not prove handler success.
 
 - **SendUnknown** means a send might have reached the broker. Further sends are blocked. Check destination, inbox and downstream effects before any manual intervention. Preserve the journal.
 - **Sent** or **CompletionUnknown** means the send was acknowledged. If the same delivery remains, preview and confirm again to finish settlement only. If absent, reconcile with broker and processing records.
