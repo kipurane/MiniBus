@@ -10,6 +10,22 @@ The runner builds in Release, starts a disposable Billing stack on free ports an
 
 For Azure Functions scale-out and timer sizing, see [Testing a deployment](scaling-on-azure.md#test-a-deployment).
 
+## Cross-process recovery
+
+With the same prerequisites and license acceptance, run the correctness checks separately from the timing matrix.
+
+```sh
+ACCEPT_EULA=Y python3 eng/benchmark_delivery.py --correctness
+```
+
+The parent starts separate .NET processes on a disposable stack. The command fails on a missing checkpoint, an unexpected durable result or a timeout. Allow up to ten minutes for the executable, including broker lock expiry.
+
+1. Two Billing deliveries carry the same ID. SQL must show the second worker waiting on the first worker’s lock. The parent kills the first before transaction commit and the second after commit, before completion. Both original sequence numbers must return and settle as duplicates. SQL must retain one inbox entry, one business effect and one outgoing operation.
+2. A dispatcher pauses after Service Bus accepts its send. A competitor must find no work. The parent kills the sender and backdates the claim in the disposable database to simulate lease expiry. Two dispatchers race to reclaim it. Exactly one must replay the stored ID. Inventory must complete two distinct deliveries with one effect.
+3. Two workers read the same missing saga and race to create it. Another pair races to update the same version. Each losing operation retries from a fresh read. The check requires one saga identity, four effects and a changed version at each successful write.
+
+This exercises MiniBus SQL and transport APIs directly. The harness controls retry and settlement. It does not measure Azure Functions scale-out or test host retry policy.
+
 ## Workload
 
 Both paths use MiniBus's Azure Service Bus transport and the emulator's Billing queue with broker duplicate detection disabled. Direct producers send immediately. Durable producers commit one inbox reservation and one outgoing operation per input. One SQL dispatcher claims up to 100 rows at a time and waits 5 ms between polls. The harness calls the transport and persistence APIs in process. Azure Functions startup, scaling and timer cadence are outside the measurement.

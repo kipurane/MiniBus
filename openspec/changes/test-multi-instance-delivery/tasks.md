@@ -1,0 +1,18 @@
+## 1. Isolated correctness run
+
+- [x] 1.1 Verify overlapping duplicate reservations and real redelivery across both commit interruptions.
+- [x] 1.2 Race saga starts and updates and reconcile each conflict and retry.
+- [x] 1.3 Verify claim exclusion, post-send interruption, expiry, replay and downstream settlement.
+- [x] 1.4 Document and run the isolated command and verify cleanup alongside existing services.
+
+## Verification
+
+The documented `ACCEPT_EULA=Y python3 eng/benchmark_delivery.py --correctness` run passed on macOS with Podman. The opt-in check uses the local Service Bus emulator and SQL Server. PR workflows run offline and infrastructure suites separately and do not invoke this command.
+
+- **1.1** `RecoveryChecks.CheckInboxAsync` observed a SQL lock wait across processes 69820 and 69836. `RecoveryWorker.ReceiveAsync` staged an effect and outbox send in the inbox transaction. Killing the holder before commit let its competitor commit. Killing that worker before completion returned both original sequence numbers. Both settled as duplicates. The before and after counts showed one Billing inbox key, effect and outbox row.
+- **1.2** `CheckSagasAsync` and `UpdateSagaAsync` observed one successful insert and one duplicate-key conflict, then one successful update and one stale version. Fresh retries succeeded. SQL reads after each round and retry showed the same saga ID, a changed version and successive effect counts from one to four.
+- **1.3** `CheckDispatchAsync` observed zero competing dispatches while `PausingSender` held the first claim after acceptance. After termination and simulated expiry, the two reclaim counts were zero and one. SQL recorded two attempts, a cleared claim and dispatch under the original ID. A final drain returned zero. Two distinct Inventory sequence numbers carrying that ID completed as applied and duplicate with one durable effect and inbox key. The queue peek was empty.
+- **1.4** Ran the command in [Cross-process recovery](../../../docs/delivery-benchmark.md#cross-process-recovery), linked from the scaling guide. Also sent SIGINT to the runner after the lock checkpoint on a separate stack and observed exit 130. Podman and process listings showed no remaining disposable containers, networks, volumes or workers. Original Billing containers and listeners remained, including the pre-existing Azurite mapping warning.
+- **1.4** `python3 eng/verify.py quick solution` passed 70 Python and 747 .NET tests with no failures or skips. Five local infrastructure fixtures and live Azure were excluded. `ACCEPT_EULA=Y MINIBUS_SERVICEBUS_EMULATOR_RECEIVE_TIMEOUT_SECONDS=60 ./eng/test-integration.sh --isolated --solution` passed 851 including all 104 required local cases, zero failures, 17 opt-in live Azure skips. Teardown succeeded. Hosted capacity and Functions runtime behavior remain outside this check.
+- **1.4 failure injection** On a separate run, forcibly terminated the second child (73280) while the first (73270) was paused before commit. The parent reported the unexpected child exit, and the Python command exited 1. Neither PID survived and Compose removed the temporary stack. This and the cancellation check exercised the same worker lifecycle before the final SQL assertion was added.
+- **1.1–1.4 final recheck** After review, reran the correctness command with the stronger post-settlement assertion. Workers 73791 and 73792 overlapped. All three scenarios and teardown passed. The entire outbox contained just the dispatched, unclaimed original ID after both Inventory completions. The broader suites above preceded this assertion-only edit in the standalone executable. Both independent reviewers rechecked the changes. Human coverage assessment remains pending.
