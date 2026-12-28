@@ -123,6 +123,43 @@
     #tooling figure { margin: 20px auto; max-width: 900px; }
     #tooling img { display: block; width: 100%; height: auto; border-radius: 10px; }
     #tooling figcaption { margin-top: 8px; color: var(--muted); font-size: .95rem; }
+    .journey { margin: 20px 0; break-inside: avoid; }
+    .journey figcaption { font-weight: 700; margin-bottom: 12px; }
+    .journey ol {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 32px;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .journey li {
+      position: relative;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-top: 3px solid var(--stage, var(--accent));
+      border-radius: 12px;
+      background: var(--panel-2);
+      color: var(--muted);
+      font-size: .94rem;
+    }
+    .journey strong { display: block; color: var(--stage, var(--accent)); margin-bottom: 4px; }
+    .journey .failure { --stage: var(--bad); }
+    .journey .pending { --stage: var(--warn); }
+    .journey .success { --stage: var(--accent-2); }
+    .journey li + li::before {
+      content: "";
+      position: absolute;
+      width: 18px;
+      height: 14px;
+      background: var(--muted);
+      clip-path: polygon(0 43%, 68% 43%, 43% 10%, 55% 0, 100% 50%, 55% 100%, 43% 90%, 68% 57%, 0 57%);
+      left: -26px;
+      top: calc(50% - 7px);
+    }
+    .journey .fork { grid-template-columns: 1fr 1fr 1.4fr; }
+    .fork li:nth-child(-n+2) { grid-row: span 2; align-content: center; }
+
     .tight p { margin-bottom: 8px; }
 
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
@@ -440,6 +477,10 @@
     }
 
     @media (max-width: 960px) {
+      .journey ol, .journey .fork { grid-template-columns: 1fr; }
+      .journey li + li::before { left: calc(50% - 9px); top: -26px; transform: rotate(90deg); }
+      .journey .fork li:last-child::before { content: "and"; clip-path: none; background: none;
+        transform: none; width: 100%; left: 0; top: -30px; text-align: center; }
       .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
       .features { gap: 28px; }
       .matrix-row { grid-template-columns: 1fr; }
@@ -452,6 +493,7 @@
     }
 
     @media print {
+      .journey li, .journey strong { background: white; color: #111; border-color: #555; }
       body { background: #fff; color: #111; }
       .card, .mini-card, .step, .matrix-row { box-shadow: none; border-color: #ddd; background: #fff; }
       p, .muted, .step span, .matrix-row span { color: #333; }
@@ -478,10 +520,11 @@
       <p class="lead">MiniBus retries transient failures in your C# handlers. With the SQL inbox and outbox, it skips completed work when Azure Service Bus redelivers a message and resumes pending sends after a crash.</p>
       <nav class="actions" aria-label="Explore MiniBus">
         <a class="primary" href="#start">Run the sample</a>
+        <a href="#showcase">Interactive showcase ↓</a>
         <a href="#guide">Developer guide ↓</a>
         <a href="#performance">Performance ↓</a>
         <a href="#scaling">Scale on Azure ↓</a>
-        <a href="#tooling">Tooling / monitoring ↓</a>
+        <a href="#tooling">Tooling and monitoring ↓</a>
       </nav>
 
       <div class="features grid-3">
@@ -497,7 +540,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m0 1 2 2 5-5"/></svg>
             Recover after a crash
           </a>
-          <p>Save an invoice and queue its receipt in one SQL transaction. If the worker stops after commit, another can send the receipt.</p>
+          <p>Save an invoice and queue its receipt in one SQL transaction. If the worker stops after the transaction commits, another worker can dispatch the receipt command.</p>
         </div>
         <div>
           <a href="#sagas">
@@ -537,12 +580,16 @@
         <strong>Add MiniBus</strong> when several handlers need the same routing, retry or recovery rules.
         Azure Service Bus still delivers the messages. MiniBus coordinates what your .NET application does with them.
       </p>
-      <p>
-        Suppose Billing stops after committing its SQL inbox record and outgoing inventory request together,
-        but before the request reaches Service Bus. On redelivery, the inbox skips the completed handler.
-        The dispatcher can still send the request from the outbox.
-        <a href="#handlers">Compare the two handlers side by side.</a>
-      </p>
+      <figure class="journey">
+        <figcaption>What survives a Billing worker crash?</figcaption>
+        <ol class="fork">
+          <li><strong>SQL commit</strong>Billing records the incoming message in the inbox and saves the inventory request in the outbox in one transaction.</li>
+          <li class="failure"><strong>Worker stops</strong>The worker crashes before completing the incoming message. The inventory request is still pending.</li>
+          <li class="success"><strong>Inbox · On redelivery</strong>MiniBus finds the completed message and skips the Billing handler.</li>
+          <li class="success"><strong>Outbox · On dispatch</strong>The dispatcher sends the saved request to Service Bus, even if redelivery hasn’t happened yet.</li>
+        </ol>
+      </figure>
+      <p><a href="#handlers">Compare the two handlers side by side.</a></p>
 
       <h3 id="comparison">Service Bus alone or with MiniBus?</h3>
       <p>Both approaches use Azure Functions and the
@@ -666,7 +713,7 @@
         <div class="mini-card">
           <span class="badge">Edge</span>
           <h3>Azure Function wrapper</h3>
-          <p>Contains the actual <code>[ServiceBusTrigger]</code> declaration and forwards the received message plus settlement actions to MiniBus.</p>
+          <p>Declares the <code>[ServiceBusTrigger]</code> binding and passes the message and settlement actions to MiniBus.</p>
         </div>
         <div class="mini-card">
           <span class="badge">Runtime</span>
@@ -746,9 +793,9 @@
         <div>
           <div class="steps">
             <div class="step"><div><strong>Receive</strong><span>Azure Functions receives a Service Bus message and calls the wrapper.</span></div></div>
-            <div class="step"><div><strong>Adapt</strong><span>The adapter maps the Azure message into MiniBus processing inputs.</span></div></div>
-            <div class="step"><div><strong>Reserve the inbox ID</strong><span>With SQL inbox enabled, duplicates skip payload retrieval and business work.</span></div></div>
-            <div class="step"><div><strong>Resolve and deserialize</strong><span>Resolve the contract, fetch a referenced Blob if needed and deserialize the payload.</span></div></div>
+            <div class="step"><div><strong>Adapt</strong><span>The adapter converts the Service Bus message into a format MiniBus can process.</span></div></div>
+            <div class="step"><div><strong>Check the inbox</strong><span>With the SQL inbox enabled, MiniBus skips previously completed messages before fetching the payload or running handlers.</span></div></div>
+            <div class="step"><div><strong>Resolve and deserialize</strong><span>Resolve the contract, fetch a referenced blob if needed and deserialize the payload.</span></div></div>
             <div class="step"><div><strong>Invoke handlers and sagas</strong><span>Direct sends run here. With an outbox, the context collects outgoing operations in memory.</span></div></div>
             <div class="step"><div><strong>Commit and settle</strong><span>Commit configured SQL state, write any audit record and complete the input. A separate dispatcher can send outbox rows once committed.</span></div></div>
           </div>
@@ -756,12 +803,11 @@
         <div>
           <h3>Processing outcomes to watch</h3>
           <p>
-            MiniBus emits structured logs, ActivitySource traces and Metrics instruments. These are deliberately provider-neutral:
-            the host decides whether the data flows to Application Insights, OpenTelemetry, local console logs, or other sinks.
+            MiniBus emits structured logs, traces and metrics. Configure your host to export them to your monitoring tools.
           </p>
 
           <div class="matrix">
-            <div class="matrix-row"><strong>Log scope</strong><span>Endpoint, message type, message id, correlation, causation, retry attempt, handler/saga type, outcome, outbox count.</span></div>
+            <div class="matrix-row"><strong>Log scope</strong><span>Endpoint, message type, message ID, correlation ID, causation ID, retry attempt, handler or saga type, outcome, outbox count.</span></div>
             <div class="matrix-row"><strong>Trace source</strong><span><code>MiniBus.Processing</code> with root activity <code>MiniBus.Process</code>.</span></div>
             <div class="matrix-row"><strong>Metrics</strong><span>Processing attempts, duration, retries, dead letters, duplicates, failures, handler duration, saga duration and completions.</span></div>
             <div class="matrix-row"><strong>SQL outbox metrics</strong><span>Dispatch batches, batch duration, operations and operation duration.</span></div>
@@ -1235,14 +1281,57 @@ services.AddMiniBusSqlPersistence(connectionString);</code></pre>
       </div>
     </details>
 
+    <details id="showcase" class="card">
+      <summary><h3>Try the interactive showcase</h3></summary>
+      <p>Follow two orders through Billing and Inventory. Interrupt Inventory on the second order, then recover
+        the missing reservation without issuing a second invoice. Everything runs locally without an Azure account.</p>
+      <figure class="journey">
+        <figcaption>What happens to the second order?</figcaption>
+        <ol>
+          <li><strong>Billing succeeds</strong>Billing creates one invoice and requests a reservation.</li>
+          <li class="failure"><strong>Inventory fails</strong>The first attempt and three immediate retries fail.</li>
+          <li class="pending"><strong>Dead-lettered</strong>The reservation command waits in the dead-letter queue, even after Inventory comes back online.</li>
+          <li class="success"><strong>Recovered</strong>You resubmit the command. Inventory records the reservation and the invoice count stays the same.</li>
+        </ol>
+      </figure>
+      <div class="grid-2">
+        <div>
+          <h3>Start the showcase locally</h3>
+          <p>Install the <a href="https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.AppHost/README.md#prerequisites">Aspire prerequisites</a>
+            (.NET SDK, Azure Functions Core Tools and Podman with Compose), plus Python 3.8+, Node.js and npm.
+            Run this check from the repository root and review any reported blockers.</p>
+          <pre><code>python3 eng/verify.py preflight</code></pre>
+          <p>If you accept the license terms for SQL Server and the Azure Service Bus emulator, start the showcase.</p>
+          <pre><code>ACCEPT_EULA=Y ./eng/showcase.sh</code></pre>
+          <p>Allow several minutes for startup. Open the URL on the <strong>Showcase</strong> line in your browser.</p>
+          <p>In a second terminal, type <code>cat</code> followed by a space and the path shown after <strong>Presenter code file</strong>.
+            Press Enter, paste the one-time code into <strong>Presenter access</strong> and select <strong>Start session</strong>.</p>
+          <p>Sign in before sharing your screen. Keep the browser session open and use synthetic data only.</p>
+        </div>
+        <div>
+          <h3>Simulate an outage and recover a reservation</h3>
+          <ol>
+            <li><p>Select <strong>Place order</strong> and wait for <strong>Reserved</strong>. Verify that Billing created one invoice and dispatched one receipt command, and that Inventory reserved the items. Expand <strong>Technical details</strong> to trace the messages.</p></li>
+            <li><p>Select <strong>Simulate inventory outage</strong>, then <strong>Place order</strong> again.
+              Wait for <strong>Dead-lettered</strong>. Billing succeeded. Inventory failed on the first attempt and all three retries.</p></li>
+            <li><p>Select <strong>Restore Inventory</strong>. The command stays in the dead-letter queue.
+              Select <strong>Preview recovery</strong>, verify the delivery number and <code>inventory-queue</code> destination,
+              enter a reason such as “Stock service restored” and select <strong>Confirm resubmission</strong> within five minutes.</p></li>
+            <li><p>Wait for <strong>Recovered</strong>. Check that only the reservation count increased. The failed attempts should still appear in <strong>Technical details</strong>.</p></li>
+          </ol>
+        </div>
+      </div>
+      <p>If an order stalls, refresh the page and check the latest order before placing another. See the <a href="https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.Showcase/README.md#if-an-order-stays-in-processing">showcase troubleshooting guide</a>
+        for help.</p>
+      <p>When finished, press <kbd>Ctrl+C</kbd> in the launcher and wait for the stopped message.
+        Shutdown discards the session database and broker.</p>
+    </details>
+
     <details id="start" class="card">
       <summary><h3>Run the sample or start a project</h3></summary>
       <div class="grid-2">
         <div>
-          <h3>Try the interactive showcase</h3>
-          <p><a href="https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.Showcase/README.md">Follow two local orders</a>
-            through Billing and Inventory. Simulate an outage, inspect retries and recover one dead letter in the emulator.
-            The walkthrough includes prerequisites, license terms and shutdown instructions.</p>
+          <p>For a hands-on walkthrough, <a href="#showcase">try the interactive showcase</a>.</p>
           <h3>Run Billing and Inventory locally</h3>
           <p>From the repository root, check the <a href="https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.AppHost/README.md#prerequisites">Aspire prerequisites</a>
             and review any blockers in the preflight output. Run the second command only if you accept the SQL Server and Service Bus emulator license terms.</p>
@@ -1280,11 +1369,11 @@ python3 eng/verify.py release</code></pre>
           <div class="steps">
             <div class="step"><div><strong>Define contracts</strong><span>Use <code>ICommand</code>, <code>IEvent</code>, or <code>IMessage</code>.</span></div></div>
             <div class="step"><div><strong>Implement handlers</strong><span>Use <code>IHandleMessages&lt;T&gt;</code> and depend on <code>MiniBusContext</code>.</span></div></div>
-            <div class="step"><div><strong>Register endpoint</strong><span>Call <code>AddMiniBusAzureFunctions</code> with endpoint name, recoverability and saga options.</span></div></div>
+            <div class="step"><div><strong>Register the endpoint</strong><span>Call <code>AddMiniBusAzureFunctions</code> with the endpoint name, retry settings and saga options.</span></div></div>
             <div class="step"><div><strong>Configure routes</strong><span>Map commands, events and scheduled messages to queues, topics or timeout queues.</span></div></div>
             <div class="step"><div><strong>Add wrappers</strong><span>When passing message actions, verify that automatic completion is disabled in the deployed binding.</span></div></div>
             <div class="step"><div><strong>Add reliability</strong><span>Apply SQL schema scripts, enable SQL persistence, then run outbox dispatch from a timer, worker, hosted dispatcher, or separate dispatcher app.</span></div></div>
-            <div class="step"><div><strong>Add payload/audit support</strong><span>Enable Azure Storage claim-check and/or audit blobs only when required.</span></div></div>
+            <div class="step"><div><strong>Configure optional storage</strong><span>Enable Azure Blob Storage for large payloads, audit records or both as needed.</span></div></div>
             <div class="step"><div><strong>Test at the right layer</strong><span>Start with direct handler/saga tests, then add processor, SQL, storage and acceptance tests where needed.</span></div></div>
           </div>
         </div>
@@ -1354,11 +1443,11 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         </div>
         <div class="mini-card">
           <h3>Claim-check</h3>
-          <p>Large messages can be written to Blob Storage and replaced by compact broker messages; receive-side resolution happens before handlers see the contract.</p>
+          <p>MiniBus can store a large payload in Blob Storage and send a reference through Service Bus. The receiver retrieves the payload before invoking handlers.</p>
         </div>
         <div class="mini-card">
           <h3>Audit blobs</h3>
-          <p>Audit writing is opt-in and fail-closed. If audit is enabled and writing fails, the message is not silently completed as if audit succeeded.</p>
+          <p>Auditing is optional. When enabled, MiniBus must write the audit record successfully before completing the message.</p>
         </div>
         <div class="mini-card">
           <h3>Permanent failures</h3>
@@ -1407,7 +1496,7 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
     </details>
 
     <details id="tooling" class="card">
-      <summary><h3>Tooling / monitoring</h3></summary>
+      <summary><h3>Tooling and monitoring</h3></summary>
       <p>Use the read-only Tooling Web app or run <code>minibus health</code> in the CLI to see where messages are backing up.
         For continuous monitoring, export MiniBus metrics through OpenTelemetry and use the
         <a href="https://github.com/kipurane/MiniBus/blob/main/docs/monitoring/README.md">Prometheus alerts and Grafana dashboards</a>
@@ -1425,13 +1514,13 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         <figcaption>Billing has a backlog while Inventory is clear. Select the highlighted quarantine count to inspect an outgoing message that stopped retrying.</figcaption>
       </figure>
 
-      <h3>Trace a missing invoice</h3>
+      <h3>Trace a missing inventory reservation</h3>
       <p>In <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md">MiniBus.Tooling.Web</a>, open the Billing inbox record, copy its correlation ID into the search field and choose <strong>Timeline</strong>.
         Check whether the Inventory command was dispatched and whether the saga has a scheduled timeout.
         A missing timeline source can leave the view incomplete.</p>
       <p>With <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#dead-letter-samples">broker access configured</a>,
         select a queue or a topic and subscription, then choose <strong>Peek</strong>. The browser highlights exact
-        correlation matches in a read-only sample. An empty sample cannot rule out other dead letters.</p>
+        correlation matches in a read-only sample. If you see no match, the message may be outside the sample.</p>
       <figure>
         <a href="images/tooling-timeline.png">
           <img src="images/tooling-timeline.png" width="1164" height="545" loading="lazy"
@@ -1450,7 +1539,7 @@ minibus show correlation --correlation-id "$CORRELATION_ID" --format json</code>
       <p>For broker diagnostics, configure the separate <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md#azure-service-bus-inspection">management and listen connections</a>.
         Peek reads metadata and leaves dead-lettered messages in place.</p>
       <pre><code>minibus broker queues
-minibus broker dlq peek --queue billing-queue --limit 10</code></pre>
+minibus broker dlq peek --queue inventory-queue --limit 10</code></pre>
     </details>
 
     </section>
