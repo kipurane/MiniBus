@@ -325,7 +325,7 @@ python3 eng/verify.py audit nuget
 python3 eng/verify.py audit npm
 ```
 
-The [NuGet audit](https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages) forces solution restore and checks direct and transitive packages. Aspire selects its Dashboard for the SDK host. CI requires the matching package on Linux x64 and macOS ARM64. To verify a specific host locally, append `--expected-rid linux-x64` or `--expected-rid osx-arm64` to the NuGet command. This checks the resolved platform without changing it.
+The [NuGet audit](https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages) forces solution restore and checks direct and transitive packages. Aspire selects its Dashboard for the SDK host. CI checks the Linux x64 package on every run. The macOS ARM64 audit runs on Mondays and when you select **Include the macOS ARM64 NuGet audit** under **Run workflow**. Pull requests and merge groups skip it. To verify a specific host locally, append `--expected-rid linux-x64` or `--expected-rid osx-arm64` to the NuGet command. This checks the resolved platform without changing it.
 
 The npm check reads the tooling client's lockfile, including transitive, development and optional dependencies. It requires no install. Run `python3 eng/test_audit_dependencies.py` for offline policy tests.
 
