@@ -11,7 +11,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Azure.Functions.Worker" Version="2.52.0" />
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.ServiceBus" Version="5.24.0" />
-    <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="2.0.5" OutputItemType="Analyzer" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="2.1.0" OutputItemType="Analyzer" />
     <PackageReference Include="MiniBus.Core" Version="0.1.0-preview.1" />
     <PackageReference Include="MiniBus.AzureFunctions" Version="0.1.0-preview.1" />
     <PackageReference Include="MiniBus.AzureServiceBus" Version="0.1.0-preview.1" />
