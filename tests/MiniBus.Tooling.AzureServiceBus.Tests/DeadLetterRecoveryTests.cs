@@ -117,6 +117,21 @@ public sealed class DeadLetterRecoveryTests : IDisposable
         Assert.Equal(0, AzureServiceBusDeadLetterRecovery.ClientOptions().RetryOptions.MaxRetries);
 
     [Theory]
+    [InlineData(null)]
+    [InlineData("order-A")]
+    public async Task Resubmit_NormalizesConflictingSessionProperty(string? key)
+    {
+        _client.Receiver.Message = Delivery(sessionId: key, staleSession: true);
+        var action = Action();
+        var preview = Assert.IsType<DeadLetterPreview>(await action.PreviewAsync());
+        await action.ResubmitAsync(preview, "INC-123", true);
+        var sent = Assert.Single(_client.Sender.Messages);
+        Assert.Equal(key, sent.SessionId);
+        Assert.Equal(key != null, sent.ApplicationProperties.TryGetValue(MiniBusHeaderNames.SessionId, out var value));
+        Assert.Equal(key, value);
+    }
+
+    [Theory]
     [InlineData("original", "logical", "broker", "original")]
     [InlineData(null, "logical", "broker", "logical")]
     [InlineData(" ", "logical", "broker", "logical")]
@@ -276,13 +291,14 @@ public sealed class DeadLetterRecoveryTests : IDisposable
         Assert.Equal(0, _client.Receiver.Completed);
     }
 
-    private static ServiceBusReceivedMessage Delivery(object? original = null, string? logical = null, string? broker = "id", string? sessionId = null)
+    private static ServiceBusReceivedMessage Delivery(object? original = null, string? logical = null, string? broker = "id", string? sessionId = null, bool staleSession = false)
     {
         var properties = new Dictionary<string, object>
         {
             [MiniBusHeaderNames.MessageType] = "order",
             ["DeadLetterErrorDescription"] = "private"
         };
+        if (staleSession) properties[MiniBusHeaderNames.SessionId] = "stale";
         if (original != null) properties[MiniBusRecoverabilityHeaderNames.OriginalMessageId] = original;
         if (logical != null) properties[MiniBusHeaderNames.MessageId] = logical;
         return ServiceBusModelFactory.ServiceBusReceivedMessage(BinaryData.FromString("private"), messageId: broker,

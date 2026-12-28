@@ -23,3 +23,22 @@ The transport SHALL map an explicit session header to SessionId and use the brok
 - **WHEN** a producer provides a blank key or one longer than 128 characters
 - **THEN** preparation fails before claim-check storage or dispatch
 - **AND** delayed retry rejects a blank broker key without scheduling a copy
+
+### Requirement: Safe session operations
+MiniBus SHALL reject malformed inbound keys before handlers, guard configured session routes and normalize replay properties.
+
+#### Scenario: Invalid received key
+- **WHEN** an unprocessed delivery has a blank or oversized session
+- **THEN** permanent failure policy applies before business work, while committed duplicates still skip processing
+
+#### Scenario: Session cutover
+- **WHEN** a required destination receives a keyless direct, retry or stored operation
+- **THEN** dispatch fails before sending, preserving recoverable outbox work
+
+#### Scenario: Recovery
+- **WHEN** a supported resubmission carries stale session metadata
+- **THEN** the application property mirrors broker identity including absence
+
+#### Scenario: Topology mismatch
+- **WHEN** declared session mode differs from listener or broker configuration
+- **THEN** startup trigger validation or deployment doctor respectively rejects the mismatch

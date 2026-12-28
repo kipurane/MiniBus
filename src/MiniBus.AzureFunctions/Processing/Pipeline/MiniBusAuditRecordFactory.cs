@@ -20,7 +20,7 @@ internal static class MiniBusAuditRecordFactory
         string? deadLetterDescription = null)
     {
         var rejected = context.RecoverabilityDecision?.Exception is MiniBusMessageTypeResolutionException
-            or MiniBusInvalidRetryMetadataException or MiniBusInvalidClaimCheckReferenceException;
+            or InvalidSessionIdException or MiniBusInvalidRetryMetadataException or MiniBusInvalidClaimCheckReferenceException;
 
         // Duplicates bypass validation. Keep a valid reference without resolving the payload.
         if (context.IsShortCircuited)

@@ -112,8 +112,11 @@ internal static class MiniBusDoctor
         var results = new List<DeploymentCheck>();
         foreach (var (index, queue) in deployment.Queues.Index())
             results.Add(await ProbeAsync($"queues[{index}]", async () =>
-                (await client().GetQueueAsync(queue, token).ConfigureAwait(false)).Value.Status == EntityStatus.Active,
-                "Queue inactive.", token).ConfigureAwait(false));
+            {
+                var properties = (await client().GetQueueAsync(queue, token).ConfigureAwait(false)).Value;
+                return properties.Status == EntityStatus.Active
+                    && properties.RequiresSession == deployment.SessionQueues.Contains(queue, StringComparer.OrdinalIgnoreCase);
+            }, "Queue inactive or session mode mismatch.", token).ConfigureAwait(false));
 
         foreach (var (index, sub) in deployment.Subscriptions.Index())
         {
@@ -122,8 +125,10 @@ internal static class MiniBusDoctor
                 (await client().GetTopicAsync(sub.Topic, token).ConfigureAwait(false)).Value.Status == EntityStatus.Active,
                 "Topic inactive.", token).ConfigureAwait(false));
             results.Add(await ProbeAsync(id, async () =>
-                (await client().GetSubscriptionAsync(sub.Topic, sub.Name, token).ConfigureAwait(false)).Value.Status == EntityStatus.Active,
-                "Subscription inactive.", token).ConfigureAwait(false));
+            {
+                var properties = (await client().GetSubscriptionAsync(sub.Topic, sub.Name, token).ConfigureAwait(false)).Value;
+                return properties.Status == EntityStatus.Active && properties.RequiresSession == sub.RequiresSession;
+            }, "Subscription inactive or session mode mismatch.", token).ConfigureAwait(false));
             results.Add(await ProbeAsync($"{id}.rules", async () =>
             {
                 var remaining = new Dictionary<string, string>(sub.SqlRules);

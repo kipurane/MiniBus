@@ -16,6 +16,8 @@ The application still references `MiniBus.AzureFunctions` and the normal Azure F
 
 The source generator injects declaration attributes into the reserved `MiniBus.AzureFunctions.SourceGenerators.Declarations` namespace. Applications should use those generated attributes but should not define their own types in that namespace.
 
+The package imports build settings that disable worker indexing and executor source generation. The worker uses compiled assembly metadata and the default executor so it can discover and invoke manual and generated functions together. Keep the package's build assets enabled. When referencing the generator DLL directly, set both `FunctionsEnableWorkerIndexing` and `FunctionsEnableExecutorSourceGen` to `false` in the function app project.
+
 ## Queue Wrapper
 
 ```csharp

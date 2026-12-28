@@ -206,11 +206,17 @@ public sealed class AzureServiceBusDeadLetterRecovery : IMiniBusDeadLetterRecove
         };
         foreach (var (key, value) in source.ApplicationProperties)
         {
-            if (key is not ("DeadLetterReason" or "DeadLetterErrorDescription"
+            if (key is not (MiniBusHeaderNames.SessionId or "DeadLetterReason" or "DeadLetterErrorDescription"
                 or MiniBusRecoverabilityHeaderNames.ExceptionType or MiniBusRecoverabilityHeaderNames.ExceptionMessage))
             {
                 replay.ApplicationProperties[key] = value;
             }
+        }
+
+        if (source.SessionId is { } sessionId)
+        {
+            MiniBusHeaderNames.ValidateSessionId(sessionId);
+            replay.ApplicationProperties[MiniBusHeaderNames.SessionId] = sessionId;
         }
 
         replay.ApplicationProperties[MiniBusHeaderNames.MessageId] = id;

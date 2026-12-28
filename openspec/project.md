@@ -678,7 +678,7 @@ If concurrent updates happen, one wins and the other fails.
 Failed concurrent update should go through recoverability.
 ```
 
-Service Bus session support for per-key ordering is [deferred](backlog.md#deferred-feature-backlog).
+[Service Bus sessions](../docs/scaling-on-azure.md#service-bus-sessions) support exclusive processing per business key within a queue or subscription. Retry and parallel dispatch can reorder arrivals.
 
 ---
 
@@ -1304,7 +1304,7 @@ Resolved early questions:
 Open or deferred questions:
 
 1. Should runtime packages eventually multi-target older supported LTS frameworks?
-2. Should Service Bus sessions become first-class when ordering or saga-heavy workflows need them?
+2. Should MiniBus support broker-managed session state in addition to session identity and locking?
 3. Should event topology remain a shared topic with subscriptions, or should a one-topic-per-event-type topology be added?
 4. Should message schema versioning become a first-class MiniBus concern?
 5. Should optional Azure Table Storage inbox/saga persistence become a SQL-free reliability mode?

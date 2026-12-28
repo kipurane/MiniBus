@@ -47,6 +47,34 @@ public sealed class AzureServiceBusTransportTests
     }
 
     [Fact]
+    public async Task SessionRoute_BlocksLegacyOutboxAndKeylessProducerAndRetry()
+    {
+        var sender = new RecordingSender();
+        var routes = new AzureServiceBusTransportRoutes();
+        routes.MapCommand<TestCommand>("orders");
+        routes.RequireSession("ORDERS");
+        var dispatcher = new AzureServiceBusTransportDispatcher(
+            routes, new AzureServiceBusMessageFactory(new RecordingSerializer()), sender);
+        var command = new TestCommand(Guid.NewGuid());
+        var legacy = new MiniBusOutboxStoredOperation(Guid.NewGuid(), "stable", MiniBusOutboxOperationKind.Send,
+            BinaryData.FromString("{}"), typeof(TestCommand), new Dictionary<string, string>(), null, 2);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => dispatcher.DispatchAsync(legacy));
+        Assert.Empty(sender.Sends);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => dispatcher.SendAsync(command));
+        Assert.Empty(sender.Sends);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => dispatcher.ScheduleAsync(command, DateTimeOffset.UtcNow));
+        Assert.Empty(sender.Schedules);
+        var headers = new Dictionary<string, string> { [MiniBusHeaderNames.SessionId] = "A" };
+        var scheduler = new AzureServiceBusDelayedRetryScheduler(routes, sender);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => scheduler.ScheduleRetryAsync(
+            ServiceBusModelFactory.ServiceBusReceivedMessage(messageId: "id"), typeof(TestCommand), DateTimeOffset.UtcNow, headers));
+        Assert.Empty(sender.Schedules);
+        await dispatcher.DispatchAsync(legacy with { Headers = headers });
+        Assert.Equal("A", Assert.Single(sender.Sends).Message.SessionId);
+    }
+
+    [Fact]
     public async Task Dispatcher_SendsAndPublishesWithExplicitSession()
     {
         var sender = new RecordingSender();

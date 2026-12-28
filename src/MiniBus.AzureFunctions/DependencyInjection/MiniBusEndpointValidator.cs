@@ -75,11 +75,20 @@ internal sealed class MiniBusEndpointValidator(
             throw new InvalidOperationException($"Invalid MiniBus identity mapping for '{type.FullName}'. Expected '{input.Identity}', found '{identity}'.");
         }
 
-        if (endpoint.CheckTriggers && !endpoint.Triggers.Any(trigger =>
-            string.Equals(trigger.QueueName ?? trigger.TopicName, input.Destination, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(trigger.SubscriptionName, input.Subscription, StringComparison.OrdinalIgnoreCase)))
+        if (endpoint.CheckTriggers || input.RequiresSession.HasValue)
         {
-            throw new InvalidOperationException($"No Service Bus trigger matches '{input.Destination}' and subscription '{input.Subscription}' for '{type.FullName}'.");
+            var triggers = endpoint.Triggers.Where(trigger =>
+                string.Equals(trigger.QueueName ?? trigger.TopicName, input.Destination, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(trigger.SubscriptionName, input.Subscription, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (triggers.Length == 0)
+            {
+                throw new InvalidOperationException($"No Service Bus trigger matches '{input.Destination}' and subscription '{input.Subscription}' for '{type.FullName}'. Use IncludeTriggersFrom to register listeners.");
+            }
+
+            if (triggers.Any(trigger => trigger.IsSessionsEnabled != (input.RequiresSession ?? false)))
+            {
+                throw new InvalidOperationException($"Session mode mismatch for '{input.Destination}' and subscription '{input.Subscription}'.");
+            }
         }
 
         if (routes is null && input.Retry)

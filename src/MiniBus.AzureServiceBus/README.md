@@ -60,4 +60,4 @@ Azure Functions source-generated trigger wrappers live in the optional `MiniBus.
 
 ## Service Bus sessions
 
-Pass `MiniBusHeaderNames.SessionId` in dispatcher headers to group deliveries by business key. Configure matching queues, subscriptions and Functions listeners using the [sessions guide](https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md#service-bus-sessions). A session lock covers one entity. Keep message IDs unique across sessions.
+Pass `MiniBusHeaderNames.SessionId` in dispatcher headers to group deliveries by business key. Configure matching queues, subscriptions and Functions listeners using the [sessions guide](https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md#service-bus-sessions). A session lock covers one entity. Keep message IDs unique across sessions. Configure `routes.RequireSession(destination)` on producers and dispatchers to block keyless sends, schedules, retries and outbox replay. Drain or isolate old outbox rows before changing destination mappings.

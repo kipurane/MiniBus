@@ -151,8 +151,7 @@ public sealed class MiniBusClaimCheckMessageTransformer
         // Validate before a direct send or SQL outbox write can create a payload.
         if (headers.TryGetValue(MiniBusHeaderNames.SessionId, out var sessionId))
         {
-            ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(sessionId.Length, 128, nameof(sessionId));
+            MiniBusHeaderNames.ValidateSessionId(sessionId);
         }
 
         headers.TryAdd(MiniBusHeaderNames.MessageId, Guid.NewGuid().ToString("N"));

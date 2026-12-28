@@ -15,7 +15,7 @@ public static class AzureServiceBusHeaderMapper
         {
             if (header.Key == MiniBusHeaderNames.SessionId)
             {
-                ArgumentException.ThrowIfNullOrWhiteSpace(header.Value);
+                Core.Headers.MiniBusHeaderNames.ValidateSessionId(header.Value);
                 message.SessionId = header.Value;
             }
 

@@ -51,7 +51,7 @@ public sealed class AzureServiceBusDelayedRetryScheduler : IAzureServiceBusDelay
         }
     }
 
-    private static ServiceBusMessage CreateRetryMessage(
+    private ServiceBusMessage CreateRetryMessage(
         ServiceBusReceivedMessage receivedMessage,
         IReadOnlyDictionary<string, string> headers,
         string destination)
@@ -75,6 +75,7 @@ public sealed class AzureServiceBusDelayedRetryScheduler : IAzureServiceBusDelay
         };
 
         AzureServiceBusHeaderMapper.ApplyReceivedSession(receivedMessage, retryHeaders);
+        _routes.ValidateSession(destination, retryHeaders);
 
         if (!retryHeaders.ContainsKey(MiniBusHeaderNames.CorrelationId)
             && !string.IsNullOrWhiteSpace(receivedMessage.CorrelationId))

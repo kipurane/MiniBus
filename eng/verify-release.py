@@ -151,8 +151,16 @@ def verify_consumers(root, packages, version):
     if "MiniBus local tooling" not in help_text:
         raise RuntimeError("Installed CLI did not display help")
     subprocess.run([sys.executable, "eng/verify_templates.py", "--no-pack"], cwd=root, env=env, check=True)
+    worker = root / "eng/mixed-worker"
+    (worker / "Consumer.csproj").write_text(
+        (worker / "Consumer.csproj.in").read_text().replace("VERSION", version))
+    subprocess.run(["dotnet", "restore", "--source", packages, "--source", "https://api.nuget.org/v3/index.json"],
+                   cwd=worker, env=env, check=True)
+    subprocess.run(["dotnet", "build", "--no-restore", "-c", "Release"], cwd=worker, env=env, check=True)
+    subprocess.run(["dotnet", "bin/Release/net10.0/Consumer.dll"], cwd=worker, env=env, check=True)
     # A same-version package from a public feed must never mask a broken local build.
-    for name in ("MiniBus.Core", "MiniBus.AzureFunctions", "MiniBus.AzureServiceBus", "MiniBus.Analyzers"):
+    for name in ("MiniBus.Core", "MiniBus.AzureFunctions", "MiniBus.AzureServiceBus", "MiniBus.Analyzers",
+                 "MiniBus.AzureFunctions.SourceGenerators"):
         filename = f"{name}.{version}.nupkg"
         restored = Path(env["NUGET_PACKAGES"]) / name.lower() / version / filename.lower()
         if restored.read_bytes() != (packages / filename).read_bytes():

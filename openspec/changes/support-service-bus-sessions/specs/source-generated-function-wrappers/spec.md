@@ -10,3 +10,7 @@ Queue and topic declarations SHALL accept IsSessionsEnabled and default to ordin
 #### Scenario: Existing wrappers
 - **WHEN** the setting is omitted
 - **THEN** trigger metadata remains unchanged
+
+#### Scenario: Mixed worker
+- **WHEN** a packaged generator consumer combines session declarations and a manual function
+- **THEN** worker discovery SHALL expose all three functions and use an executor supporting the generated methods
