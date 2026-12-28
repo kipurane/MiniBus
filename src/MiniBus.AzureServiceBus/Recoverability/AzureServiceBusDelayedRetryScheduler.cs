@@ -74,6 +74,8 @@ public sealed class AzureServiceBusDelayedRetryScheduler : IAzureServiceBusDelay
             [MiniBusRecoverabilityHeaderNames.DelayedAttempt] = number.ToString(CultureInfo.InvariantCulture)
         };
 
+        AzureServiceBusHeaderMapper.ApplyReceivedSession(receivedMessage, retryHeaders);
+
         if (!retryHeaders.ContainsKey(MiniBusHeaderNames.CorrelationId)
             && !string.IsNullOrWhiteSpace(receivedMessage.CorrelationId))
         {

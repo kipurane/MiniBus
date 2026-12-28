@@ -2,6 +2,7 @@ namespace MiniBus.AzureServiceBus.TransportMessageMapping;
 
 public static class MiniBusHeaderNames
 {
+    public const string SessionId = Core.Headers.MiniBusHeaderNames.SessionId;
     public const string MessageId = Core.Headers.MiniBusHeaderNames.MessageId;
     public const string MessageType = Core.Headers.MiniBusHeaderNames.MessageType;
     public const string EnclosedMessageTypes = Core.Headers.MiniBusHeaderNames.EnclosedMessageTypes;

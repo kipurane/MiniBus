@@ -45,6 +45,8 @@ using MiniBus.AzureFunctions.SourceGenerators.Declarations;
     connection: "ServiceBus")]
 ```
 
+For a session-enabled queue or subscription, add `IsSessionsEnabled = true` after the connection argument. See the [sessions guide](https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md#service-bus-sessions) for matching producer and entity configuration.
+
 ## Diagnostics
 
 The generator reports compile-time diagnostics for empty required values, required values that are not compile-time constant strings, and duplicate function names. Invalid declarations do not emit wrapper source.

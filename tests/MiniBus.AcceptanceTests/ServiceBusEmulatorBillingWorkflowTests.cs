@@ -44,6 +44,73 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
     ];
 
     [ServiceBusEmulatorFact]
+    public async Task Sessions_ExcludeCompetingReceiverWhileIndependentSessionProgresses()
+    {
+        await SkipWhenEmulatorIsUnavailableAsync();
+        await SkipWhenSampleFunctionHostsAreRunningAsync();
+
+        const string queue = "session-test-queue";
+        var firstKey = Guid.NewGuid().ToString("N");
+        var otherKey = Guid.NewGuid().ToString("N");
+        var options = new ServiceBusClientOptions { RetryOptions = { MaxRetries = 0, TryTimeout = TimeSpan.FromSeconds(10) } };
+        await using var owner = new ServiceBusClient(GetConnectionString(), options);
+        await using var competitor = new ServiceBusClient(GetConnectionString(), options);
+        await using var sender = new AzureServiceBusSender(owner);
+        var routes = new AzureServiceBusTransportRoutes();
+        routes.MapCommand<CreateInvoice>(queue);
+        var dispatcher = new AzureServiceBusTransportDispatcher(
+            routes, new AzureServiceBusMessageFactory(new SystemTextJsonMessageSerializer()), sender);
+
+        async Task SendAsync(string key, string id) =>
+            await dispatcher.SendAsync(new CreateInvoice(id, "customer", 42m),
+                new Dictionary<string, string> { [MiniBusHeaderNames.SessionId] = key, [MiniBusHeaderNames.MessageId] = id });
+
+        await SendAsync(firstKey, "first");
+        await SendAsync(firstKey, "second");
+        await SendAsync(otherKey, "independent");
+
+        await using (var held = await owner.AcceptSessionAsync(queue, firstKey))
+        {
+            var first = await held.ReceiveMessageAsync(GetReceiveTimeout());
+            Assert.NotNull(first);
+            Assert.Equal("first", first.MessageId);
+            var failure = await Assert.ThrowsAsync<ServiceBusException>(() => competitor.AcceptSessionAsync(queue, firstKey));
+            Assert.Equal(ServiceBusFailureReason.SessionCannotBeLocked, failure.Reason);
+
+            await using var other = await competitor.AcceptSessionAsync(queue, otherKey);
+            var independent = await other.ReceiveMessageAsync(GetReceiveTimeout());
+            Assert.NotNull(independent);
+            Assert.Equal("independent", independent.MessageId);
+            await other.CompleteMessageAsync(independent);
+            await held.CompleteMessageAsync(first);
+        }
+
+        // The emulator can still be releasing the previous link after DisposeAsync returns.
+        using var handoff = new CancellationTokenSource(GetReceiveTimeout());
+        await using var next = await AcceptReleasedSessionAsync(competitor, queue, firstKey, handoff.Token);
+        var second = await next.ReceiveMessageAsync(GetReceiveTimeout());
+        Assert.NotNull(second);
+        Assert.Equal("second", second.MessageId);
+        await next.CompleteMessageAsync(second);
+    }
+
+    private static async Task<ServiceBusSessionReceiver> AcceptReleasedSessionAsync(
+        ServiceBusClient client, string queue, string key, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            try
+            {
+                return await client.AcceptSessionAsync(queue, key, cancellationToken: cancellationToken);
+            }
+            catch (ServiceBusException exception) when (exception.Reason == ServiceBusFailureReason.SessionCannotBeLocked)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
+            }
+        }
+    }
+
+    [ServiceBusEmulatorFact]
     public async Task StableIdentity_RoundTripsThroughEmulatorAndDelayedRetry()
     {
         await SkipWhenEmulatorIsUnavailableAsync();

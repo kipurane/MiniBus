@@ -38,6 +38,8 @@ namespace MiniBus.AzureFunctions.SourceGenerators.Declarations
         public string QueueName { get; set; } = string.Empty;
 
         public string Connection { get; set; } = string.Empty;
+
+        public bool IsSessionsEnabled { get; set; }
     }
 
     [global::System.AttributeUsage(global::System.AttributeTargets.Assembly, AllowMultiple = true)]
@@ -62,6 +64,8 @@ namespace MiniBus.AzureFunctions.SourceGenerators.Declarations
         public string SubscriptionName { get; set; } = string.Empty;
 
         public string Connection { get; set; } = string.Empty;
+
+        public bool IsSessionsEnabled { get; set; }
     }
 }
 """;
@@ -239,6 +243,7 @@ namespace MiniBus.AzureFunctions.SourceGenerators.Declarations
             ? new[] { "functionName", "queueName", "connection" }
             : new[] { "functionName", "topicName", "subscriptionName", "connection" };
         var positionalIndex = 0;
+        var sessionsEnabled = false;
 
         foreach (var argument in attribute.ArgumentList?.Arguments ?? default(SeparatedSyntaxList<AttributeArgumentSyntax>))
         {
@@ -254,6 +259,12 @@ namespace MiniBus.AzureFunctions.SourceGenerators.Declarations
 
                 name = positionalNames[positionalIndex];
                 positionalIndex++;
+            }
+
+            if (name == "IsSessionsEnabled")
+            {
+                sessionsEnabled = semanticModel.GetConstantValue(argument.Expression, cancellationToken).Value is true;
+                continue;
             }
 
             values[name!] = CreateAttributeValue(semanticModel, argument, cancellationToken);
@@ -275,6 +286,7 @@ namespace MiniBus.AzureFunctions.SourceGenerators.Declarations
                 connection.Value,
                 connection.Location,
                 connection.IsNonConstant,
+                sessionsEnabled,
                 attribute.GetLocation());
         }
 
@@ -294,6 +306,7 @@ namespace MiniBus.AzureFunctions.SourceGenerators.Declarations
             connection.Value,
             connection.Location,
             connection.IsNonConstant,
+            sessionsEnabled,
             attribute.GetLocation());
     }
 
@@ -323,6 +336,7 @@ namespace MiniBus.AzureFunctions.SourceGenerators.Declarations
         var className = GetClassName(declaration.FunctionName);
         var functionName = SymbolDisplay.FormatLiteral(declaration.FunctionName, quote: true);
         var connection = SymbolDisplay.FormatLiteral(declaration.Connection, quote: true);
+        var sessions = declaration.SessionsEnabled ? ", IsSessionsEnabled = true" : string.Empty;
         var trigger = declaration.Kind == FunctionDeclarationKind.Queue
             ? $"{SymbolDisplay.FormatLiteral(declaration.QueueName, quote: true)}, Connection = {connection}"
             : $"{SymbolDisplay.FormatLiteral(declaration.TopicName, quote: true)}, {SymbolDisplay.FormatLiteral(declaration.SubscriptionName, quote: true)}, Connection = {connection}";
@@ -344,7 +358,7 @@ namespace MiniBus.AzureFunctions.__Generated
 
         [global::Microsoft.Azure.Functions.Worker.Function({{functionName}})]
         public global::System.Threading.Tasks.Task RunAsync(
-            [global::Microsoft.Azure.Functions.Worker.ServiceBusTrigger({{trigger}}, AutoCompleteMessages = false)] global::Azure.Messaging.ServiceBus.ServiceBusReceivedMessage message,
+            [global::Microsoft.Azure.Functions.Worker.ServiceBusTrigger({{trigger}}{{sessions}}, AutoCompleteMessages = false)] global::Azure.Messaging.ServiceBus.ServiceBusReceivedMessage message,
             global::Microsoft.Azure.Functions.Worker.ServiceBusMessageActions actions,
             global::System.Threading.CancellationToken cancellationToken)
         {
@@ -442,6 +456,7 @@ namespace MiniBus.AzureFunctions.__Generated
             string? connection,
             Location? connectionLocation,
             bool connectionIsNonConstant,
+            bool sessionsEnabled,
             Location location)
         {
             Kind = kind;
@@ -457,6 +472,7 @@ namespace MiniBus.AzureFunctions.__Generated
             SubscriptionName = subscriptionName ?? string.Empty;
             SubscriptionNameLocation = subscriptionNameLocation;
             SubscriptionNameIsNonConstant = subscriptionNameIsNonConstant;
+            SessionsEnabled = sessionsEnabled;
             Connection = connection ?? string.Empty;
             ConnectionLocation = connectionLocation;
             ConnectionIsNonConstant = connectionIsNonConstant;
@@ -489,6 +505,8 @@ namespace MiniBus.AzureFunctions.__Generated
 
         public bool SubscriptionNameIsNonConstant { get; }
 
+        public bool SessionsEnabled { get; }
+
         public string Connection { get; }
 
         public Location? ConnectionLocation { get; }
@@ -507,6 +525,7 @@ namespace MiniBus.AzureFunctions.__Generated
             string? connection,
             Location? connectionLocation,
             bool connectionIsNonConstant,
+            bool sessionsEnabled,
             Location location)
         {
             return new FunctionDeclaration(
@@ -526,6 +545,7 @@ namespace MiniBus.AzureFunctions.__Generated
                 connection,
                 connectionLocation,
                 connectionIsNonConstant,
+                sessionsEnabled,
                 location);
         }
 
@@ -542,6 +562,7 @@ namespace MiniBus.AzureFunctions.__Generated
             string? connection,
             Location? connectionLocation,
             bool connectionIsNonConstant,
+            bool sessionsEnabled,
             Location location)
         {
             return new FunctionDeclaration(
@@ -561,6 +582,7 @@ namespace MiniBus.AzureFunctions.__Generated
                 connection,
                 connectionLocation,
                 connectionIsNonConstant,
+                sessionsEnabled,
                 location);
         }
 

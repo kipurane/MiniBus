@@ -13,6 +13,12 @@ public static class AzureServiceBusHeaderMapper
 
         foreach (var header in headers)
         {
+            if (header.Key == MiniBusHeaderNames.SessionId)
+            {
+                ArgumentException.ThrowIfNullOrWhiteSpace(header.Value);
+                message.SessionId = header.Value;
+            }
+
             message.ApplicationProperties[header.Key] = header.Value;
         }
     }
@@ -21,10 +27,29 @@ public static class AzureServiceBusHeaderMapper
     {
         ArgumentNullException.ThrowIfNull(message);
 
-        return ReadHeaders(message.ApplicationProperties);
+        var headers = ConvertProperties(message.ApplicationProperties);
+        ApplyReceivedSession(message, headers);
+        return new ReadOnlyDictionary<string, string>(headers);
+    }
+
+    internal static void ApplyReceivedSession(ServiceBusReceivedMessage message, Dictionary<string, string> headers)
+    {
+        if (message.SessionId is { } sessionId)
+        {
+            headers[MiniBusHeaderNames.SessionId] = sessionId;
+        }
+        else
+        {
+            headers.Remove(MiniBusHeaderNames.SessionId);
+        }
     }
 
     public static IReadOnlyDictionary<string, string> ReadHeaders(IReadOnlyDictionary<string, object> applicationProperties)
+    {
+        return new ReadOnlyDictionary<string, string>(ConvertProperties(applicationProperties));
+    }
+
+    private static Dictionary<string, string> ConvertProperties(IReadOnlyDictionary<string, object> applicationProperties)
     {
         ArgumentNullException.ThrowIfNull(applicationProperties);
 
@@ -38,7 +63,7 @@ public static class AzureServiceBusHeaderMapper
             }
         }
 
-        return new ReadOnlyDictionary<string, string>(headers);
+        return headers;
     }
 
     private static bool TryConvertToHeaderValue(object? value, out string headerValue)

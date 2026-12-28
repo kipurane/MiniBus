@@ -197,6 +197,7 @@ public sealed class AzureServiceBusDeadLetterRecovery : IMiniBusDeadLetterRecove
         var replay = new ServiceBusMessage(source.Body)
         {
             MessageId = id,
+            SessionId = source.SessionId,
             CorrelationId = source.CorrelationId,
             Subject = source.Subject,
             ContentType = source.ContentType,

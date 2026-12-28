@@ -87,16 +87,28 @@ public sealed class ProcessorHarnessTests
     }
 
     [Fact]
-    public async Task FailedCompletion_PropagatesWithoutRetryAndRedeliveryOnlySettles()
+    public Task SessionLockLost_PropagatesAfterCommitAndRedeliveryOnlySettles() =>
+        VerifyFailedCompletionAsync(new ServiceBusException("lost", ServiceBusFailureReason.SessionLockLost), "order-A");
+
+    [Fact]
+    public Task FailedCompletion_PropagatesWithoutRetryAndRedeliveryOnlySettles() =>
+        VerifyFailedCompletionAsync(new TimeoutException("lock lost"), null);
+
+    private static async Task VerifyFailedCompletionAsync<TException>(TException failure, string? sessionId)
+        where TException : Exception
     {
         await using var harness = CreateHarness(true, retry: true);
-        var failure = new TimeoutException("lock lost");
         harness.Broker.FailNext(BrokerOperation.Complete, failure);
         var message = harness.CreateMessage(new Start("A"));
-        Assert.Same(failure, await Assert.ThrowsAsync<TimeoutException>(() => harness.DeliverAsync(message)));
+        message.SessionId = sessionId;
+
+        Assert.Same(failure, await Assert.ThrowsAsync<TException>(() => harness.DeliverAsync(message)));
         Assert.Same(failure, Assert.Single(harness.Broker.Settlements).Failure);
+        Assert.Equal(sessionId, Assert.Single(harness.Broker.Dispatches).Message.SessionId);
+
         await harness.DeliverAsync(message);
         Assert.Single(harness.Broker.Dispatches);
+        Assert.Equal(2, harness.Broker.Settlements.Count);
         Assert.Null(harness.Broker.Settlements[1].Failure);
         Assert.Null(harness.Broker.Settlements[1].DeadLetterReason);
     }

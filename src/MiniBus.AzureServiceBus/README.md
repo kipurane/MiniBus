@@ -57,3 +57,7 @@ dotnet test tests/MiniBus.AzureServiceBus.IntegrationTests/MiniBus.AzureServiceB
 The suite creates isolated `minibus-live` entities, uses bounded waits, and performs best-effort cleanup. Missing opt-in or configuration skips live tests; failures after explicit enablement remain test failures. Credentials are not printed. See the integration test README for cost, troubleshooting, and stale-resource cleanup guidance.
 
 Azure Functions source-generated trigger wrappers live in the optional `MiniBus.AzureFunctions.SourceGenerators` package. Automatic production topology provisioning and one-topic-per-event-type topology helpers remain future work.
+
+## Service Bus sessions
+
+Pass `MiniBusHeaderNames.SessionId` in dispatcher headers to group deliveries by business key. Configure matching queues, subscriptions and Functions listeners using the [sessions guide](https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md#service-bus-sessions). A session lock covers one entity. Keep message IDs unique across sessions.

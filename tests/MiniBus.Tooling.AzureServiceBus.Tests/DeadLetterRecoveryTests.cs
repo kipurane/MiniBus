@@ -125,7 +125,7 @@ public sealed class DeadLetterRecoveryTests : IDisposable
     public async Task Resubmit_PreservesInboxKeyAndSendsOnlyToFailedEndpoint(
         string? original, string? logical, string broker, string expected)
     {
-        _client.Receiver.Message = Delivery(original, logical, broker);
+        _client.Receiver.Message = Delivery(original, logical, broker, sessionId: "order-A");
         var action = Action("orders", "billing-retry");
         var preview = Assert.IsType<DeadLetterPreview>(await action.PreviewAsync());
         Assert.Empty(_client.Sender.Messages);
@@ -137,6 +137,7 @@ public sealed class DeadLetterRecoveryTests : IDisposable
         Assert.Equal(("orders", "billing"), _client.Source);
         Assert.Equal("billing-retry", _client.Target);
         var sent = Assert.Single(_client.Sender.Messages);
+        Assert.Equal("order-A", sent.SessionId);
         Assert.Equal("private", sent.Body.ToString());
         Assert.Equal("order", sent.ApplicationProperties[MiniBusHeaderNames.MessageType]);
         Assert.DoesNotContain("DeadLetterErrorDescription", sent.ApplicationProperties.Keys);
@@ -275,7 +276,7 @@ public sealed class DeadLetterRecoveryTests : IDisposable
         Assert.Equal(0, _client.Receiver.Completed);
     }
 
-    private static ServiceBusReceivedMessage Delivery(object? original = null, string? logical = null, string? broker = "id")
+    private static ServiceBusReceivedMessage Delivery(object? original = null, string? logical = null, string? broker = "id", string? sessionId = null)
     {
         var properties = new Dictionary<string, object>
         {
@@ -285,7 +286,7 @@ public sealed class DeadLetterRecoveryTests : IDisposable
         if (original != null) properties[MiniBusRecoverabilityHeaderNames.OriginalMessageId] = original;
         if (logical != null) properties[MiniBusHeaderNames.MessageId] = logical;
         return ServiceBusModelFactory.ServiceBusReceivedMessage(BinaryData.FromString("private"), messageId: broker,
-            sequenceNumber: 1, properties: properties, enqueuedTime: DateTimeOffset.UnixEpoch);
+            sessionId: sessionId, sequenceNumber: 1, properties: properties, enqueuedTime: DateTimeOffset.UnixEpoch);
     }
 
     private sealed class Clock : TimeProvider
