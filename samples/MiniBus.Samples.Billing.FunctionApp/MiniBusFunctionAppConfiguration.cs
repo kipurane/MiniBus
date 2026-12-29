@@ -87,9 +87,12 @@ public static class MiniBusFunctionAppConfiguration
         if ((hosted || required) &&
             (!sqlEnabled || string.IsNullOrWhiteSpace(configuration[BillingSampleSqlPersistence.ConnectionSetting])))
         {
+            var reason = hosted
+                ? "WEBSITE_SITE_NAME is set, so Billing requires shared SQL even when BillingRequireSharedState=false."
+                : "BillingRequireSharedState=true requires shared SQL.";
             throw new InvalidOperationException(
-                "Billing cannot share in-memory payment sagas across workers. Set BillingSqlEnabled=true " +
-                "and provide BillingSql for the same database on all workers and the dispatcher.");
+                $"{reason} Set BillingSqlEnabled=true and provide an explicit BillingSql connection string " +
+                "for the same database on all workers and the dispatcher.");
         }
     }
 

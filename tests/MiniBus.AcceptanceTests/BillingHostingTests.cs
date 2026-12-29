@@ -20,8 +20,14 @@ public sealed class BillingHostingTests
     public void ConfigureServices_RejectsUnsafeState(string? site, string? required, string? enabled, string? sql)
     {
         var error = Assert.Throws<InvalidOperationException>(() => Configure(site, required, enabled, sql));
-        Assert.Contains("BillingSqlEnabled", error.Message);
-        Assert.Contains("BillingSql ", error.Message);
+        Assert.Contains(site is null ? "BillingRequireSharedState=true" : "WEBSITE_SITE_NAME", error.Message);
+        if (site is not null)
+        {
+            Assert.Contains("even when BillingRequireSharedState=false", error.Message);
+        }
+
+        Assert.Contains("BillingSqlEnabled=true", error.Message);
+        Assert.Contains("explicit BillingSql connection string", error.Message);
     }
 
     [Theory]

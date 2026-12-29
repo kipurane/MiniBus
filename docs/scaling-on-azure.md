@@ -86,10 +86,14 @@ Both [Billing](../samples/MiniBus.Samples.Billing.FunctionApp/host.json) and [In
 
 | Endpoint | Shipped behavior | Before adding workers |
 | --- | --- | --- |
-| Billing | Local runs default to in-memory payment sagas. Aspire enables SQL. | Set `BillingRequireSharedState=true`, `BillingSqlEnabled=true` and provide `BillingSql` through protected settings. Use the same database and `BillingSqlSchema=MiniBus` on all workers and the dispatcher. Other schemas require adapted migrations. Apply [schema scripts](../src/MiniBus.Persistence.Sql/Schema) in filename order before startup. |
+| Billing | Local runs default to in-memory payment sagas. Aspire enables SQL. | Set `BillingRequireSharedState=true`, `BillingSqlEnabled=true` and provide `BillingSql` through protected settings. Use the same database and `BillingSqlSchema=MiniBus` on all workers and the dispatcher. Other schemas require adapted migrations. For a fresh database, apply [schema scripts](../src/MiniBus.Persistence.Sql/Schema) in filename order before startup. |
 | Inventory | Direct consumer with three immediate retries and no saga or outbox. | Budget downstream capacity for repeated attempts. The default `InventoryReservationLog` counts repeat deliveries and loses entries on restart. Use a durable idempotent reservation store or reconcile effects independently by invoice ID for this one-reservation-per-invoice trial before counting useful completions. |
 
-Both Billing and its timer dispatcher require explicit SQL configuration whenever `WEBSITE_SITE_NAME` is nonblank, even if the flag is false. Set `BillingRequireSharedState` to true or false on hosts without this marker. Use true for shared deployments. Empty or malformed values stop registration. Registration cannot detect replica counts or prove workers share a database. Verify that a saga started by one worker resumes on another. Keep the SQL dispatcher running during rollback.
+For an existing database, follow the [SQL upgrade precautions](../src/MiniBus.Persistence.Sql/README.md#setup). Stop all processors, writers and dispatchers and take a backup before applying migrations. Script 006 rebuilds the inbox primary key and unique saga index. Allow downtime and transaction log space, then run startup validation and `minibus doctor` before resuming traffic.
+
+Both Billing and its timer dispatcher require explicit SQL configuration whenever `WEBSITE_SITE_NAME` is nonblank, even if the flag is false. Set `BillingRequireSharedState` to true or false on hosts without this marker. Use true for shared deployments. Empty or malformed values stop registration. Registration cannot detect replica counts or prove workers share a database.
+
+The sample schedules `InvoicePaymentTimeout` but ships without a trigger for `billing-timeouts`. Before testing cross-worker resumption, deploy a trigger that passes those messages to the Billing processor. Verify that a second worker resumes the saga for the same invoice ID. Keep the SQL dispatcher running during concurrency rollback.
 
 For each endpoint, record a baseline and repeat the same steady, burst and dependency outage loads at each step. Set latency and recovery deadlines before the run. Use the [hosted benchmark](hosted-delivery.md) for matched transport measurements and repeat with the sample handlers and timer to cover their work.
 
