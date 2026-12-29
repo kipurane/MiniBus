@@ -1,3 +1,4 @@
+using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MiniBus.AzureFunctions.Processing;
@@ -53,6 +54,37 @@ public sealed class BillingHostingTests
         Assert.True(options.EnableSagas);
         Assert.Equal(store == typeof(SqlSagaPersistence),
             provider.GetService<IMiniBusPersistenceSessionFactory>() is not null && options.Persistence.EnableOutbox);
+    }
+
+    [Theory]
+    [InlineData(null, "broker.servicebus.windows.net")]
+    [InlineData(" ", "broker.servicebus.windows.net")]
+    [InlineData("Endpoint=sb://other.servicebus.windows.net/;SharedAccessKeyName=test;SharedAccessKey=unused", "other.servicebus.windows.net")]
+    [InlineData("invalid", null)]
+    public async Task ConfigureServices_PrefersExplicitConnection(string? connection, string? expected)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ServiceBus"] = connection,
+            ["ServiceBus:fullyQualifiedNamespace"] = "broker.servicebus.windows.net"
+        }).Build();
+        await using var provider = BillingHost.ConfigureServices(new ServiceCollection(), configuration).BuildServiceProvider();
+        if (expected is null)
+        {
+            Assert.Throws<FormatException>(() => provider.GetRequiredService<ServiceBusClient>());
+            return;
+        }
+
+        Assert.Equal(expected, provider.GetRequiredService<ServiceBusClient>().FullyQualifiedNamespace);
+    }
+
+    [Fact]
+    public async Task ConfigureServices_RejectsMissingServiceBusSettings()
+    {
+        var configuration = new ConfigurationBuilder().Build();
+        await using var provider = BillingHost.ConfigureServices(new ServiceCollection(), configuration).BuildServiceProvider();
+        var error = Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<ServiceBusClient>());
+        Assert.Contains("ServiceBus", error.Message);
     }
 
     private static IServiceCollection Configure(string? site, string? required, string? enabled, string? sql)

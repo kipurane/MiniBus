@@ -1,4 +1,3 @@
-using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MiniBus.AzureFunctions.DependencyInjection;
@@ -46,8 +45,7 @@ public static class MiniBusFunctionAppConfiguration
         services.AddSingleton(CreateRoutes());
         services.AddSingleton<AzureServiceBusMessageFactory>();
         services.AddSingleton<AzureServiceBusTransportDispatcher>();
-        services.AddSingleton(_ => new ServiceBusClient(
-            BillingSampleServiceBusConnection.GetConnectionString(configuration)));
+        services.AddSingleton(_ => BillingSampleServiceBusConnection.CreateClient(configuration));
         services.AddSingleton<IAzureServiceBusSender, BillingSampleServiceBusSender>();
         services.AddSingleton<IAzureServiceBusDelayedRetryScheduler, AzureServiceBusDelayedRetryScheduler>();
 
