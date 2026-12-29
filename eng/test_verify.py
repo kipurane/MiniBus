@@ -100,6 +100,7 @@ class VerificationTests(unittest.TestCase):
             ("dotnet", "build", "MiniBus.sln", "--no-restore"),
             *[(python, f"eng/test_{suite}.py") for suite in
               ("integration_runner", "verify_aspire", "verification_report", "verify")],
+            (python, "infra/test_stack.py"),
             (python, "eng/run-integration.py", "--offline-filter"),
             ("dotnet", "test", "MiniBus.sln", "--no-build", "-m:1", "--filter", "offline filter",
              "--", "RunConfiguration.TreatNoTestsAsError=true"),
@@ -151,6 +152,7 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(self.run.call_args.kwargs["cwd"], verify.CLIENT)
         self.run.reset_mock()
         verify.main(["quick", "solution", "--check-emulator-skips"])
+        self.assertIn((verify.PYTHON, "infra/test_stack.py"), self.commands())
         self.assertIn((verify.PYTHON, "eng/test_emulator_skips.py"), self.commands())
         self.assertFalse(any(cmd[0] == verify.NPM for cmd in self.commands()))
         verify.main(["audit", "nuget", "--expected-rid", "linux-x64"])
@@ -268,6 +270,8 @@ with report.run("fixture"):
 """)
         for name in ("integration_runner", "verify_aspire", "verification_report", "verify"):
             self.script(f"eng/test_{name}.py", "pass")
+        (self.root / "infra").mkdir()
+        self.script("infra/test_stack.py", "pass")
         self.script("dotnet", """
 import sys
 from pathlib import Path

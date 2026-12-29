@@ -4,9 +4,11 @@ Run one case at a time on disposable resources. The .NET driver uses MiniBus tra
 
 ## Prepare a deployment
 
+Use the [Bicep benchmark profile](../infra/README.md) for a disposable Flex deployment. It configures the receiver settings and separate broker policies. For manual setup follow these steps.
+
 1. Set a budget, a time limit and a maximum instance count. Use a fresh resource group with a dedicated Service Bus namespace, SQL server and database named `MiniBusBenchmark`, Storage account and .NET 10 isolated Functions app. Use a non-session queue named `minibus-benchmark` with duplicate detection disabled. Exclude all other senders, consumers and dispatchers. A name check cannot establish resource ownership.
-2. Apply [SQL scripts](../src/MiniBus.Persistence.Sql/Schema) in filename order, then [receipts.sql](../eng/HostedDelivery/receipts.sql) once. Allow both clients to access this database. Use separate queue send and listen credentials. Keep secrets in protected settings.
-3. Set `BenchmarkConsent=isolated`, `BenchmarkQueue=minibus-benchmark`, `BenchmarkSql` (SQL connection string) and `BenchmarkBus` (namespace connection string) on **both** the driver and Functions app. Set `AzureWebJobsStorage` to the isolated storage connection string on the app. Blob cases need container creation, read and write access. Keep the driver's environment out of build artifacts.
+2. Apply [SQL scripts](../src/MiniBus.Persistence.Sql/Schema) in filename order, then [receipts.sql](../eng/HostedDelivery/receipts.sql) once. Allow both clients to access this database. Give the driver a queue Send policy. For [trigger scaling](https://learn.microsoft.com/azure/azure-functions/functions-bindings-service-bus-trigger), use a separate namespace policy with Manage, Listen and Send for the Functions app only. Keep secrets in protected settings.
+3. Set `BenchmarkConsent=isolated`, `BenchmarkQueue=minibus-benchmark`, `BenchmarkSql` (SQL connection string) and `BenchmarkBus` (the corresponding Service Bus connection string) on **both** the driver and Functions app. Set `AzureWebJobsStorage` to the isolated storage connection string on the app. Blob cases need container creation, read and write access. Keep the driver's environment out of build artifacts.
 4. From the repository root publish the worker and deploy the contents of the output directory using the app's normal deployment method. Verify that only `MeasureDelivery` is listening. Place the driver in the same region and record its size.
 
 ```sh

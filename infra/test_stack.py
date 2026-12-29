@@ -1,0 +1,138 @@
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from cleanup import cleanup
+
+
+@patch("builtins.input", return_value="owned")
+class CleanupTests(unittest.TestCase):
+    root = "/subscriptions/sub/resourceGroups/owned/providers/"
+    snapshot = {
+        "id": root + "Microsoft.Resources/deploymentStacks/minibus",
+        "resources": [{"id": root + "Microsoft.Web/sites/app"}],
+    }
+
+    @patch("cleanup.subprocess.run")
+    @patch("cleanup.subprocess.check_output")
+    def test_only_deletes_reviewed_stack(self, show, run, confirm):
+        show.return_value = json.dumps(self.snapshot)
+        cleanup("sub", "owned", self.snapshot)
+        confirm.assert_called_once()
+        show.assert_called_once_with([
+            "az", "stack", "group", "show", "--subscription", "sub",
+            "--resource-group", "owned", "--name", "minibus", "-o", "json"])
+        run.assert_called_once_with([
+            "az", "stack", "group", "delete", "--subscription", "sub",
+            "--resource-group", "owned", "--name", "minibus",
+            "--action-on-unmanage", "deleteResources"], check=True)
+
+    @patch("cleanup.subprocess.run")
+    @patch("cleanup.subprocess.check_output")
+    def test_refuses_changed_shared_empty_or_wrong_target(self, show, run, confirm):
+        shared = {"id": self.root + "Microsoft.Storage/storageAccounts/shared"}
+        external = {"id": shared["id"].replace("/owned/", "/shared/")}
+        outside = dict(self.snapshot, resources=[external])
+        show.return_value = json.dumps(outside)
+        with self.assertRaises(ValueError):
+            cleanup("sub", "owned", outside)
+        show.assert_not_called()
+        for resources in [[], [external], [shared], self.snapshot["resources"] + [shared]]:
+            show.return_value = json.dumps(dict(self.snapshot, resources=resources))
+            with self.assertRaises(ValueError):
+                cleanup("sub", "owned", self.snapshot)
+        with self.assertRaises(ValueError):
+            cleanup("sub", "other", self.snapshot)
+        run.assert_not_called()
+
+    @patch("cleanup.subprocess.run")
+    @patch("cleanup.subprocess.check_output")
+    def test_refuses_unconfirmed_children_even_with_matching_inventory(self, show, run, confirm):
+        show.return_value = json.dumps(self.snapshot)
+        confirm.return_value = ""
+        with self.assertRaisesRegex(ValueError, "ownership"):
+            cleanup("sub", "owned", self.snapshot)
+        run.assert_not_called()
+
+
+class TemplateTests(unittest.TestCase):
+    def test_benchmark_driver_can_read_sagas_for_counter_verification(self):
+        instructions = Path(__file__).with_name("README.md").read_text()
+        grants = [line for line in instructions.splitlines()
+                  if " ON MiniBus.Sagas TO [<driver>]" in line]
+        self.assertEqual(grants, ["GRANT SELECT ON MiniBus.Sagas TO [<driver>];"])
+
+    def test_worker_can_validate_schema_before_processing(self):
+        instructions = Path(__file__).with_name("README.md").read_text()
+        for table, rights in [("Inbox", "SELECT, INSERT"), ("Outbox", "SELECT, INSERT"),
+                              ("Sagas", "SELECT, INSERT, UPDATE")]:
+            self.assertIn(f"GRANT {rights} ON MiniBus.{table} TO [<prefix>-worker];", instructions)
+
+    @unittest.skipUnless(shutil.which("bicep"), "Bicep CLI missing from PATH, skipping template compilation")
+    def test_profiles(self):
+        main = Path(__file__).with_name("main.bicep").resolve()
+        template = json.loads(subprocess.check_output(["bicep", "build", main, "--stdout"]))
+        compiled = json.dumps(template)
+        for value in ("billing-queue", "billing-receipts", "billing-timeouts", "inventory-queue",
+                      "domain-events", "$Default", "sys.Label = 'billing.invoice-created'",
+                      "ServiceBus__fullyQualifiedNamespace", "BillingOutboxDispatchSchedule",
+                      "BenchmarkSql", "BenchmarkBus", "minibus-benchmark", "MiniBusBenchmark",
+                      "minibus-payloads", "APPLICATIONINSIGHTS_CONNECTION_STRING",
+                      "090c5cfd-751d-490a-894a-3ce6f1109419", "69a216fc-b8fb-44d8-bc22-1f3c2cd27a39"):
+            self.assertIn(value, compiled, value)
+        modules = template["resources"]
+        self.assertEqual(template["variables"]["benchmark"], "[equals(parameters('workload').kind, 'benchmark')]")
+        self.assertEqual(template["variables"]["roles"],
+                         "[if(variables('benchmark'), createArray('receiver'), createArray('worker', 'dispatcher'))]")
+        for name in ("permissions", "payloads"):
+            self.assertEqual(modules[name]["condition"], "[not(variables('benchmark'))]")
+        for name in ("broker", "hosts"):
+            self.assertEqual(modules[name]["properties"]["parameters"]["benchmark"]["value"],
+                             "[variables('benchmark')]")
+        broker = modules["broker"]["properties"]["template"]
+        self.assertTrue(broker["variables"]["names"].startswith(
+            "[if(parameters('benchmark'), createArray('minibus-benchmark'),"))
+        for resource in broker["resources"]:
+            if "/topics" in resource["type"]:
+                self.assertEqual(resource["condition"], "[not(parameters('benchmark'))]")
+            if resource["type"].endswith("/authorizationRules"):
+                self.assertEqual(resource["condition"], "[parameters('benchmark')]")
+                rights = ["Send"] if "/queues/" in resource["type"] else ["Manage", "Listen", "Send"]
+                self.assertCountEqual(resource["properties"]["rights"], rights)
+        self.assertNotIn("defaultValue", template["parameters"]["startedUtc"])
+        for key in ("dispatcher", "payloadAccount"):
+            expression = modules["permissions"]["properties"]["parameters"][key]
+            self.assertTrue(expression.startswith("[if(variables('benchmark'), createObject('value', ''), "), expression)
+        grants = modules["permissions"]["properties"]["template"]["resources"]
+        self.assertCountEqual(
+            [(grant["properties"]["principalId"], grant["scope"].split("'")[1],
+              grant["properties"]["roleDefinitionId"]) for grant in grants],
+            [("[parameters('worker')]", "Microsoft.ServiceBus/namespaces/queues", "[variables('triggerOwner')]"),
+             ("[parameters('worker')]", "Microsoft.ServiceBus/namespaces/topics/subscriptions", "[variables('triggerOwner')]"),
+             ("[parameters('dispatcher')]", "Microsoft.ServiceBus/namespaces/topics", "[variables('send')]"),
+             ("[parameters('dispatcher')]", "Microsoft.ServiceBus/namespaces/queues", "[variables('send')]"),
+             ("[parameters('worker')]", "Microsoft.Storage/storageAccounts/blobServices/containers",
+              "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')]")])
+        self.assertNotIn("listKeys", json.dumps(template["outputs"]))
+        with tempfile.TemporaryDirectory(dir=main.parent) as directory:
+            params = Path(directory) / "test.bicepparam"
+            for profile, valid in [
+                ("kind: 'billing'", True),
+                ("kind: 'benchmark', hours: 2, budgetUsd: 10", True),
+                ("kind: 'benchmark'", False),
+                ("kind: 'benchmark', hours: 25, budgetUsd: 10", False),
+                ("kind: 'benchmark', hours: 2, budgetUsd: 0", False),
+            ]:
+                params.write_text(f"using '../main.bicep'\nparam workload = {{ {profile} }}\n"
+                                  "param startedUtc = '2026-01-01T00:00:00Z'\nparam adminGroup = 'group'\nparam adminId = 'id'\n")
+                result = subprocess.run(["bicep", "build-params", params, "--stdout"],
+                                        capture_output=True, text=True)
+                self.assertEqual(valid, result.returncode == 0, profile + result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
