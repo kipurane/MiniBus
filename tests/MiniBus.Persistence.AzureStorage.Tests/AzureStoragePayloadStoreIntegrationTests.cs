@@ -25,6 +25,48 @@ public sealed class AzureStoragePayloadStoreIntegrationTests :
     }
 
     [AzureStorageFact]
+    public async Task OpenRead_CancelledPartialReadAllowsFreshRetryUntilExplicitDeletion()
+    {
+        var store = await _fixture.CreateStoreAsync(options => options.PayloadRetention = TimeSpan.FromHours(1));
+        // Force another Blob range request beyond the SDK read-ahead buffer.
+        var payload = new byte[8 * 1024 * 1024];
+        "first"u8.CopyTo(payload);
+        payload[^1] = 42;
+        var reference = await store.WriteAsync(new BinaryData(payload));
+        var blob = _fixture.CreateBlobClient(reference);
+        try
+        {
+            using var cancellation = new CancellationTokenSource();
+            var buffer = new byte[payload.Length];
+            var interrupted = await store.OpenReadAsync(reference, cancellation.Token);
+            await using (interrupted)
+            {
+                await interrupted.ReadExactlyAsync(buffer.AsMemory(0, 5), cancellation.Token);
+                Assert.Equal("first", Encoding.UTF8.GetString(buffer, 0, 5));
+                cancellation.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+                    await interrupted.ReadExactlyAsync(buffer.AsMemory(5), cancellation.Token));
+            }
+
+            var retry = await store.OpenReadAsync(reference);
+            await using (retry)
+            {
+                Array.Clear(buffer);
+                await retry.ReadExactlyAsync(buffer);
+                Assert.Equal(payload, buffer);
+            }
+            var properties = await blob.GetPropertiesAsync();
+            Assert.Equal(reference.CreatedUtc.AddHours(1).ToString("O"), properties.Value.Metadata["minibus_expires_utc"]);
+            Assert.Equal(payload, (await store.ReadAsync(reference)).ToArray());
+        }
+        finally
+        {
+            await store.DeleteAsync(reference);
+        }
+        await Assert.ThrowsAsync<MiniBusPayloadNotFoundException>(() => store.OpenReadAsync(reference));
+    }
+
+    [AzureStorageFact]
     public async Task ClaimCheck_StableIdentityAndAliasRoundTripThroughBlobStorage()
     {
         var store = (IMiniBusClaimCheckPayloadStore)await _fixture.CreateStoreAsync();

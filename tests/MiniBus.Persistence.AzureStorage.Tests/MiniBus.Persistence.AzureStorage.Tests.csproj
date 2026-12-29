@@ -21,6 +21,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <Compile Include="../../eng/PayloadBenchmark/StreamingReader.cs" Link="StreamingReader.cs" />
         <ProjectReference Include="../../src/MiniBus.Persistence.AzureStorage/MiniBus.Persistence.AzureStorage.csproj" />
     </ItemGroup>
 
