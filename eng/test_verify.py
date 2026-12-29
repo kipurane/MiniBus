@@ -165,6 +165,14 @@ class VerificationTests(unittest.TestCase):
         ])
         self.assertNotIn(verify.REPORT, self.stage.call_args.args[1])
 
+    def test_desktop_requires_isolation_and_forwards_flag(self):
+        with self.assertRaises(SystemExit):
+            verify.main(["integration", "--verify-desktop"])
+        self.stage.assert_not_called()
+        verify.main(["integration", "--isolated", "--verify-desktop"])
+        self.assertEqual(self.stage.call_args.args[0],
+                         (verify.PYTHON, "eng/run-integration.py", "--isolated", "--verify-desktop"))
+
     def test_browser_blocks_before_pack_when_emulator_management_is_missing(self):
         with patch("verify_browser.socket.create_connection", side_effect=[contextlib.nullcontext(), OSError()]):
             with self.assertRaisesRegex(SystemExit, "5300"):
