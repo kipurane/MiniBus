@@ -14,6 +14,10 @@ To keep sample Functions running, use [isolated verification](../../README.md#is
 
 For shared runs, the Service Bus emulator tests require the [Billing sample stack](../../samples/MiniBus.Samples.Billing.FunctionApp/README.md). Stop the sample Function hosts before running the tests so they do not consume the same messages. The SQL-backed emulator scenario also uses the compose SQL endpoint on `localhost:14333`, applies the packaged schema scripts and drains Billing outbox work. The default emulator endpoint is `localhost:5672`. Set `MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING` for another endpoint or `MINIBUS_SERVICEBUS_EMULATOR_RECEIVE_TIMEOUT_SECONDS` to increase the default 10-second receive wait.
 
+## Generated Billing pipeline
+
+Use a fresh, exclusive loopback Billing emulator and SQL Server for the [steady, burst and recovery cases](../../docs/hosted-delivery.md#verify-the-billing-pipeline-locally). Run `dotnet test tests/MiniBus.AcceptanceTests --filter FullyQualifiedName~GeneratedPipeline` against that stack or use isolated integration for automatic teardown. Each case drops its own SQL schema. Recreate a manually managed disposable stack after testing to remove scheduled seven-day timeouts or interrupted work.
+
 ## Compare single and grouped receives
 
 Use a fresh Billing emulator with the current topology and exclusive access to `batch-test-queue` and its dead-letter queue. Recreate the disposable emulator after an interrupted run. From the repository root with the emulator running, use

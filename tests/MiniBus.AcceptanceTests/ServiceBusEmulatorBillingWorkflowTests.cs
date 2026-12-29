@@ -340,6 +340,28 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests(Xunit.Abstractions.IT
     }
 
     [SqlBackedServiceBusEmulatorFact]
+    public Task GeneratedPipeline_DrainsSteadyLoadOncePerInvoice() => RunPipelineAsync(PipelineLoad.Steady);
+
+    [SqlBackedServiceBusEmulatorFact]
+    public Task GeneratedPipeline_DrainsBurstOncePerInvoice() => RunPipelineAsync(PipelineLoad.Burst);
+
+    [SqlBackedServiceBusEmulatorFact]
+    public Task GeneratedPipeline_RecoversFromFaultsWithoutRepeatingEffects() => RunPipelineAsync(PipelineLoad.Fault);
+
+    private static async Task RunPipelineAsync(PipelineLoad load)
+    {
+        await SkipWhenEmulatorIsUnavailableAsync();
+        await SkipWhenSqlServerIsUnavailableAsync();
+        await SkipWhenSampleFunctionHostsAreRunningAsync();
+        var connection = GetConnectionString();
+        Skip.If(!ServiceBusConnectionStringProperties.Parse(connection).Endpoint.IsLoopback,
+            "The pipeline workload requires a disposable local emulator.");
+        await SkipWhenInventoryQueueIsUnavailableAsync(connection);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(110));
+        await BillingPipelineScenario.RunAsync(load, connection, BillingSqlConnection, GetReceiveTimeout(), deadline.Token);
+    }
+
+    [SqlBackedServiceBusEmulatorFact]
     public async Task SqlBackedBillingWorkflow_DrainsOutboxThroughServiceBusEmulator()
     {
         await SkipWhenEmulatorIsUnavailableAsync();

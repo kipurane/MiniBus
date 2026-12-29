@@ -41,3 +41,23 @@ For a cold candidate, let the app scale to zero first. Verify startup and instan
 - Instances count distinct receipt writers using WEBSITE_INSTANCE_ID with machine name fallback. Check overlap separately. Record the deployed [host settings](../eng/HostedDelivery/host.json), overrides, plan size, workers per instance and scale limits. Defaults request eight concurrent calls and no prefetch. The consumer and outbox producer each limit concurrent SQL sessions to two per process. Slot wait sums time acquiring these application pool slots. Open time includes SqlClient pool acquisition and login, plus session creation on the producer. Internal SqlClient pool waits cannot be isolated from these totals. Transaction time sums consumer transaction work including saga retries. Producer transaction time covers outbox reservation through commit. All durations use milliseconds.
 - Capture CPU and allocation profiles on both processes in separate matched runs. Inspect JSON serialization, header copies, Blob container checks and, on the application endpoint using MiniBusProcessor, handler reflection. Save profiles beside configuration and billing evidence before proposing optimizations. Keep local observations separate.
 - On error stop offering traffic. The driver cannot recall accepted sends. Inspect pending rows, active and dead-letter counts and logs, including a possible completion before receipt failure. Discard contaminated runs. Stop the app, export sanitized evidence, then delete only the disposable group including blobs, database, broker and compute. Verify deletion and final charges. The tool never provisions or removes Azure resources.
+
+## Verify the Billing pipeline locally
+
+Run `ACCEPT_EULA=Y ./eng/test-integration.sh --isolated` after accepting the SQL Server and Service Bus emulator terms. The runner requires all three [pipeline tests](../tests/MiniBus.AcceptanceTests/BillingPipelineScenario.cs) and removes the disposable stack. The tests invoke generated queue and subscription methods in process with real broker settlement, Billing registration, SQL and the sample dispatcher timer. The sample apps themselves use handwritten triggers.
+
+Each case matches the direct, one-worker, unique-key, 1024-byte ASCII field, single-command, zero-delay, inline baseline. The steady case targets one offer every 20 ms. Burst and fault offer without pacing. Consumption starts after offering, and the test invokes the timer explicitly. These are correctness checks. The host scheduler, trigger binding, scale and end-to-end latency still need a deployed run.
+
+| Evidence per run | Steady or burst | Fault |
+| --- | ---: | ---: |
+| Completed commands | 100 | 101 |
+| Handler attempts | 100 | 101 |
+| Completed events and persisted sagas | 100 each | 100 each |
+| Receipt, reservation and scheduled timeout | 100 each | 100 each |
+| Pending operations before and after each timer invocation | 300 → 0, 100 → 0 | 300 → 0, 100 → 0 |
+
+Fault reuses the benchmark's pre-send error at index 0 and lost acknowledgement at index 1. Each retries after one second. The first invoice also fails once after the handler stages its work. The processor retries immediately. The duplicate of the second invoice must complete without another handler attempt.
+
+### Outstanding Azure comparison
+
+After approval of the [isolated deployment and cost controls](../infra/README.md), collect the direct and durable baseline first. For the pipeline run, deploy generated bindings in place of the handwritten Billing triggers and enable one timer owner. Keep the same region, plan, limits, warm-up, offered load and SQL tier. Match producer paths separately. Record the revision, effective settings, timestamps, retry attempts, completed IDs, effects by invoice, pending rows, time from last offer to drain, costs and cleanup for each pair. Match sender faults first and label the extra handler failure and timer interruption separately. Report command settlement latency separately from downstream completion because Billing fans out and schedules future work. Discard runs with missing evidence or competing consumers. Follow the cleanup steps above.
