@@ -53,12 +53,18 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests(Xunit.Abstractions.IT
     }
 
     [ServiceBusEmulatorFact]
-    public async Task SessionRecovery_ReplaysToActiveOwnerWithBrokerKeyAndOriginalInboxIdentity()
+    public Task SessionRecovery_ReplaysToActiveOwnerWithBrokerKeyAndOriginalInboxIdentity() =>
+        VerifySessionRecoveryAsync(new("session-test-queue"));
+
+    [ServiceBusEmulatorFact]
+    public Task SessionRecovery_ReplaysSubscriptionToDedicatedQueueWhileSourceSessionIsHeld() =>
+        VerifySessionRecoveryAsync(new("orders", "session-test-events", "session-retry-queue"));
+
+    private static async Task VerifySessionRecoveryAsync(DeadLetterRoute route)
     {
         await SkipWhenEmulatorIsUnavailableAsync();
         await SkipWhenSampleFunctionHostsAreRunningAsync();
 
-        const string queue = "session-test-queue";
         var connection = GetConnectionString();
         var endpoint = ServiceBusConnectionStringProperties.Parse(connection).Endpoint;
         Skip.If(!endpoint.IsLoopback, "Session recovery requires a local emulator with a management port.");
@@ -70,18 +76,20 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests(Xunit.Abstractions.IT
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var token = deadline.Token;
         await using var client = new ServiceBusClient(connection);
-        await using var sender = client.CreateSender(queue);
+        await using var sender = client.CreateSender(route.Topic ?? route.Entity);
         var journal = Directory.CreateTempSubdirectory();
         try
         {
             await using var recovery = AzureServiceBusDeadLetterRecovery.ForLocalEmulator(
-                amqp, management, new(queue), journal.FullName, () => "acceptance");
+                amqp, management, route, journal.FullName, () => "acceptance");
             // Never confirm a delivery left by another run.
             Assert.Null(await recovery.PreviewAsync(token));
             var message = new ServiceBusMessage("order") { SessionId = key, MessageId = original };
             message.ApplicationProperties[MiniBusHeaderNames.SessionId] = "stale";
             await sender.SendMessageAsync(message, token);
-            await using var owner = await client.AcceptSessionAsync(queue, key, cancellationToken: token);
+            await using var owner = route.Topic is null
+                ? await client.AcceptSessionAsync(route.Entity, key, cancellationToken: token)
+                : await client.AcceptSessionAsync(route.Topic, route.Entity, key, cancellationToken: token);
             var first = await owner.ReceiveMessageAsync(GetReceiveTimeout(), token);
             Assert.NotNull(first);
             Assert.Equal(original, first.MessageId);
@@ -92,14 +100,19 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests(Xunit.Abstractions.IT
             Assert.Equal(first.SequenceNumber, preview.SequenceNumber);
             await recovery.ResubmitAsync(preview, "session replay test", true, token);
 
-            var replay = await owner.ReceiveMessageAsync(GetReceiveTimeout(), token);
+            // Keep the subscription session locked while receiving the same key on the retry queue.
+            await using var retry = route.RetryQueue is null
+                ? null
+                : await client.AcceptSessionAsync(route.RetryQueue, key, cancellationToken: token);
+            var destination = retry ?? owner;
+            var replay = await destination.ReceiveMessageAsync(GetReceiveTimeout(), token);
             Assert.NotNull(replay);
             Assert.Equal(key, replay.SessionId);
             Assert.Equal(key, replay.ApplicationProperties[MiniBusHeaderNames.SessionId]);
             Assert.Equal(original, replay.ApplicationProperties[MiniBusRecoverabilityHeaderNames.OriginalMessageId]);
             Assert.Equal(preview.RecoveryId, replay.MessageId);
             Assert.Equal("order", replay.Body.ToString());
-            await owner.CompleteMessageAsync(replay, token);
+            await destination.CompleteMessageAsync(replay, token);
             Assert.Null(await recovery.PreviewAsync(token));
         }
         finally
