@@ -122,10 +122,10 @@ public sealed class AzureServiceBusDeadLetterRecovery : IMiniBusDeadLetterRecove
 
         var queue = (await _management.GetQueueAsync(_destination, cancellationToken).ConfigureAwait(false)).Value;
         if (!string.Equals(queue.Name, _destination, StringComparison.OrdinalIgnoreCase)
-            || queue.RequiresSession || !string.IsNullOrEmpty(queue.ForwardTo)
+            || !string.IsNullOrEmpty(queue.ForwardTo)
             || !string.IsNullOrEmpty(queue.ForwardDeadLetteredMessagesTo))
         {
-            throw new InvalidOperationException("Recovery requires a non-forwarding, non-session queue.");
+            throw new InvalidOperationException("Recovery requires a non-forwarding queue.");
         }
 
         await using var receiver = OpenReceiver();
@@ -133,6 +133,11 @@ public sealed class AzureServiceBusDeadLetterRecovery : IMiniBusDeadLetterRecove
         if (message is null || preview.ExpiresAt <= _clock.GetUtcNow() || Describe(message, preview.ExpiresAt) != preview)
         {
             throw new InvalidOperationException("Delivery changed or unavailable. Preview again.");
+        }
+
+        if (queue.RequiresSession && !MiniBusHeaderNames.IsValidSessionId(message.SessionId))
+        {
+            throw new InvalidOperationException("The destination requires a valid broker session ID.");
         }
 
         var replay = CreateReplay(message, preview.RecoveryId);

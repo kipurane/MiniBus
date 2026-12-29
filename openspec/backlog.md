@@ -17,7 +17,7 @@ Work through these items in order. The [Azure scaling roadmap](#azure-scaling-ro
 
 #### P1 — Recover messages and upgrade safely
 
-- [ ] **5. Recover dead letters for session-enabled queues** (`recover-session-dead-letters`). Extend [single-message recovery](#production-tooling) to session-required destinations. Preserve the broker session key and inbox identity, reject missing or invalid keys and explain replay ordering limits. Test concurrent consumers, lock loss and interrupted recovery without repeating acknowledged sends.
+- [x] **5. Recover dead letters for session-enabled queues** [Verification](changes/recover-session-dead-letters/tasks.md#verification) (`recover-session-dead-letters`). Extend [single-message recovery](#production-tooling) to session-required destinations. Preserve the broker session key and inbox identity, reject missing or invalid keys and explain replay ordering limits. Test concurrent consumers, lock loss and interrupted recovery without repeating acknowledged sends.
 - [ ] **6. Verify rolling upgrades and rollback** (`verify-rolling-upgrades`). Run old and new workers together across contract and SQL schema changes. Process pending outbox rows and resume persisted sagas through upgrade and rollback. Verify business effects and duplicate suppression. Document safe deployment order and changes that prevent rollback.
 
 The [architecture review](../docs/architecture-review.md) records the findings behind earlier reliability and tooling priorities. Keep [deferred features](#deferred-feature-backlog) separate from the active plan.

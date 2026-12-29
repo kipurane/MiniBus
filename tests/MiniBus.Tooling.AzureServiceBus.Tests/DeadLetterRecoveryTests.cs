@@ -132,6 +132,85 @@ public sealed class DeadLetterRecoveryTests : IDisposable
     }
 
     [Theory]
+    [InlineData(null, null, "billing")]
+    [InlineData("orders", "billing-retry", "billing-retry")]
+    public async Task Resubmit_SessionDestinationPreservesBrokerKeyAndInboxIdentity(
+        string? topic, string? retry, string destination)
+    {
+        _management.RequiresSession = true;
+        var key = new string('A', 128);
+        _client.Receiver.Message = Delivery("original", "logical", "broker", key, staleSession: true);
+        var action = Action(topic, retry);
+        var preview = (await action.PreviewAsync())!;
+        await action.ResubmitAsync(preview, "repair", true);
+
+        Assert.Equal(destination, _client.Target);
+        var sent = Assert.Single(_client.Sender.Messages);
+        Assert.Equal(key, sent.SessionId);
+        Assert.Equal(key, sent.ApplicationProperties[MiniBusHeaderNames.SessionId]);
+        Assert.Equal("original", sent.ApplicationProperties[MiniBusRecoverabilityHeaderNames.OriginalMessageId]);
+        Assert.Equal(preview.RecoveryId, sent.MessageId);
+        Assert.Equal(1, _client.Receiver.Completed);
+        Assert.DoesNotContain(key, Audit());
+    }
+
+    [Fact]
+    public async Task Resubmit_SessionDestinationRejectsInvalidLockedKeyDespiteApplicationKey()
+    {
+        _management.RequiresSession = true;
+        foreach (var key in new[] { null, " ", new string('a', 129) })
+        {
+            _client.Receiver.Message = Delivery(sessionId: key, staleSession: true);
+            var action = Action();
+            var preview = (await action.PreviewAsync())!;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => action.ResubmitAsync(preview, "repair", true));
+            Assert.Empty(_directory.GetFiles());
+            Assert.Empty(_client.Sender.Messages);
+            Assert.Equal(0, _client.Receiver.Completed);
+        }
+    }
+
+    [Fact]
+    public async Task Resubmit_CompetingSessionRecoveryAfterLockLossOnlyRetriesSettlement()
+    {
+        _management.RequiresSession = true;
+        _client.Receiver.Message = Delivery(sessionId: "order-A");
+        var first = Action();
+        var second = Action();
+        var preview = (await first.PreviewAsync())!;
+        var competing = (await second.PreviewAsync())!;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _client.Sender.Acknowledgement = gate.Task;
+        _client.Receiver.LockLost = true;
+        var pending = first.ResubmitAsync(preview, "repair", true);
+        try
+        {
+            Assert.Single(_client.Sender.Messages);
+            await Assert.ThrowsAsync<IOException>(() => second.ResubmitAsync(competing, "race", true));
+            Assert.Single(_client.Sender.Messages);
+            Assert.Equal(0, _client.Receiver.Completed);
+        }
+        finally
+        {
+            gate.SetResult();
+        }
+
+        var error = await Assert.ThrowsAsync<ServiceBusException>(() => pending);
+        Assert.Equal(ServiceBusFailureReason.MessageLockLost, error.Reason);
+        Assert.Equal(DeadLetterRecoveryStatus.CompletionUnknown, await Reader().GetStatusAsync(preview.RecoveryId));
+        Assert.Single(_client.Sender.Messages);
+        Assert.Equal(0, _client.Receiver.Completed);
+
+        _client.Receiver.LockLost = false;
+        _client.Receiver.Message = Delivery(sessionId: "order-A");
+        var restarted = Action();
+        await restarted.ResubmitAsync((await restarted.PreviewAsync())!, "resume", true);
+        Assert.Single(_client.Sender.Messages);
+        Assert.Equal(1, _client.Receiver.Completed);
+        Assert.Equal(DeadLetterRecoveryStatus.Completed, await Reader().GetStatusAsync(preview.RecoveryId));
+    }
+
+    [Theory]
     [InlineData("original", "logical", "broker", "original")]
     [InlineData(null, "logical", "broker", "logical")]
     [InlineData(" ", "logical", "broker", "logical")]
@@ -220,10 +299,14 @@ public sealed class DeadLetterRecoveryTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Resubmit_AfterPartialFailureNeverResendsAcrossRestart(bool sendUnknown)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task Resubmit_AfterPartialFailureNeverResendsAcrossRestart(bool sendUnknown, bool requiresSession)
     {
+        _management.RequiresSession = requiresSession;
+        if (requiresSession) _client.Receiver.Message = Delivery(sessionId: "order-A");
         var action = Action();
         var preview = (await action.PreviewAsync())!;
         _client.Sender.Fail = sendUnknown;
@@ -313,11 +396,12 @@ public sealed class DeadLetterRecoveryTests : IDisposable
 
     private sealed class Management : ServiceBusAdministrationClient
     {
+        public bool RequiresSession { get; set; }
         public string? DeadLetterForward { get; set; }
         public string? Forward { get; set; }
         public override Task<Response<QueueProperties>> GetQueueAsync(string name, CancellationToken cancellationToken = default)
             => Task.FromResult(Response.FromValue(ServiceBusModelFactory.QueueProperties(name,
-                lockDuration: TimeSpan.FromSeconds(30), maxSizeInMegabytes: 1024,
+                requiresSession: RequiresSession, lockDuration: TimeSpan.FromSeconds(30), maxSizeInMegabytes: 1024,
                 defaultMessageTimeToLive: TimeSpan.FromDays(1), autoDeleteOnIdle: TimeSpan.FromHours(1),
                 duplicateDetectionHistoryTimeWindow: TimeSpan.FromMinutes(10), maxDeliveryCount: 10,
                 userMetadata: "", forwardTo: Forward, forwardDeadLetteredMessagesTo: DeadLetterForward), null!));
@@ -352,6 +436,7 @@ public sealed class DeadLetterRecoveryTests : IDisposable
     private sealed class Receiver : ServiceBusReceiver
     {
         public ServiceBusReceivedMessage Message { get; set; } = Delivery();
+        public bool LockLost { get; set; }
         public int Receives { get; private set; }
         public int Completed { get; private set; }
         public bool Fail { get; set; }
@@ -369,6 +454,7 @@ public sealed class DeadLetterRecoveryTests : IDisposable
         public override Task CompleteMessageAsync(ServiceBusReceivedMessage message, CancellationToken cancellationToken = default)
         {
             if (Fail) throw new TimeoutException();
+            if (LockLost) throw new ServiceBusException("expired", ServiceBusFailureReason.MessageLockLost);
             Completed++;
             return Task.CompletedTask;
         }
@@ -379,6 +465,7 @@ public sealed class DeadLetterRecoveryTests : IDisposable
     private sealed class Sender : ServiceBusSender
     {
         public bool Fail { get; set; }
+        public Task Acknowledgement { get; set; } = Task.CompletedTask;
         public bool FailDisposal { get; set; }
         public List<ServiceBusMessage> Messages { get; } = [];
 
@@ -386,7 +473,7 @@ public sealed class DeadLetterRecoveryTests : IDisposable
         {
             Messages.Add(message);
             if (Fail) throw new TimeoutException();
-            return Task.CompletedTask;
+            return Acknowledgement;
         }
 
         public override ValueTask DisposeAsync() =>
