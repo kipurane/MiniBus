@@ -109,9 +109,10 @@ def quick_checks(env, part=None, check_emulator_skips=False, target=None):
             run("Build client", NPM, "run", "build", cwd=CLIENT)
 
 
-def run_stage(command, env):
+def run_stage(command, env, *, log=None):
     # Wait for the runner's cleanup even when only the wrapper receives SIGTERM.
-    with subprocess.Popen(command, cwd=ROOT, env=env) as child:
+    with subprocess.Popen(command, cwd=ROOT, env=env, stdout=log,
+                          stderr=subprocess.STDOUT if log is not None else None) as child:
         terminated = False
 
         def terminate(*_):

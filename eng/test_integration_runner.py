@@ -226,6 +226,7 @@ class IsolatedRunnerTests(unittest.TestCase):
                 self.assertEqual(env["MINIBUS_ISOLATED_SQL"], env["MINIBUS_SQLSERVER_TEST_CONNECTION_STRING"])
                 self.assertIn("127.0.0.1,31433", env["MINIBUS_ISOLATED_SQL"])
                 self.assertIn("localhost:35672", env["MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING"])
+                self.assertEqual(env["MINIBUS_PORT_5300"], "35300")
                 for port in (40000, 40001, 40002):
                     self.assertIn(f":{port}/", env["MINIBUS_AZURE_STORAGE_TEST_CONNECTION_STRING"])
             up, down = run.call_args_list
@@ -541,7 +542,7 @@ with runner["evidence"].run("integration"):
             self.assertEqual(commands[1][:5], ["docker", "compose", "-f", runner["COMPOSE"], "up"])
             self.assertIn("{{.State.StartedAt}}", commands[3])
             self.assertEqual(commands[4], ["docker", "logs", "--since", started, runner["EMULATOR"]])
-            self.assertEqual([call.args[0][1] for call in connect.call_args_list], [5672, 14333, 10000])
+            self.assertEqual([call.args[0][1] for call in connect.call_args_list], [5672, 5300, 14333, 10000])
 
     @unittest.skipIf(os.name == "nt", "Unix wrapper")
     def test_docker_unavailable_fails_before_compose_or_tests(self):

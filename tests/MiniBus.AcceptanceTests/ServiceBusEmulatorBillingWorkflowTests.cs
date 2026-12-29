@@ -17,6 +17,7 @@ using MiniBus.Samples.Contracts.Inventory;
 using MiniBus.Samples.Billing.FunctionApp;
 using MiniBus.Samples.Inventory.FunctionApp;
 using MiniBus.Samples.Inventory.FunctionApp.Handlers;
+using MiniBus.Tooling.AzureServiceBus;
 using MiniBusHeaderNames = MiniBus.Core.Headers.MiniBusHeaderNames;
 
 namespace MiniBus.AcceptanceTests;
@@ -49,6 +50,62 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests(Xunit.Abstractions.IT
         await SkipWhenEmulatorIsUnavailableAsync();
         await using var client = new ServiceBusClient(GetConnectionString());
         await BatchReceiveScenario.CompareAsync(client, GetReceiveTimeout(), output);
+    }
+
+    [ServiceBusEmulatorFact]
+    public async Task SessionRecovery_ReplaysToActiveOwnerWithBrokerKeyAndOriginalInboxIdentity()
+    {
+        await SkipWhenEmulatorIsUnavailableAsync();
+        await SkipWhenSampleFunctionHostsAreRunningAsync();
+
+        const string queue = "session-test-queue";
+        var connection = GetConnectionString();
+        var endpoint = ServiceBusConnectionStringProperties.Parse(connection).Endpoint;
+        Skip.If(!endpoint.IsLoopback, "Session recovery requires a local emulator with a management port.");
+        var amqp = endpoint.Port > 0 ? endpoint.Port : 5672;
+        var management = int.Parse(Environment.GetEnvironmentVariable("MINIBUS_PORT_5300")
+            ?? (amqp == 5672 ? "5300" : throw new InvalidOperationException("Set MINIBUS_PORT_5300 for this emulator.")));
+        var key = Guid.NewGuid().ToString("N");
+        var original = Guid.NewGuid().ToString("N");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var token = deadline.Token;
+        await using var client = new ServiceBusClient(connection);
+        await using var sender = client.CreateSender(queue);
+        var journal = Directory.CreateTempSubdirectory();
+        try
+        {
+            await using var recovery = AzureServiceBusDeadLetterRecovery.ForLocalEmulator(
+                amqp, management, new(queue), journal.FullName, () => "acceptance");
+            // Never confirm a delivery left by another run.
+            Assert.Null(await recovery.PreviewAsync(token));
+            var message = new ServiceBusMessage("order") { SessionId = key, MessageId = original };
+            message.ApplicationProperties[MiniBusHeaderNames.SessionId] = "stale";
+            await sender.SendMessageAsync(message, token);
+            await using var owner = await client.AcceptSessionAsync(queue, key, cancellationToken: token);
+            var first = await owner.ReceiveMessageAsync(GetReceiveTimeout(), token);
+            Assert.NotNull(first);
+            Assert.Equal(original, first.MessageId);
+            await owner.DeadLetterMessageAsync(first, cancellationToken: token);
+
+            var preview = await recovery.PreviewAsync(token);
+            Assert.NotNull(preview);
+            Assert.Equal(first.SequenceNumber, preview.SequenceNumber);
+            await recovery.ResubmitAsync(preview, "session replay test", true, token);
+
+            var replay = await owner.ReceiveMessageAsync(GetReceiveTimeout(), token);
+            Assert.NotNull(replay);
+            Assert.Equal(key, replay.SessionId);
+            Assert.Equal(key, replay.ApplicationProperties[MiniBusHeaderNames.SessionId]);
+            Assert.Equal(original, replay.ApplicationProperties[MiniBusRecoverabilityHeaderNames.OriginalMessageId]);
+            Assert.Equal(preview.RecoveryId, replay.MessageId);
+            Assert.Equal("order", replay.Body.ToString());
+            await owner.CompleteMessageAsync(replay, token);
+            Assert.Null(await recovery.PreviewAsync(token));
+        }
+        finally
+        {
+            journal.Delete(recursive: true);
+        }
     }
 
     [ServiceBusEmulatorFact]

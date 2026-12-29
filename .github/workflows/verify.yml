@@ -26,7 +26,14 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      - name: Install Bicep for deployment template checks
+        run: |
+          az bicep install --version v0.50.24
+          echo "${AZURE_CONFIG_DIR:-$HOME/.azure}/bin" >> "$GITHUB_PATH"
+
       - run: python3 eng/verify.py quick solution --check-emulator-skips
+        env:
+          MINIBUS_REQUIRE_BICEP: "1"
 
   windows:
     name: Build and test on Windows

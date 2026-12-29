@@ -64,7 +64,7 @@ def ready():
     if not running() or not topology_ready(EMULATOR, container_output):
         return False
     try:
-        for port in (5672, 14333, 10000):
+        for port in (5672, 5300, 14333, 10000):
             with socket.create_connection(("localhost", port), timeout=1):
                 pass
     except OSError:
@@ -393,6 +393,7 @@ def isolated_settings(ports, password):
         "MINIBUS_ISOLATED_SQL": sql,
         "MINIBUS_SQLSERVER_TEST_CONNECTION_STRING": sql,
         "MINIBUS_AZURE_STORAGE_TEST_CONNECTION_STRING": storage,
+        "MINIBUS_PORT_5300": str(ports[5300]),
         "MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING": (
             f"Endpoint=sb://localhost:{ports[5672]};SharedAccessKeyName=RootManageSharedAccessKey;"
             "SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;"),

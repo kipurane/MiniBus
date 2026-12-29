@@ -262,6 +262,16 @@ Full requires all stage prerequisites, including the container runtime, Function
 
 Set `MINIBUS_VERIFICATION_REPORT` to collect [verification reports](#verification-reports) for any mode, including quick. Full and combined audit produce a consolidated summary.
 
+To keep a local log, prefix a command with `python3 eng/run_logged.py <new-log-file>`. The wrapper runs from the repository root, captures both output streams, prints the last 20 lines and returns the command’s exit status. Use a fresh private path outside source control. Logs can contain sensitive output. This POSIX shell example stops after a failed quick check.
+
+```bash
+logs=$(mktemp -d)
+python3 eng/run_logged.py "$logs/quick.log" python3 eng/verify.py quick &&
+  python3 eng/run_logged.py "$logs/release.log" python3 eng/verify.py release
+```
+
+Ripgrep searches the tooling client sources by default. To inspect its generated bundle explicitly, use `rg --no-ignore 'pattern' src/MiniBus.Tooling.Web/wwwroot`.
+
 ### Pull request checks
 
 The [verification workflow](.github/workflows/verify.yml) runs four independent jobs on pull requests, merge groups, pushes to `main` and manual dispatch. No job needs service credentials, a container runtime or license acceptance.
@@ -273,6 +283,8 @@ The filter excludes the local service fixtures in [the integration runner](eng/r
 On Windows, use `python eng/verify.py` in PowerShell with the same stage arguments. The Windows job runs `python eng/verify.py quick` with Python 3.12, .NET 10 and Node.js 24. It includes portable runner tests, offline .NET tests and the client build. Unix wrapper and signal fixtures run on Ubuntu. Use `quick dotnet` for the .NET subset.
 
 Windows defaults to Docker with Linux containers. Run `python eng/verify.py preflight` before using services. Prefer `integration --isolated` alongside active consumers. Shared Billing on Windows requires `MSSQL_SA_PASSWORD` in the session because the runner cannot verify POSIX file permissions there. Keep the same password when reusing that stack. License acceptance and the [isolated run prerequisites](#isolated-runs) still apply. Use Ctrl+C to allow teardown to finish. Force-closing the console can leave container resources behind.
+
+The solution checks look for Bicep on PATH, then in the Azure CLI configuration directory under `bin` (defaults to `~/.azure/bin`). Install with `az bicep install`. Missing Bicep skips template compilation locally. Set `MINIBUS_REQUIRE_BICEP=1` to fail instead, as the Ubuntu solution job does.
 
 On its clean Ubuntu worker, CI adds `--check-emulator-skips` after `quick solution`. This [offline check](tests/MiniBus.AcceptanceTests/README.md#running-without-the-emulator) requires port 5672 to be unavailable.
 
@@ -407,7 +419,7 @@ From the repository root, if you accept the Service Bus emulator and SQL Server 
 ACCEPT_EULA=Y ./eng/test-integration.sh
 ```
 
-The command checks the Podman API and starts the Billing Compose stack if needed. It waits for the current emulator startup to load the topology and for local ports 5672, 14333 and 10000 to respond. Set `MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS` to change the 180-second readiness timeout.
+The command checks the Podman API and starts the Billing Compose stack if needed. It waits for the current emulator startup to load the topology and for local ports 5672, 5300, 14333 and 10000 to respond. Set `MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS` to change the 180-second readiness timeout.
 
 It runs the emulator and SQL-backed acceptance tests, SQL persistence, SQL tooling and Azure Storage integration fixtures in sequence. It uses local Testcontainers for the standalone SQL and Azurite fixtures and ignores external test connection strings. Missing reports, missing cases, skips and failures all fail the command. Live Azure tests stay off.
 
