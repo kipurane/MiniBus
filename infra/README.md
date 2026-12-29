@@ -14,8 +14,11 @@ az account set --subscription "$SUB"
 profile='{"kind":"billing"}'
 # For a separate disposable run instead, supply approved values, for example
 # profile='{"kind":"benchmark","budgetUsd":10,"hours":2}'
+# Save this timestamp with the run record. Restore it in a new shell before retrying.
+: "${STARTED_UTC:=$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+printf 'Original start UTC %s\n' "$STARTED_UTC"
 az group create -n "$RG" -l "$REGION" -o none
-params=("adminGroup=$ADMIN" "adminId=$ADMIN_ID" "workload=$profile")
+params=("startedUtc=$STARTED_UTC" "adminGroup=$ADMIN" "adminId=$ADMIN_ID" "workload=$profile")
 az deployment group what-if -g "$RG" -f infra/main.bicep -p "${params[@]}" --result-format ResourceIdOnly
 ```
 
@@ -63,11 +66,11 @@ GRANT SELECT ON dbo.BenchmarkReceipts TO [<driver>];
 
 ## Publish and check
 
-Wait for RBAC propagation. From each project directory run `func azure functionapp publish <app-name> --dotnet-isolated`. Publish [Billing](../samples/MiniBus.Samples.Billing.FunctionApp) to worker and [its timer](../samples/MiniBus.Samples.Billing.OutboxDispatcher.FunctionApp) to dispatcher. Both use BillingSqlEnabled and the same managed identity BillingSql connection. Leave ServiceBus unset so ServiceBus__fullyQualifiedNamespace selects managed identity. The worker receives billing-queue and domain-events/billing and can schedule retries to billing-queue. The timer drains every ten seconds and sends to the topic and four queues. Receipt, inventory and timeout destinations retain messages for separate consumers. The private minibus-payloads container is reserved for claim-check, with worker Blob Data Contributor access. Billing does not enable offloading by default.
+Wait for RBAC propagation. From each project directory run `func azure functionapp publish <app-name> --dotnet-isolated`. Publish [Billing](../samples/MiniBus.Samples.Billing.FunctionApp) to worker and [its timer](../samples/MiniBus.Samples.Billing.OutboxDispatcher.FunctionApp) to dispatcher. Both use BillingSqlEnabled and the same managed identity BillingSql connection. Leave ServiceBus unset so ServiceBus__fullyQualifiedNamespace selects managed identity. For [accurate trigger scaling](https://learn.microsoft.com/azure/azure-functions/functions-bindings-service-bus-trigger), the worker has Service Bus Data Owner only on its two trigger entities. This includes management rights. The worker receives billing-queue and domain-events/billing and can schedule retries to billing-queue. The timer drains every ten seconds and sends to the topic and four queues. Receipt, inventory and timeout destinations retain messages for separate consumers. The private minibus-payloads container is reserved for claim-check, with worker Blob Data Contributor access. Billing does not enable offloading by default.
 
 Follow the [doctor settings](../src/MiniBus.Tooling.Cli/README.md#deployment-doctor) with separate operator credentials in the environment. Export the actual retry and retention policy, one Billing dispatcher, queues billing-queue, billing-timeouts, billing-receipts and inventory-queue, and subscription domain-events/billing with `"sqlRules":{"$Default":"sys.Label = 'billing.invoice-created'"}`. Keep claim-check off in the export until enabled. Use a short-lived namespace Manage policy for inspection only, then revoke it. Run `minibus doctor --format json --schema MiniBus`. Resolve failures (1) and incomplete evidence (2). Verify container access separately with the worker identity. Send one controlled CreateInvoice with a queue Send credential. Check Application Insights for both triggers, retry errors and timer progress, confirm SQL dispatch and refresh processing evidence within five minutes. Require exit 0 before opening normal traffic.
 
-For the benchmark publish only [HostedDelivery](../eng/HostedDelivery) to receiver. The app resolves the queue Listen policy and isolated host storage key inside ARM because the benchmark parses connection strings. Protect app settings and disable debug logging of deployment requests. Supply the separate queue Send connection to the driver via protected BenchmarkBus, plus BenchmarkSql with Entra driver authentication, BenchmarkQueue=minibus-benchmark and BenchmarkConsent=isolated. Run the [Flex cases](../docs/hosted-delivery.md) within the recorded limits. Check receipts and instance counts.
+For the benchmark publish only [HostedDelivery](../eng/HostedDelivery) to receiver. The app resolves the dedicated namespace Receiver policy (Manage, Listen and Send for trigger scaling) and isolated host storage key inside ARM because the benchmark parses connection strings. Protect app settings and disable debug logging of deployment requests. Supply the separate queue Send connection to the driver via protected BenchmarkBus, plus BenchmarkSql with Entra driver authentication, BenchmarkQueue=minibus-benchmark and BenchmarkConsent=isolated. Run the [Flex cases](../docs/hosted-delivery.md) within the recorded limits. Check receipts and instance counts.
 
 ## Remove only owned resources
 

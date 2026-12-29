@@ -11,8 +11,8 @@ param dispatcher bool = false
 resource store 'Microsoft.Storage/storageAccounts@2023-05-01' existing = {
   name: storage
 }
-resource listen 'Microsoft.ServiceBus/namespaces/queues/authorizationRules@2024-01-01' existing = {
-  name: '${bus}/minibus-benchmark/Listen'
+resource receiver 'Microsoft.ServiceBus/namespaces/authorizationRules@2024-01-01' existing = {
+  name: '${bus}/Receiver'
 }
 
 resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
@@ -27,7 +27,7 @@ var settings = benchmark ? [
   { name: 'BenchmarkConsent', value: 'isolated' }
   { name: 'BenchmarkQueue', value: 'minibus-benchmark' }
   { name: 'BenchmarkSql', value: sql }
-  { name: 'BenchmarkBus', value: listen.listKeys().primaryConnectionString }
+  { name: 'BenchmarkBus', value: receiver.listKeys().primaryConnectionString }
   { name: 'AzureWebJobsStorage', value: 'DefaultEndpointsProtocol=https;AccountName=${storage};AccountKey=${store.listKeys().keys[0].value};EndpointSuffix=${environment().suffixes.storage}' }
 ] : [
   { name: 'AzureWebJobsStorage__accountName', value: storage }

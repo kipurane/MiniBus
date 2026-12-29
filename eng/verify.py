@@ -96,6 +96,7 @@ def quick_checks(env, part=None, check_emulator_skips=False, target=None):
             if part != "dotnet":
                 for suite in ("integration_runner", "verify_aspire", "verification_report", "verify"):
                     run(suite, PYTHON, f"eng/test_{suite}.py")
+                run("Azure stack", PYTHON, "infra/test_stack.py")
                 if check_emulator_skips:
                     run("Emulator skips", PYTHON, "eng/test_emulator_skips.py")
             selection = run("Selection", PYTHON, "eng/run-integration.py", "--offline-filter", capture=True).strip()

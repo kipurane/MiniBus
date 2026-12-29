@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -71,6 +72,7 @@ class TemplateTests(unittest.TestCase):
                               ("Sagas", "SELECT, INSERT, UPDATE")]:
             self.assertIn(f"GRANT {rights} ON MiniBus.{table} TO [<prefix>-worker];", instructions)
 
+    @unittest.skipUnless(shutil.which("bicep"), "Bicep CLI missing from PATH, skipping template compilation")
     def test_profiles(self):
         main = Path(__file__).with_name("main.bicep").resolve()
         template = json.loads(subprocess.check_output(["bicep", "build", main, "--stdout"]))
@@ -80,7 +82,7 @@ class TemplateTests(unittest.TestCase):
                       "ServiceBus__fullyQualifiedNamespace", "BillingOutboxDispatchSchedule",
                       "BenchmarkSql", "BenchmarkBus", "minibus-benchmark", "MiniBusBenchmark",
                       "minibus-payloads", "APPLICATIONINSIGHTS_CONNECTION_STRING",
-                      "4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0", "69a216fc-b8fb-44d8-bc22-1f3c2cd27a39"):
+                      "090c5cfd-751d-490a-894a-3ce6f1109419", "69a216fc-b8fb-44d8-bc22-1f3c2cd27a39"):
             self.assertIn(value, compiled, value)
         modules = template["resources"]
         self.assertEqual(template["variables"]["benchmark"], "[equals(parameters('workload').kind, 'benchmark')]")
@@ -99,13 +101,18 @@ class TemplateTests(unittest.TestCase):
                 self.assertEqual(resource["condition"], "[not(parameters('benchmark'))]")
             if resource["type"].endswith("/authorizationRules"):
                 self.assertEqual(resource["condition"], "[parameters('benchmark')]")
+                rights = ["Send"] if "/queues/" in resource["type"] else ["Manage", "Listen", "Send"]
+                self.assertCountEqual(resource["properties"]["rights"], rights)
+        self.assertNotIn("defaultValue", template["parameters"]["startedUtc"])
+        for key in ("dispatcher", "payloadAccount"):
+            expression = modules["permissions"]["properties"]["parameters"][key]
+            self.assertTrue(expression.startswith("[if(variables('benchmark'), createObject('value', ''), "), expression)
         grants = modules["permissions"]["properties"]["template"]["resources"]
         self.assertCountEqual(
             [(grant["properties"]["principalId"], grant["scope"].split("'")[1],
               grant["properties"]["roleDefinitionId"]) for grant in grants],
-            [("[parameters('worker')]", "Microsoft.ServiceBus/namespaces/queues", "[variables('receive')]"),
-             ("[parameters('worker')]", "Microsoft.ServiceBus/namespaces/queues", "[variables('send')]"),
-             ("[parameters('worker')]", "Microsoft.ServiceBus/namespaces/topics/subscriptions", "[variables('receive')]"),
+            [("[parameters('worker')]", "Microsoft.ServiceBus/namespaces/queues", "[variables('triggerOwner')]"),
+             ("[parameters('worker')]", "Microsoft.ServiceBus/namespaces/topics/subscriptions", "[variables('triggerOwner')]"),
              ("[parameters('dispatcher')]", "Microsoft.ServiceBus/namespaces/topics", "[variables('send')]"),
              ("[parameters('dispatcher')]", "Microsoft.ServiceBus/namespaces/queues", "[variables('send')]"),
              ("[parameters('worker')]", "Microsoft.Storage/storageAccounts/blobServices/containers",
@@ -121,7 +128,7 @@ class TemplateTests(unittest.TestCase):
                 ("kind: 'benchmark', hours: 2, budgetUsd: 0", False),
             ]:
                 params.write_text(f"using '../main.bicep'\nparam workload = {{ {profile} }}\n"
-                                  "param adminGroup = 'group'\nparam adminId = 'id'\n")
+                                  "param startedUtc = '2026-01-01T00:00:00Z'\nparam adminGroup = 'group'\nparam adminId = 'id'\n")
                 result = subprocess.run(["bicep", "build-params", params, "--stdout"],
                                         capture_output=True, text=True)
                 self.assertEqual(valid, result.returncode == 0, profile + result.stderr)

@@ -24,11 +24,16 @@ resource queues 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' = [for queue
     requiresDuplicateDetection: false
   }
 }]
-resource policy 'Microsoft.ServiceBus/namespaces/queues/authorizationRules@2024-01-01' = [for right in ['Listen', 'Send']: if (benchmark) {
-  name: '${name}/minibus-benchmark/${right}'
-  properties: { rights: [right] }
+resource receiver 'Microsoft.ServiceBus/namespaces/authorizationRules@2024-01-01' = if (benchmark) {
+  parent: bus
+  name: 'Receiver'
+  properties: { rights: ['Manage', 'Listen', 'Send'] }
+}
+resource driver 'Microsoft.ServiceBus/namespaces/queues/authorizationRules@2024-01-01' = if (benchmark) {
+  name: '${name}/minibus-benchmark/Send'
+  properties: { rights: ['Send'] }
   dependsOn: [queues]
-}]
+}
 
 resource topic 'Microsoft.ServiceBus/namespaces/topics@2024-01-01' = if (!benchmark) {
   parent: bus

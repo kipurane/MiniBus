@@ -14,7 +14,7 @@ param workload profile
 param adminGroup string
 param adminId string
 param location string = resourceGroup().location
-param startedUtc string = utcNow('yyyy-MM-ddTHH:mm:ssZ')
+param startedUtc string
 
 var limitsConfig = union({ hours: 0, budgetUsd: 0 }, workload)
 var benchmark = workload.kind == 'benchmark'
@@ -103,9 +103,9 @@ module permissions 'modules/access.bicep' = if (!benchmark) {
     bus: broker.outputs.namespaceName
     retryQueue: broker.outputs.retryQueue
     queues: broker.outputs.queueNames
-    payloadAccount: payloads!.outputs.account
+    payloadAccount: benchmark ? '' : payloads!.outputs.account
     worker: hosts[0].outputs.principal
-    dispatcher: hosts[1].outputs.principal
+    dispatcher: benchmark ? '' : hosts[1].outputs.principal
   }
 }
 
