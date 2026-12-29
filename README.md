@@ -243,6 +243,15 @@ An alias selects a CLR type. If `quantity` changes from an object to an integer,
 
 SQL saga lookup uses the assembly-qualified data type and correlation ID. Message aliases cannot redirect that lookup. Keep the key stable or pause writers, back up the rows and migrate the type key and JSON together. Check for key collisions, preserve IDs and completion state, then reload with fresh version tokens and verify a follow-up before resuming. Rehearse the reverse migration before deploying if old code must resume those sagas.
 
+#### Rolling upgrades and rollback
+
+1. Back up SQL and verify both revisions against a restored copy. Apply required MiniBus scripts in filename order after checking their migration notes. Check locking and old-worker compatibility separately for each migration. Expand application tables first with nullable columns or compatible defaults. Keep existing columns and explicit insert lists.
+2. Deploy compatible readers and dispatchers, then canary the new writer. Keep endpoint name, message IDs, wire identity and saga keys stable. While revisions overlap, check pending and quarantined rows, settlement failures, duplicate business effects and progress on existing sagas.
+3. If checks fail, stop new writers and wait for in-flight transactions. Inspect pending, scheduled and failed work. If the previous version can consume all of it, restore the previous workers and dispatchers against the expanded database. Verify drain and reconcile invoice effects and saga totals before restoring traffic.
+4. A required field, changed units, a dropped column or a saga field an old writer would erase can prevent rollback. Keep compatible workers available to drain or migrate incompatible state. Defer destructive schema changes until the rollback and replay windows close.
+
+The [rolling upgrade rehearsal](tests/MiniBus.AcceptanceTests/README.md#rolling-upgrades) exercises two application revisions on the same MiniBus runtime. Repeat it with your actual contracts and migrations before rollout.
+
 ### Verification command
 
 From the repository root, run `python3 eng/verify.py quick` for the solution and client checks. Use Python 3.8+, the repository .NET SDK and Node.js 24. Run `python3 eng/verify.py --help` for all modes.

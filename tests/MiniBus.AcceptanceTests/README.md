@@ -14,6 +14,12 @@ To keep sample Functions running, use [isolated verification](../../README.md#is
 
 For shared runs, the Service Bus emulator tests require the [Billing sample stack](../../samples/MiniBus.Samples.Billing.FunctionApp/README.md). Stop the sample Function hosts before running the tests so they do not consume the same messages. The SQL-backed emulator scenario also uses the compose SQL endpoint on `localhost:14333`, applies the packaged schema scripts and drains Billing outbox work. The default emulator endpoint is `localhost:5672`. Set `MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING` for another endpoint or `MINIBUS_SERVICEBUS_EMULATOR_RECEIVE_TIMEOUT_SECONDS` to increase the default 10-second receive wait.
 
+## Rolling upgrades
+
+Run `ACCEPT_EULA=Y python3 eng/verify.py integration --isolated` with the [local prerequisites](../../README.md#run-local-integration-tests). The runner owns the disposable stack. The [scenario](RollingUpgradeScenario.cs) needs exclusive access to an empty `batch-test-queue` and creates a temporary SQL schema.
+
+Two independently configured processors share the current framework, endpoint, wire name and saga data type. V1 records one unit per invoice. After adding a nullable source column, V2 dispatches both pending commands. V1 and V2 each apply two more units. Swapping the deliveries between processors must leave both balances at three. After V2 shuts down, V1 completes another replay of V2’s input without changing either balance. V1 then dispatches and applies the final four units even with V2's extra JSON field. Both original balances must reach seven with no work pending. See the [rollback guide](../../README.md#rolling-upgrades-and-rollback).
+
 ## Generated Billing pipeline
 
 Use a fresh, exclusive loopback Billing emulator and SQL Server for the [steady, burst and recovery cases](../../docs/hosted-delivery.md#verify-the-billing-pipeline-locally). Run `dotnet test tests/MiniBus.AcceptanceTests --filter FullyQualifiedName~GeneratedPipeline` against that stack or use isolated integration for automatic teardown. Each case drops its own SQL schema. Recreate a manually managed disposable stack after testing to remove scheduled seven-day timeouts or interrupted work.

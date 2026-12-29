@@ -340,6 +340,19 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests(Xunit.Abstractions.IT
     }
 
     [SqlBackedServiceBusEmulatorFact]
+    public async Task RollingUpgrade_ResumesInvoicesAcrossMixedWorkersAndRollback()
+    {
+        await SkipWhenEmulatorIsUnavailableAsync();
+        await SkipWhenSqlServerIsUnavailableAsync();
+        await SkipWhenSampleFunctionHostsAreRunningAsync();
+        var connection = GetConnectionString();
+        Skip.If(!ServiceBusConnectionStringProperties.Parse(connection).Endpoint.IsLoopback,
+            "Rolling upgrades require a local emulator.");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(110));
+        await RollingUpgradeScenario.RunAsync(connection, BillingSqlConnection, GetReceiveTimeout(), deadline.Token);
+    }
+
+    [SqlBackedServiceBusEmulatorFact]
     public Task GeneratedPipeline_DrainsSteadyLoadOncePerInvoice() => RunPipelineAsync(PipelineLoad.Steady);
 
     [SqlBackedServiceBusEmulatorFact]
