@@ -265,6 +265,84 @@ class IsolatedRunnerTests(unittest.TestCase):
             self.assertEqual(signal.getsignal(sig), previous)
             self.assertEqual(run.call_args.args[0][-2:], ["down", "--volumes"])
 
+    def test_desktop_rejects_wrong_engine_or_unready_billing_before_start(self):
+        for engine, snapshot in (("windows Docker Desktop", None), ("linux Docker Engine", None),
+                                 ("linux Docker Desktop", None), ("linux Docker Desktop", "a\nb\nc")):
+            with patch.dict(self.main.__globals__, RUNTIME="docker", probe=Mock(side_effect=[engine, snapshot]),
+                            service_ready=lambda *_: False, port_state=lambda _: "free"), patch("subprocess.run") as run:
+                with self.assertRaises(OSError):
+                    self.main(isolated=True, verify_desktop=True)
+                run.assert_not_called()
+
+    def test_desktop_checks_project_resources_and_shared_restarts_after_down(self):
+        engine = "linux Docker Desktop"
+        before = "a 1\nb 2\nc 3"
+        for failure, value in ((None, None), ("container", "stopped"), ("network", "leftover"),
+                               ("volume", "leftover"), ("network", None), ("inspect", "a 1\nb 4\nc 3"),
+                               ("inspect", None)):
+            def desktop_probe(runtime, command, *args):
+                if run.called:
+                    self.assertEqual(run.call_args.args[0][-2:], ["down", "--volumes"])
+                    if command == failure:
+                        return value
+                return {"info": engine, "inspect": before}.get(command, "")
+
+            probe = Mock(side_effect=desktop_probe)
+            with self.subTest(failure=failure, value=value), patch("subprocess.run") as run, \
+                    patch.dict(self.main.__globals__, RUNTIME="docker", probe=probe, service_ready=lambda *_: True,
+                               port_state=lambda _: "listening"):
+                if failure:
+                    with self.assertRaises(OSError), self.stack(True):
+                        pass
+                else:
+                    with self.stack(True):
+                        self.assertEqual(probe.call_count, 2)
+                    project = run.call_args.args[0][3]
+                    label = "label=com.docker.compose.project=" + project
+                    self.assertEqual(probe.call_args_list[2:5], [
+                        call("docker", "container", "ls", "-aq", "--filter", label),
+                        call("docker", "network", "ls", "-q", "--filter", label),
+                        call("docker", "volume", "ls", "-q", "--filter", label)])
+                    self.assertEqual(probe.call_count, 7)
+                self.assertEqual(run.call_args.args[0][-2:], ["down", "--volumes"])
+
+    def test_desktop_rechecks_readiness_and_preserves_primary_failure(self):
+        for primary in (None, ValueError("primary")):
+            down = False
+
+            def docker(command, **kwargs):
+                nonlocal down
+                if command[1] == "compose":
+                    down = command[-2:] == ["down", "--volumes"]
+                    return
+                if command[1] == "info":
+                    output = b"linux Docker Desktop"
+                elif command[1] == "inspect" and ".Id" in command[3]:
+                    output = b"a 1\nb 2\nc 3"
+                elif command[1] == "logs":
+                    self.assertFalse(kwargs.get("text"))
+                    output = (b"\xff" if down else
+                              b"User defined entities created for SB Emulator. Emulator Service is Successfully Up!")
+                else:
+                    output = b""
+                return subprocess.CompletedProcess(command, 0, stdout=output)
+
+            def readiness(name, image, ports, states, output):
+                if name != runner["EMULATOR"]:
+                    return True
+                return "Successfully Up!" in output("logs", name)
+
+            with tempfile.TemporaryDirectory() as directory, patch("subprocess.run", side_effect=docker), \
+                    patch.dict(self.main.__globals__, RUNTIME="docker", test_projects=Mock(side_effect=primary),
+                               port_state=lambda _: "listening", service_ready=readiness):
+                report = Path(directory) / "report.json"
+                expected = ValueError if primary else OSError
+                with self.assertRaisesRegex(expected, "primary" if primary else "unavailable"), \
+                        runner["evidence"].run("integration", target=report):
+                    self.main(isolated=True, verify_desktop=True)
+                self.assertTrue(down)
+                self.assertEqual(json.loads(report.read_text())["cleanup"]["outcome"], "failed")
+
     def test_missing_acceptance_and_timeout_prevent_tests(self):
         with patch("subprocess.run") as run:
             with patch.dict(os.environ, ACCEPT_EULA="N"), self.assertRaisesRegex(SystemExit, "ACCEPT_EULA"):

@@ -30,6 +30,7 @@ def parse_args(argv):
     quick.add_argument("--check-emulator-skips", action="store_true", help="Requires an offline broker")
     integration = modes.add_parser("integration", help="Require SQL, Azurite and emulator tests")
     integration.add_argument("--isolated", action="store_true")
+    integration.add_argument("--verify-desktop", action="store_true", help="Check Docker Desktop isolation alongside shared Billing")
     integration.add_argument("--solution", action="store_true")
     modes.add_parser("aspire", help="Verify the isolated reference workflow")
     modes.add_parser("browser", help="Check packaged Tooling Web with Chrome and the running Billing emulator")
@@ -43,6 +44,8 @@ def parse_args(argv):
     args = parser.parse_args(argv)
     if args.mode == "quick" and args.part in ("client", "dotnet") and args.check_emulator_skips:
         parser.error("--check-emulator-skips requires solution checks")
+    if args.mode == "integration" and args.verify_desktop and not args.isolated:
+        parser.error("--verify-desktop requires --isolated")
     if args.mode == "audit" and args.ecosystem == "npm" and args.expected_rid:
         parser.error("--expected-rid requires NuGet checks")
     return args
@@ -160,6 +163,8 @@ def main(argv=None):
                 quick_checks(env, args.part, args.check_emulator_skips, path)
         elif mode == "integration":
             flags = ["--isolated"] if full or args.isolated else []
+            if not full and args.verify_desktop:
+                flags.append("--verify-desktop")
             if args.solution:
                 flags.append("--solution")
             stage(mode, PYTHON, "eng/run-integration.py", *flags)

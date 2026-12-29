@@ -428,13 +428,44 @@ def run_command(command, env, timeout=None):
             raise subprocess.CalledProcessError(code, command)
 
 
+def desktop_billing():
+    if RUNTIME != "docker" or probe("docker", "info", "--format", "{{.OSType}} {{.OperatingSystem}}") != "linux Docker Desktop":
+        raise OSError("Use Docker Desktop with Linux containers.")
+    snapshot = probe("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", *CONTAINERS)
+    if not snapshot or len(snapshot.splitlines()) != len(CONTAINERS):
+        raise OSError("Start the shared Billing stack before checking isolation.")
+
+    def docker_output(*args):
+        return probe("docker", *args)
+
+    for name, (image, ports) in SERVICES.items():
+        states = {port: port_state(port) for port in ports}
+        if not service_ready(name, image, ports, states, docker_output):
+            raise OSError(f"Shared Billing service unavailable: {name}")
+    return snapshot
+
+
+def verify_desktop_cleanup(project, baseline):
+    label = "label=com.docker.compose.project=" + project
+    for resource, flags in (("container", "-aq"), ("network", "-q"), ("volume", "-q")):
+        remaining = probe("docker", resource, "ls", flags, "--filter", label)
+        if remaining != "":
+            raise OSError(f"Could not confirm removal of project {resource} resources.")
+    if desktop_billing() != baseline:
+        raise OSError("Shared Billing containers changed or restarted.")
+    print("Docker Desktop isolation verified. Shared Billing remained ready without restarts.")
+
+
 @contextmanager
-def isolated_stack():
+def isolated_stack(verify_desktop=False):
     if os.environ.get("ACCEPT_EULA") != "Y":
         raise SystemExit("Isolated startup requires ACCEPT_EULA=Y for SQL Server and the Service Bus emulator.")
     timeout = readiness_timeout()
     if not timeout:
         raise SystemExit("Set MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS to a positive integer.")
+    if verify_desktop:
+        with evidence.stage("Docker Desktop baseline", "blocked", "Check Linux engine and shared Billing"):
+            baseline = desktop_billing()
     project = "minibus-test-" + uuid.uuid4().hex
     ports = allocate_ports()
     password = "Mb1!" + secrets.token_hex(16)
@@ -467,8 +498,10 @@ def isolated_stack():
         try:
             with evidence.teardown():
                 subprocess.run([*compose, "down", "--volumes"], env=env, check=True, timeout=120)
+                if verify_desktop:
+                    verify_desktop_cleanup(project, baseline)
         except (OSError, subprocess.SubprocessError):
-            print(f"Cleanup failed for {project}. Check its containers and networks.", file=sys.stderr)
+            print(f"Cleanup failed for {project}. Check project resources and shared Billing.", file=sys.stderr)
             if not failed:
                 raise
         finally:
@@ -564,7 +597,7 @@ def test_projects(projects, directory, env, solution):
         require_cases(Path("tests") / name, suites, passed)
 
 
-def main(solution=False, isolated=False):
+def main(solution=False, isolated=False, verify_desktop=False):
     for suites in SUITES.values():
         for suite in suites:
             evidence.record(suite, "blocked", "Prerequisites or earlier tests did not complete",
@@ -577,7 +610,7 @@ def main(solution=False, isolated=False):
     with ExitStack() as stack:
         with evidence.stage("Billing", "blocked", "Check runtime, license acceptance and Billing readiness"):
             if isolated:
-                env = stack.enter_context(isolated_stack())
+                env = stack.enter_context(isolated_stack(verify_desktop))
             else:
                 from billing_credentials import local_password
                 os.environ["MSSQL_SA_PASSWORD"] = local_password()
@@ -598,7 +631,10 @@ if __name__ == "__main__":
     mode.add_argument("--preflight", action="store_true", help="Report local prerequisites without starting anything")
     mode.add_argument("--solution", action="store_true", help="Run the full solution after checking local services")
     parser.add_argument("--isolated", action="store_true", help="Use a disposable local stack on free ports")
+    parser.add_argument("--verify-desktop", action="store_true", help="Verify Docker Desktop isolation")
     args = parser.parse_args()
+    if args.verify_desktop and not args.isolated:
+        parser.error("--verify-desktop requires --isolated")
     if args.isolated and (args.preflight or args.offline_filter):
         parser.error("--isolated requires a test run")
     if os.environ.get("MINIBUS_VERIFICATION_REPORT"):
@@ -616,7 +652,7 @@ if __name__ == "__main__":
                 with evidence.stage("Runtime", "blocked", "Check runtime, Compose and required commands"):
                     validate_runtime()
                     configure_local()
-                main(solution=args.solution, isolated=args.isolated)
+                main(solution=args.solution, isolated=args.isolated, verify_desktop=args.verify_desktop)
     except subprocess.CalledProcessError as error:
         raise SystemExit(error.returncode) from None
     except subprocess.TimeoutExpired as error:

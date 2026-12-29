@@ -376,6 +376,25 @@ Add `--solution` to run the full solution serially. The runner allocates six loo
 
 The runner removes its project on success, failure, Ctrl+C or SIGTERM. If cleanup fails or the process is forcibly killed, inspect the printed `minibus-test-…` project name and remove only its containers and networks. See [AppHost port settings](samples/MiniBus.Samples.AppHost/README.md#port-overrides) for manual Aspire launches.
 
+##### Verify Docker Desktop isolation on Windows
+
+Use PowerShell with Docker Desktop set to Linux containers and the shared Billing Compose stack already healthy on its default ports. Leave the existing services running. If you accept the SQL Server and Service Bus emulator terms, run this from the repository root in a fresh PowerShell session.
+
+```powershell
+$env:MINIBUS_CONTAINER_RUNTIME = 'docker'
+$env:ACCEPT_EULA = 'Y'
+python eng/verify.py preflight
+# Continue only if the output says "Isolated integration ready".
+$env:MINIBUS_VERIFICATION_REPORT = Join-Path $env:TEMP "minibus-$([guid]::NewGuid())/report.json"
+git rev-parse HEAD
+docker version
+python eng/verify.py integration --isolated --verify-desktop
+if ($LASTEXITCODE -ne 0) { throw 'Desktop integration failed' }
+Get-Content $env:MINIBUS_VERIFICATION_REPORT
+```
+
+Record Windows and Docker Desktop versions, revision and report. Require a passed Docker Desktop baseline, all five local fixtures passing with zero skips, and passed cleanup. Other tests and live Azure are excluded. The runner checks shared container IDs, start times, ports, health and emulator topology before and after the run. After Compose teardown it checks for remaining project-labelled containers (including stopped ones), networks and volumes. An unavailable probe fails the check. These snapshots cannot detect a transient outage between probes.
+
 For the running reference workflow, use [isolated Aspire verification](samples/MiniBus.Samples.AppHost/README.md#automated-verification). It builds the AppHost, seeds one invoice and checks SQL state and Inventory handling.
 
 #### Shared runs
