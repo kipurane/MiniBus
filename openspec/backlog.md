@@ -14,7 +14,6 @@ Choose the first item in order with actionable work. Check the linked evidence b
 | 2 · Hosted baseline | Local driver and workload checks complete. Measurements blocked. | Isolated Azure benchmark stack, approved USD ceiling and duration, alert and independent cutoff. Record costs and teardown. |
 | 3 · Hosted pipeline | [Local emulator checks](changes/verify-hosted-processing-pipeline/tasks.md#verification) cover generated triggers, processor retries, effects and timer drain. Hosted comparison blocked. | Repeat on an approved isolated deployment and compare with item 2 under matched conditions. |
 | 4 · Hosting guidance | Local configuration checks complete. Production validation blocked. | Measurements from 2 and 3 and an approved isolated deployment for scale and rollback trials. |
-| 6 · Rolling upgrades | **Ready locally** after higher-priority local work. Prepare two worker revisions and a disposable SQL and broker stack. | Verify mixed versions, pending work and rollback against the same persisted state. |
 
 #### P0 — Deploy and validate on Azure
 
@@ -26,7 +25,7 @@ Choose the first item in order with actionable work. Check the linked evidence b
 #### P1 — Recover messages and upgrade safely
 
 - [x] **5. Recover dead letters for session-enabled queues** [Verification](changes/recover-session-dead-letters/tasks.md#verification) (`recover-session-dead-letters`). Extend [single-message recovery](#production-tooling) to session-required destinations. Preserve the broker session key and inbox identity, reject missing or invalid keys and explain replay ordering limits. Test concurrent consumers, lock loss and interrupted recovery without repeating acknowledged sends.
-- [ ] **6. Verify rolling upgrades and rollback** (`verify-rolling-upgrades`). Run old and new workers together across contract and SQL schema changes. Process pending outbox rows and resume persisted sagas through upgrade and rollback. Verify business effects and duplicate suppression. Document safe deployment order and changes that prevent rollback.
+- [x] **6. Verify rolling upgrades and rollback** [Verification](changes/verify-rolling-upgrades/tasks.md#verification) (`verify-rolling-upgrades`). Run old and new workers together across contract and SQL schema changes. Process pending outbox rows and resume persisted sagas through upgrade and rollback. Verify business effects and duplicate suppression. Document safe deployment order and changes that prevent rollback.
 
 The [architecture review](../docs/architecture-review.md) records the findings behind earlier reliability and tooling priorities. Keep [deferred features](#deferred-feature-backlog) separate from the active plan.
 

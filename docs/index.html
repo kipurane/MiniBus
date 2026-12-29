@@ -1493,6 +1493,9 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         depends on the saga data type and correlation ID. Follow the <a href="https://github.com/kipurane/MiniBus/blob/main/README.md#upgrading-a-contract">upgrade guide</a>
         and test old queued messages, pending outbox rows and active saga records with
         <a href="https://github.com/kipurane/MiniBus/blob/main/tests/MiniBus.AcceptanceTests/ContractCompatibilityTests.cs">fixed compatibility examples</a>.</p>
+      <p>Expand application tables before deploying new writers. Keep the expanded schema during code rollback.
+        The <a href="https://github.com/kipurane/MiniBus/blob/main/README.md#rolling-upgrades-and-rollback">rolling upgrade guide</a>
+        covers pending work, mixed workers and changes that can block rollback.</p>
 
       <p>To investigate a missing invoice, <a href="#tooling">check endpoint health and trace the message</a>.</p>
     </details>
