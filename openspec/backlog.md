@@ -4,9 +4,23 @@ See the [project guide](project.md) for architecture and design decisions.
 
 ## Remaining feature backlog
 
-Track active and completed work here as OpenSpec changes are proposed, implemented and archived. Start scaling work with [hosted performance and multi-instance testing](#azure-scaling-roadmap) and the [deferred feature backlog](#deferred-feature-backlog) for longer-term ideas.
+### Production deployment priorities
 
-Build on the [production reliability fixes](#production-reliability) by tackling [production tooling](#production-tooling) in the order below before extending the framework. The [architecture review](../docs/architecture-review.md) records the code paths, local reproductions, comparison with NServiceBus and MassTransit, and measurements behind these TODOs. Unchecked items are proposals for future work.
+Work through these items in order. The [Azure scaling roadmap](#azure-scaling-roadmap) tracks the existing benchmark and hosting guidance tasks. New change IDs are proposals.
+
+#### P0 — Deploy and validate on Azure
+
+- [ ] **1. Provision the full MiniBus stack with Bicep** (`provision-minibus-azure-stack`). Provide reusable Bicep modules and a reference deployment for Azure Functions, Service Bus queues, topics, subscriptions and filters, Azure SQL, and Storage for host state and claim-check payloads. Include managed identities and least-privilege access, application settings, and monitoring. Document environment parameters, SQL schema deployment in script order, validation with `minibus doctor`, and safe cleanup. Keep secrets out of templates and distinguish application-owned resources from shared resources. Support disposable benchmark deployments with explicit cost and time limits. Verify cleanup preserves shared resources.
+- **2. Benchmark hosted delivery** (`benchmark-hosted-delivery`). Complete the [isolated Azure measurements](changes/benchmark-hosted-delivery/tasks.md#verification) to establish a direct and durable delivery baseline.
+- [ ] **3. Verify the hosted processing pipeline** (`verify-hosted-processing-pipeline`). Repeat matched steady, burst and outage cases with generated Functions triggers, `MiniBusProcessor`, sample handlers and the outbox timer. Verify retries, duplicate suppression, business effects, settlement and backlog drain after recovery. Compare results with the [hosted benchmark](../docs/hosted-delivery.md), which bypasses these components.
+- **4. Validate production hosting guidance** (`validate-hosting-guidance`). Use both sets of results to [verify scale limits and rollback criteria](changes/validate-hosting-guidance/tasks.md#verification).
+
+#### P1 — Recover messages and upgrade safely
+
+- [ ] **5. Recover dead letters for session-enabled queues** (`recover-session-dead-letters`). Extend [single-message recovery](#production-tooling) to session-required destinations. Preserve the broker session key and inbox identity, reject missing or invalid keys and explain replay ordering limits. Test concurrent consumers, lock loss and interrupted recovery without repeating acknowledged sends.
+- [ ] **6. Verify rolling upgrades and rollback** (`verify-rolling-upgrades`). Run old and new workers together across contract and SQL schema changes. Process pending outbox rows and resume persisted sagas through upgrade and rollback. Verify business effects and duplicate suppression. Document safe deployment order and changes that prevent rollback.
+
+The [architecture review](../docs/architecture-review.md) records the findings behind earlier reliability and tooling priorities. Keep [deferred features](#deferred-feature-backlog) separate from the active plan.
 
 ### Architecture review follow-ups
 
@@ -231,7 +245,7 @@ Use the [local timing method and workload matrix](../docs/architecture-review.md
 
 #### Azure scaling roadmap
 
-Follow the [Azure scaling guide](../docs/scaling-on-azure.md) in this order. The existing benchmark runs in process against local services. Keep its results separate from hosted measurements.
+Use the [Azure scaling guide](../docs/scaling-on-azure.md) and follow the [production deployment priorities](#production-deployment-priorities) for remaining work. The existing benchmark runs in process against local services. Keep its results separate from hosted measurements.
 
 ##### P0 — Establish capacity and correctness
 
@@ -264,7 +278,6 @@ See the [Core performance review](../docs/performance-review.md#serialization-be
 
 This list captures capabilities that may become valuable later but should not distract from the active framework baseline. Promote an item into the remaining feature backlog only when there is a clear use case, an OpenSpec proposal, and a reason to implement it in the next planning horizon.
 
-- [ ] **Provision the full MiniBus stack with Bicep** (`provision-minibus-azure-stack`). Provide reusable Bicep modules and a reference deployment for Azure Functions, Service Bus queues, topics, subscriptions and filters, Azure SQL, and Storage for host state and claim-check payloads. Include managed identities and least-privilege access, application settings, and monitoring. Document environment parameters, SQL schema deployment in script order, validation with `minibus doctor`, and safe cleanup. Keep secrets out of templates and distinguish application-owned resources from shared resources.
 - [ ] Add a SQL-managed scheduled-message store and dispatcher if MiniBus needs transport-independent delayed delivery, timeout cancellation/replacement, or operational inspection beyond Azure Service Bus scheduled messages.
 - [ ] Add request/reply if a workflow needs typed responses. Define correlation, deadlines, fault replies, late responses and outbox behavior first.
 - [ ] Add optional Azure Table Storage inbox and saga persistence if MiniBus needs a SQL-free Azure Storage reliability mode for lightweight/serverless workloads.
