@@ -228,6 +228,30 @@ flowchart LR
 
 The consumer still buffers the payload. Sixteen simultaneous 20 MiB bodies require 320 MiB for body bytes alone. Measure peak memory including deserialization. Reduce concurrency or partition large inputs into independently retryable messages when memory is tight.
 
+### Streaming payload experiment
+
+Keep the buffered claim-check contract for now. A local streaming prototype reduced the median sampled peak working set by 91 MiB (22%) across three runs per mode. It still materializes every string. Profile representative contracts on the target host before introducing a stream-aware serializer and defining how retries reopen data.
+
+Run from the repository root with Azurite Blob listening on localhost port 10000 under the default development account. Each process creates a unique container, deletes it in a finally block and checks that it is gone.
+
+```sh
+dotnet build eng/PayloadBenchmark -c Release
+for mode in buffered streaming streaming buffered buffered streaming; do
+  dotnet eng/PayloadBenchmark/bin/Release/net10.0/PayloadBenchmark.dll "$mode" || exit 1
+done
+```
+
+On macOS arm64 with SDK 10.0.405, each process warmed up once, collected garbage and ran ten waves of four concurrent reads of one 8,388,609-byte JSON array. All 40 reads per process matched the 65,536 original strings. Values below follow run order within each mode.
+
+| Reader | Baseline MiB | Sampled peak MiB | p50 ms | p95 ms |
+| --- | --- | --- | --- | --- |
+| Buffered | 157 / 157 / 161 | 413 / 411 / 427 | 99 / 100 / 103 | 117 / 118 / 130 |
+| Streaming | 153 / 153 / 153 | 322 / 291 / 325 | 93 / 98 / 94 | 110 / 107 / 112 |
+
+Timing covers reference validation, Blob I/O and JSON decoding. The baseline uses `IMiniBusClaimCheckPayloadStore.ReadAsync` and the Core JSON serializer. The prototype uses `OpenReadAsync` and asynchronous JSON decoding with the same Web defaults. Process working set sampled every 5 ms includes SDK buffers, expected values and GC effects and can miss brief peaks. These local results exclude uploads, broker delivery and handler work. Repeat on Azure before estimating production capacity.
+
+Cached Blob bytes can still be returned after cancellation. Check cancellation before handing off decoded data, dispose the stream on every exit and open a fresh stream from the original reference for each retry. Reading and disposing leave expiry metadata intact. Keep the Blob available throughout the replay window and manage deletion separately.
+
 ## Test a deployment
 
 Start with the [local delivery benchmark](delivery-benchmark.md). It exercises transport and persistence in process. Use the [cross-process recovery check](delivery-benchmark.md#cross-process-recovery) to exercise overlapping workers and crash recovery on local services. Run the [Functions delivery benchmark](hosted-delivery.md) on an isolated deployment with a cost limit and a cleanup plan. The following is a proposed test plan. No Azure throughput figures are claimed here.

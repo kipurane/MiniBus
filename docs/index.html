@@ -1445,7 +1445,7 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         </div>
         <div class="mini-card">
           <h3>Claim-check</h3>
-          <p>MiniBus can store a large payload in Blob Storage and send a reference through Service Bus. The receiver retrieves the payload before invoking handlers.</p>
+          <p>MiniBus can store a large payload in Blob Storage and send a reference through Service Bus. The receiver retrieves the payload before invoking handlers. See the <a href="https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md#streaming-payload-experiment">local memory and latency comparison</a> for concurrent reads.</p>
         </div>
         <div class="mini-card">
           <h3>Audit blobs</h3>

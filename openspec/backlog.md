@@ -248,7 +248,7 @@ Follow the [Azure scaling guide](../docs/scaling-on-azure.md) in this order. The
 ##### P2 — Optimize specialized workloads
 
 - [x] **7. Evaluate batch receiving** [Verification](changes/evaluate-batch-receiving/tasks.md#verification) (`evaluate-batch-receiving`). Compare independent messages with single delivery. Verify per-message scopes, lock budgets, partial failures, retries and settlement before recommending batch sizes.
-- [ ] **8. Evaluate streaming payloads** (`evaluate-streaming-payloads`). Compare peak memory and latency with buffered Blob claim-check under concurrency. Exercise cancellation, retry, retention and stream disposal.
+- [x] **8. Evaluate streaming payloads** [Measurements](../docs/scaling-on-azure.md#streaming-payload-experiment) and [verification](changes/evaluate-streaming-payloads/tasks.md#verification) (`evaluate-streaming-payloads`). Compare peak memory and latency with buffered Blob claim-check under concurrency. Exercise cancellation, retry, retention and stream disposal.
 
 #### Core performance
 
