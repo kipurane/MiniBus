@@ -6,6 +6,8 @@ The goal is to hide repetitive messaging infrastructure concerns while keeping b
 
 **Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). Check [SQL identity constraints](src/MiniBus.Persistence.Sql/README.md#identity-constraints) before choosing endpoint names and message IDs. The backlog separates [architecture follow-ups](openspec/backlog.md#architecture-review-follow-ups) from [earlier reliability fixes](openspec/backlog.md#production-reliability). Review [permanent failures and retry limits](src/MiniBus.AzureFunctions/README.md#permanent-failures-and-retry-limits) and [sensitive data settings](src/MiniBus.AzureFunctions/README.md#sensitive-data) before upgrading.
 
+[Set up MiniBus on Windows with PowerShell](#windows-setup-in-powershell)
+
 ## Try the interactive showcase
 
 [Follow two orders through Billing and Inventory](samples/MiniBus.Samples.Showcase/README.md). Simulate an Inventory outage, inspect the retries and recover one dead letter locally. The five-minute walkthrough uses the Service Bus emulator and requires no Azure account.
@@ -131,6 +133,105 @@ ACCEPT_EULA=Y dotnet run --project samples/MiniBus.Samples.AppHost/MiniBus.Sampl
 ```
 
 The AppHost runs the idempotent MiniBus SQL schema applier before the Billing Function App, Billing outbox dispatcher, and `MiniBus.Tooling.Web` start. After those resources are running, seed the workflow.
+
+## Windows setup in PowerShell
+
+### Build and test without containers
+
+On Windows 11 x64, open PowerShell with [WinGet](https://learn.microsoft.com/windows/package-manager/winget/) available. Install any missing tools. Run each command separately and resolve failures before continuing.
+
+```powershell
+winget install --exact --id Git.Git
+winget install --exact --id Microsoft.DotNet.SDK.10
+winget install --exact --id Python.Python.3.12
+winget install --exact --id OpenJS.NodeJS.LTS
+```
+
+Open a new PowerShell window so it picks up PATH changes. From a writable parent directory, clone the repository. For an existing checkout, start at the repository root and skip these two commands.
+
+```powershell
+git clone https://github.com/kipurane/MiniBus.git
+Set-Location MiniBus
+```
+
+Run the remaining steps from the repository root. Check that the [SDK selected by global.json](global.json) resolves, Python reports 3.12 and Node and npm are available. Windows CI uses Node 24. If Python opens the Microsoft Store, check PATH and the Windows app execution aliases.
+
+```powershell
+dotnet --version
+python --version
+node --version
+npm.cmd --version
+python eng/verify.py quick
+```
+
+Expect a successful solution restore and build, runner and offline .NET tests, and client install, tests and build. For a build alone, run `dotnet build MiniBus.sln`. Neither path requires Azure credentials.
+
+### Configure Docker Desktop and run integration tests
+
+For local services, enable hardware virtualization and check [Docker Desktop requirements](https://docs.docker.com/desktop/setup/install/windows-install/). If WSL is missing, run the following in an administrator PowerShell window and restart Windows when prompted.
+
+```powershell
+wsl --install --no-distribution
+```
+
+Update WSL and install Docker Desktop. Install Azure Functions Core Tools v4 for Aspire.
+
+```powershell
+wsl --update
+winget install --exact --id Docker.DockerDesktop
+winget install --exact --id Microsoft.Azure.FunctionsCoreTools
+```
+
+Start Docker Desktop, select the [WSL 2 engine](https://docs.docker.com/desktop/features/wsl/) under Settings → General and switch to Linux containers if necessary. Wait for the engine to start. Open a fresh, regular PowerShell session in the checkout. Expect `linux`, a Compose version and a 4.x Functions version.
+
+```powershell
+docker info --format '{{.OSType}}'
+docker compose version
+func --version
+```
+
+Continue only if you accept the SQL Server and Service Bus emulator license terms. Keep these settings in this session only.
+
+```powershell
+$env:MINIBUS_CONTAINER_RUNTIME = 'docker'
+$env:ASPIRE_CONTAINER_RUNTIME = 'docker'
+$env:ACCEPT_EULA = 'Y'
+python eng/verify.py preflight
+```
+
+Read **Isolated integration** even if preflight exits zero. Resolve blockers for that mode before running the next command. Busy default ports can stay in use.
+
+```powershell
+python eng/verify.py integration --isolated
+```
+
+Check that all required SQL Server, Azurite and emulator cases passed without skips and [isolated cleanup](#isolated-runs) succeeded. Leave unrelated services running.
+
+### Start the Aspire sample
+
+In the same session, check **Aspire launch** in the preflight report. If default ports are busy, skip the interactive steps and use the isolated command below. When **Aspire launch** is ready, trust the local development certificate for the HTTPS dashboard and start the AppHost only if you accept the container terms above. The launch profile also sets `ACCEPT_EULA=Y`.
+
+```powershell
+dotnet dev-certs https --trust
+dotnet run --project samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj
+```
+
+Open the dashboard URL printed by the AppHost. Wait for SQL Server, Azurite and the emulator to run, `billing-sql-schema-apply` to complete and all three Functions hosts and Tooling Web to start.
+
+To seed one invoice while the sample runs on default ports, open a second PowerShell window at the repository root. Clear the connection override in that window so the seed uses the local emulator.
+
+```powershell
+Remove-Item Env:ServiceBus -ErrorAction SilentlyContinue
+dotnet samples/MiniBus.Samples.Billing.FunctionApp/bin/Debug/net10.0/MiniBus.Samples.Billing.FunctionApp.dll --seed
+```
+
+Look for `Seeded CreateInvoice` and the invoice ID. In the AppHost window, press Ctrl+C and wait for shutdown.
+
+**If ports are busy**, check that **Isolated Aspire** is ready. In the original session with the Docker and license settings, run the automated workflow on free ports. It starts its own stack, seeds Billing, checks Inventory and shuts down.
+
+```powershell
+python eng/verify.py aspire
+```
 
 ## SQL Persistence
 

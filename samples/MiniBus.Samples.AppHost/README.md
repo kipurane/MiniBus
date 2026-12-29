@@ -6,7 +6,9 @@ The AppHost composes the existing Billing Function App, Inventory Function App, 
 
 ## Prerequisites
 
-- Podman with Linux containers and a Compose provider such as `podman-compose`
+On Windows, follow the [PowerShell setup and launch instructions](../../README.md#windows-setup-in-powershell). The shell examples below use Podman.
+
+- Docker Desktop with Linux containers and Compose, or Podman with a Compose provider such as `podman-compose`
 - Azure Functions Core Tools for the Function App projects
 - .NET SDK from `global.json`
 - Explicit EULA acceptance when starting the local SQL Server and Azure Service Bus emulator containers
