@@ -884,7 +884,7 @@
           Blob Storage is optional for large payloads across all three endpoints.
         </figcaption>
       </figure>
-      <p class="callout">Use <code>InMemorySagaPersistence</code> only for local development and tests. Production replicas need shared durable state. Even a single instance can restart or scale to zero.</p>
+      <p class="callout">Use <code>InMemorySagaPersistence</code> only for local development and tests. For Billing, set <code>BillingRequireSharedState=true</code> and <a href="https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md#check-the-reference-apps-before-scaling">check shared SQL settings before scaling</a>. Even a single instance can restart or scale to zero.</p>
 
       <h3 id="sql-plans">Which Azure SQL Database plan?</h3>
       <p>For steady traffic, benchmark General Purpose with provisioned compute first. Flex Consumption can use provisioned SQL.</p>

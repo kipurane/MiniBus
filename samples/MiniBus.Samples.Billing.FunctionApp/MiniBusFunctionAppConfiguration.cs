@@ -25,6 +25,9 @@ public static class MiniBusFunctionAppConfiguration
         this IServiceCollection services,
         IConfiguration configuration)
     {
+        var sqlEnabled = BillingSampleSqlPersistence.IsEnabled(configuration);
+        ValidateSharedState(configuration, sqlEnabled);
+
         services.AddMiniBusAzureFunctions(options =>
         {
             options.EndpointName = "Billing";
@@ -53,7 +56,7 @@ public static class MiniBusFunctionAppConfiguration
         services.AddSingleton(sagaRegistry);
         services.AddSingleton<SagaInvoker>();
 
-        if (BillingSampleSqlPersistence.IsEnabled(configuration))
+        if (sqlEnabled)
         {
             services.AddSingleton<IMiniBusOutboxDispatcher>(
                 serviceProvider => serviceProvider.GetRequiredService<AzureServiceBusTransportDispatcher>());
@@ -70,6 +73,24 @@ public static class MiniBusFunctionAppConfiguration
         }
 
         return services;
+    }
+
+    private static void ValidateSharedState(IConfiguration configuration, bool sqlEnabled)
+    {
+        var required = false;
+        if (configuration["BillingRequireSharedState"] is { } setting && !bool.TryParse(setting, out required))
+        {
+            throw new InvalidOperationException("Set BillingRequireSharedState to true or false.");
+        }
+
+        var hosted = !string.IsNullOrWhiteSpace(configuration["WEBSITE_SITE_NAME"]);
+        if ((hosted || required) &&
+            (!sqlEnabled || string.IsNullOrWhiteSpace(configuration[BillingSampleSqlPersistence.ConnectionSetting])))
+        {
+            throw new InvalidOperationException(
+                "Billing cannot share in-memory payment sagas across workers. Set BillingSqlEnabled=true " +
+                "and provide BillingSql for the same database on all workers and the dispatcher.");
+        }
     }
 
     private static AzureServiceBusTransportRoutes CreateRoutes()

@@ -1,6 +1,6 @@
 # MiniBus.Samples.Billing.FunctionApp
 
-Before running multiple instances, [configure shared saga state and size the Billing dispatcher](../../docs/scaling-on-azure.md#protect-shared-state).
+Set `BillingRequireSharedState=true` before scaling. This flag or a nonblank `WEBSITE_SITE_NAME` requires `BillingSqlEnabled=true` and an explicit `BillingSql` connection at startup. [Check shared state and dispatcher capacity](../../docs/scaling-on-azure.md#check-the-reference-apps-before-scaling).
 
 This sample is the runnable Billing reference workflow for MiniBus. Together with the sibling Inventory Function App under `samples/MiniBus.Samples.Inventory.FunctionApp`, it shows a focused two-endpoint local path through Azure Service Bus transport:
 
