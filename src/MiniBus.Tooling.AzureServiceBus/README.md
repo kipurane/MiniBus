@@ -25,7 +25,13 @@ if (await action.PreviewAsync(token) is { } preview)
 }
 ```
 
-For queue recovery use `new DeadLetterRoute("billing")`. Subscription recovery requires a dedicated queue consumed only by the failed endpoint under its original inbox scope. Verify ownership and disable forwarding before use. The action checks queue properties and rejects sessions and forwarding of active or dead-lettered messages. Keep topology stable during execution. Use a cancellation deadline.
+For queue recovery use `new DeadLetterRoute("billing")`. Subscription recovery requires a dedicated queue consumed only by the failed endpoint under its original inbox scope. Verify ownership and disable forwarding before use. The action checks queue properties and rejects forwarding of active or dead-lettered messages. Keep topology stable during execution. Use a cancellation deadline.
+
+For a session-required queue or dedicated retry queue, the locked delivery must have a nonblank broker `SessionId` of at most 128 characters. Recovery replaces any stale `MiniBus.SessionId` with that key. An application header alone cannot supply it. The dead-letter receiver locks one message and does not own the active session. When replaying to the source queue, the message rejoins that session at a new position. Later business events may already have run.
+
+For subscription recovery, the original subscription and dedicated retry queue have independent session locks. Their handlers can process the same key concurrently. If that is unsafe, pause the subscription consumer and let in-flight work finish before confirming replay. Resume it after the retry handler finishes. Alternatively, coordinate both consumers with a shared per-key lock. Check business ordering separately because neither approach restores the original position.
+
+If the DLQ lock expires after acknowledgement, use the same journal to finish settlement without sending again.
 
 Fix the cause first. Check contract compatibility, payload availability, inbox retention and business effects. Compare the preview sequence and enqueue time with inspection results. Supply a non-sensitive incident reference (1–256 characters) and explicitly confirm within five minutes. Only the next available delivery can be locked. A mismatch stops recovery and an unsettled lock may need to expire. No batch or topic replay is available.
 

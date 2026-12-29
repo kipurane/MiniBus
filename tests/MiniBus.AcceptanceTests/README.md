@@ -26,6 +26,8 @@ Discard the first warm-up row. If partial receives split the three outcomes acro
 
 ## Sessions and delayed retries
 
+Session recovery needs a loopback management port and exclusive access to `session-test-queue`, the `orders` subscription on `session-test-events`, `session-retry-queue` and their dead-letter queues. The subscription test holds the source session while receiving the replay on the dedicated queue with the same key. It refuses to replay an existing dead letter. Use a fresh disposable emulator after an interrupted run. The shared stack uses AMQP 5672 and management 5300. The isolated runner supplies both ports. For direct tests with a custom localhost AMQP port, set `MINIBUS_PORT_5300` to the same emulator’s published management port. Non-loopback endpoints skip this local-only case.
+
 Restart the emulator after updating the Billing topology. The session test uses two independent clients on `session-test-queue` to check exclusive ownership and progress on a second key. Run `dotnet test tests/MiniBus.AcceptanceTests --filter FullyQualifiedName~DelayedRetry` to check repeated scheduling on a duplicate-detecting queue, isolation between two subscriptions and the SQL inbox after two failures. The broker tests use the dedicated `retry-test-queue` and `retry-test-events` entities.
 
 ## Required local integration run

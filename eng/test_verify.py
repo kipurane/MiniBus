@@ -349,8 +349,15 @@ if "test" in sys.argv:
         self.assertNotEqual(first["runId"], second["runId"])
         self.assertNotIn("report", self.stages["preflight"])
 
+    def test_logged_termination_waits_for_real_cleanup(self):
+        self.check_termination([verify.PYTHON, str(verify.ROOT / "eng/run_logged.py"),
+                                str(self.root / "output.log"), *self.command])
+
     def test_termination_waits_for_real_cleanup_and_prevents_later_stages(self):
-        with subprocess.Popen(self.command, env=dict(self.env, WAIT="1"), stdout=subprocess.DEVNULL) as child:
+        self.check_termination(self.command)
+
+    def check_termination(self, command):
+        with subprocess.Popen(command, env=dict(self.env, WAIT="1"), stdout=subprocess.DEVNULL) as child:
             deadline = time.monotonic() + 10
             while not (self.root / "ready").exists() and child.poll() is None and time.monotonic() < deadline:
                 time.sleep(.02)
@@ -360,6 +367,24 @@ if "test" in sys.argv:
         self.assertEqual(self.read()["reason"], "Cancelled")
         self.assertEqual(self.stages["integration"]["report"]["cleanup"]["outcome"], "passed")
         self.assertEqual(self.stages["aspire"]["outcome"], "not_started")
+
+
+class LoggedCommandTests(unittest.TestCase):
+    def test_tail_keeps_status_and_combined_log_without_overwriting(self):
+        with tempfile.TemporaryDirectory(prefix="logged check ") as directory:
+            for status in (0, 42):
+                log = Path(directory) / f"result {status}.log"
+                command = [verify.PYTHON, str(verify.ROOT / "eng/run_logged.py"), str(log),
+                           verify.PYTHON, "-c", "import sys; print('first', flush=True); "
+                           "print(*range(20), flush=True, sep=chr(10)); print('last', file=sys.stderr); "
+                           f"sys.exit({status})"]
+                result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, status, result.stderr)
+                lines = log.read_text().splitlines()
+                self.assertEqual(lines, ["first", *map(str, range(20)), "last"])
+                self.assertEqual(result.stdout.splitlines(), lines[-20:])
+                self.assertNotEqual(subprocess.run(command, capture_output=True, timeout=15).returncode, 0)
+                self.assertEqual(log.read_text().splitlines(), lines)
 
 
 class RunnerTests(unittest.TestCase):

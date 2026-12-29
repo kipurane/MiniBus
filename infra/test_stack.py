@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -7,6 +8,41 @@ import unittest
 from unittest.mock import patch
 
 from cleanup import cleanup
+
+
+def find_bicep():
+    compiler = shutil.which("bicep")
+    if compiler:
+        return compiler
+    config = os.environ.get("AZURE_CONFIG_DIR") or Path.home() / ".azure"
+    name = "bicep.exe" if os.name == "nt" else "bicep"
+    compiler = shutil.which(str(Path(config) / "bin" / name))
+    if compiler:
+        return compiler
+    if os.environ.get("MINIBUS_REQUIRE_BICEP") == "1":
+        raise AssertionError("Bicep required. Install it on PATH or with az bicep install.")
+    raise unittest.SkipTest("Bicep unavailable on PATH and in the Azure CLI directory")
+
+
+class BicepDiscoveryTests(unittest.TestCase):
+    def test_prefers_path_then_azure_installation(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, AZURE_CONFIG_DIR=directory):
+            executable = Path(directory) / "bin" / ("bicep.exe" if os.name == "nt" else "bicep")
+            executable.parent.mkdir()
+            executable.touch(mode=0o755)
+            with patch("shutil.which", return_value="system") as lookup:
+                self.assertEqual(find_bicep(), "system")
+                lookup.assert_called_once_with("bicep")
+            with patch.dict(os.environ, PATH=directory):
+                self.assertEqual(find_bicep(), str(executable))
+
+    def test_missing_compiler_skips_locally_and_fails_required_run(self):
+        with patch("shutil.which", return_value=None), patch.dict(os.environ, MINIBUS_REQUIRE_BICEP=""):
+            with self.assertRaises(unittest.SkipTest):
+                find_bicep()
+            os.environ["MINIBUS_REQUIRE_BICEP"] = "1"
+            with self.assertRaisesRegex(AssertionError, "Bicep required"):
+                find_bicep()
 
 
 @patch("builtins.input", return_value="owned")
@@ -72,10 +108,10 @@ class TemplateTests(unittest.TestCase):
                               ("Sagas", "SELECT, INSERT, UPDATE")]:
             self.assertIn(f"GRANT {rights} ON MiniBus.{table} TO [<prefix>-worker];", instructions)
 
-    @unittest.skipUnless(shutil.which("bicep"), "Bicep CLI missing from PATH, skipping template compilation")
     def test_profiles(self):
+        compiler = find_bicep()
         main = Path(__file__).with_name("main.bicep").resolve()
-        template = json.loads(subprocess.check_output(["bicep", "build", main, "--stdout"]))
+        template = json.loads(subprocess.check_output([compiler, "build", main, "--stdout"]))
         compiled = json.dumps(template)
         for value in ("billing-queue", "billing-receipts", "billing-timeouts", "inventory-queue",
                       "domain-events", "$Default", "sys.Label = 'billing.invoice-created'",
@@ -129,7 +165,7 @@ class TemplateTests(unittest.TestCase):
             ]:
                 params.write_text(f"using '../main.bicep'\nparam workload = {{ {profile} }}\n"
                                   "param startedUtc = '2026-01-01T00:00:00Z'\nparam adminGroup = 'group'\nparam adminId = 'id'\n")
-                result = subprocess.run(["bicep", "build-params", params, "--stdout"],
+                result = subprocess.run([compiler, "build-params", params, "--stdout"],
                                         capture_output=True, text=True)
                 self.assertEqual(valid, result.returncode == 0, profile + result.stderr)
 

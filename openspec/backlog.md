@@ -6,7 +6,15 @@ See the [project guide](project.md) for architecture and design decisions.
 
 ### Production deployment priorities
 
-Work through these items in order. The [Azure scaling roadmap](#azure-scaling-roadmap) tracks the existing benchmark and hosting guidance tasks. New change IDs are proposals.
+Choose the first item in order with actionable work. Check the linked evidence before repeating local checks. Revisit blocked items when their prerequisites change. The [Azure scaling roadmap](#azure-scaling-roadmap) tracks the existing benchmark and hosting guidance tasks. New change IDs are proposals.
+
+| Item | Locally actionable work | Prerequisites for completion |
+| --- | --- | --- |
+| 1 · Azure stack | Local checks complete. Live verification blocked. | Designate a disposable group, subscription, region, Entra administrator and shared control resource. Follow the [deployment and cleanup runbook](../infra/README.md). |
+| 2 · Hosted baseline | Local driver and workload checks complete. Measurements blocked. | Isolated Azure benchmark stack, approved USD ceiling and duration, alert and independent cutoff. Record costs and teardown. |
+| 3 · Hosted pipeline | **Ready locally.** Build a matching harness around generated triggers, the processor, handlers and timer. Exercise recovery and effect counts on the emulator. | Repeat on an approved isolated deployment and compare with item 2 under matched conditions. |
+| 4 · Hosting guidance | Local configuration checks complete. Production validation blocked. | Measurements from 2 and 3 and an approved isolated deployment for scale and rollback trials. |
+| 6 · Rolling upgrades | **Ready locally** after higher-priority local work. Prepare two worker revisions and a disposable SQL and broker stack. | Verify mixed versions, pending work and rollback against the same persisted state. |
 
 #### P0 — Deploy and validate on Azure
 
@@ -17,7 +25,7 @@ Work through these items in order. The [Azure scaling roadmap](#azure-scaling-ro
 
 #### P1 — Recover messages and upgrade safely
 
-- [ ] **5. Recover dead letters for session-enabled queues** (`recover-session-dead-letters`). Extend [single-message recovery](#production-tooling) to session-required destinations. Preserve the broker session key and inbox identity, reject missing or invalid keys and explain replay ordering limits. Test concurrent consumers, lock loss and interrupted recovery without repeating acknowledged sends.
+- [x] **5. Recover dead letters for session-enabled queues** [Verification](changes/recover-session-dead-letters/tasks.md#verification) (`recover-session-dead-letters`). Extend [single-message recovery](#production-tooling) to session-required destinations. Preserve the broker session key and inbox identity, reject missing or invalid keys and explain replay ordering limits. Test concurrent consumers, lock loss and interrupted recovery without repeating acknowledged sends.
 - [ ] **6. Verify rolling upgrades and rollback** (`verify-rolling-upgrades`). Run old and new workers together across contract and SQL schema changes. Process pending outbox rows and resume persisted sagas through upgrade and rollback. Verify business effects and duplicate suppression. Document safe deployment order and changes that prevent rollback.
 
 The [architecture review](../docs/architecture-review.md) records the findings behind earlier reliability and tooling priorities. Keep [deferred features](#deferred-feature-backlog) separate from the active plan.

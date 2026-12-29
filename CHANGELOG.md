@@ -6,6 +6,8 @@ All notable MiniBus package changes should be recorded here before release.
 
 ### Added
 
+- [Dead-letter recovery](src/MiniBus.Tooling.AzureServiceBus/README.md) supports session-required queues and dedicated retry queues when the delivery carries a valid broker session ID.
+
 - SQL-backed handlers can inject [`ISqlMiniBusCommandFactory`](src/MiniBus.Persistence.Sql/README.md#handler-sql-commands) to commit business writes with the inbox, saga and outbox.
 
 ### Breaking Changes
