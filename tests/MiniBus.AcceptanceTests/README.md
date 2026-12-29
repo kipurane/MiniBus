@@ -14,6 +14,18 @@ To keep sample Functions running, use [isolated verification](../../README.md#is
 
 For shared runs, the Service Bus emulator tests require the [Billing sample stack](../../samples/MiniBus.Samples.Billing.FunctionApp/README.md). Stop the sample Function hosts before running the tests so they do not consume the same messages. The SQL-backed emulator scenario also uses the compose SQL endpoint on `localhost:14333`, applies the packaged schema scripts and drains Billing outbox work. The default emulator endpoint is `localhost:5672`. Set `MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING` for another endpoint or `MINIBUS_SERVICEBUS_EMULATOR_RECEIVE_TIMEOUT_SECONDS` to increase the default 10-second receive wait.
 
+## Compare single and grouped receives
+
+Use a fresh Billing emulator with the current topology and exclusive access to `batch-test-queue` and its dead-letter queue. Recreate the disposable emulator after an interrupted run. From the repository root with the emulator running, use
+
+```sh
+dotnet test tests/MiniBus.AcceptanceTests --filter FullyQualifiedName~BatchReceiving --logger "console;verbosity=detailed"
+```
+
+Discard the first warm-up row. Compare actual group sizes, elapsed time and minimum remaining lock using the [scaling guide](../../docs/scaling-on-azure.md#batch-receiving). The isolated integration runner also requires this case and removes its stack afterward.
+
+## Sessions and delayed retries
+
 Restart the emulator after updating the Billing topology. The session test uses two independent clients on `session-test-queue` to check exclusive ownership and progress on a second key. Run `dotnet test tests/MiniBus.AcceptanceTests --filter FullyQualifiedName~DelayedRetry` to check repeated scheduling on a duplicate-detecting queue, isolation between two subscriptions and the SQL inbox after two failures. The broker tests use the dedicated `retry-test-queue` and `retry-test-events` entities.
 
 ## Required local integration run

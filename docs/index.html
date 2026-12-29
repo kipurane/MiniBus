@@ -938,6 +938,7 @@
       <p>Test steady traffic and bursts. Increase <code>maxConcurrentCalls</code> gradually while watching SQL waits,
         lock loss, the oldest pending outbox row and time to downstream completion. If large bodies dominate memory,
         try Blob claim-check and measure again. Each receiver still loads the body.</p>
+      <p>Start with single-message triggers. The <a href="https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md#batch-receiving">batch receive comparison</a> shows how earlier retries consume lock time for later messages.</p>
       <p>Use <a href="https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md#service-bus-sessions">Service Bus sessions</a> to process one order at a time per key within a queue or subscription. Retries and parallel sends can change arrival order.</p>
       <p><a href="https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md">Read the scaling guide and sample host.json</a>,
         <a href="https://github.com/kipurane/MiniBus/blob/main/docs/monitoring/README.md#detect-downstream-saturation">detect downstream saturation</a>

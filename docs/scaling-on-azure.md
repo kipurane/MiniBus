@@ -80,6 +80,25 @@ For a first experiment with single-message, non-session Service Bus triggers usi
 
 See [Service Bus binding settings](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-service-bus#hostjson-settings) and [Functions concurrency](https://learn.microsoft.com/en-us/azure/azure-functions/functions-concurrency).
 
+### Batch receiving
+
+Keep single-message triggers as the default. Grouping independent receives can save broker calls, but every locked message waits for the attempts and settlements ahead of it. The [emulator comparison](../tests/MiniBus.AcceptanceTests/BatchReceiveScenario.cs) exercises the SDK receiver and calls `MiniBusProcessor.ProcessAsync` once per delivery. It does not enable a Functions batch trigger.
+
+For a sequential receiver without renewal, use the shortest remaining lock at receipt. Subtract a safety margin for clock skew, scheduling and network stalls. Divide what remains by a conservative per-message time including all immediate attempts, disposal and settlement, rounding down. For example, 20 seconds left with 5 seconds reserved and 6 seconds per message allows at most two. If even one cannot fit, address lock duration or processing time first. Test with slow dependencies and roll back to singles on lock loss or increased redelivery.
+
+The local queue had a 60-second lock. Each pass preloaded 12 commands with a 20 ms delay per handler attempt. Six succeeded immediately, three recovered on the only immediate retry and three exhausted retries. Each pass verified 18 distinct disposed handler instances, nine individual completions and three matching dead letters. No prefetch, renewal, sessions or SQL were involved.
+
+One local run after a single-receive warm-up gave the following results. Grouping saved nine receive calls and left about 129 ms less lock headroom. An 11.8 ms difference in elapsed time from one pair of runs is too little evidence to recommend batching.
+
+| Receive limit | Actual groups | Elapsed | Minimum remaining lock |
+| --- | --- | --- | --- |
+| 1 | 12 × 1 | 566.7 ms | 59,938.0 ms |
+| 4 | 3 × 4 | 554.9 ms | 59,809.4 ms |
+
+[Run the comparison](../tests/MiniBus.AcceptanceTests/README.md#compare-single-and-grouped-receives) against a fresh emulator.
+
+Elapsed time covers the receive loop through the final settlement, including test assertions. Remaining lock uses broker expiry minus local UTC after processing returns. These observations exclude seeding and DLQ inspection. Repeat under hosted load before sizing a deployment.
+
 ## Protect shared state
 
 Enable [SQL persistence](../src/MiniBus.Persistence.Sql/README.md) with the inbox and outbox for durable workflows. Apply the schema scripts in order and point every replica of an endpoint at the same database and schema. The [Billing configuration](../samples/MiniBus.Samples.Billing.FunctionApp/MiniBusFunctionAppConfiguration.cs) falls back to in-memory sagas without SQL. A timeout seven days later may reach another process, even with a one-instance limit.
