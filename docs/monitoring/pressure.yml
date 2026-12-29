@@ -1,0 +1,32 @@
+groups:
+  - name: minibus-billing-pressure
+    interval: 1m
+    rules:
+      # One queue-wide series per input. Require recent and comparable samples.
+      - record: minibus:queue_inputs_ready
+        expr: |
+          (count by (minibus_endpoint) (count_over_time(queue_arrivals_total{minibus_endpoint="Billing"}[3m])) == 1)
+          and max by (minibus_endpoint) (timestamp(queue_arrivals_total{minibus_endpoint="Billing"})) > time() - 90
+          and max by (minibus_endpoint) (count_over_time(queue_arrivals_total{minibus_endpoint="Billing"}[3m])) >= 2
+          and
+          (count by (minibus_endpoint) (count_over_time(queue_completions_total{minibus_endpoint="Billing"}[3m])) == 1)
+          and max by (minibus_endpoint) (timestamp(queue_completions_total{minibus_endpoint="Billing"})) > time() - 90
+          and max by (minibus_endpoint) (count_over_time(queue_completions_total{minibus_endpoint="Billing"}[3m])) >= 2
+          and
+          (count by (minibus_endpoint) (count_over_time(queue_active_messages{minibus_endpoint="Billing"}[3m])) == 1)
+          and max by (minibus_endpoint) (timestamp(queue_active_messages{minibus_endpoint="Billing"})) > time() - 90
+          and max by (minibus_endpoint) (count_over_time(queue_active_messages{minibus_endpoint="Billing"}[3m])) >= 2
+      - alert: MiniBusQueueTelemetryMissing
+        expr: absent(minibus:queue_inputs_ready{minibus_endpoint="Billing"})
+        for: 2m
+        annotations:
+          summary: Check queue arrivals, completions and active depth
+      - alert: MiniBusDownstreamSaturated
+        expr: |
+          sum by (minibus_endpoint) (rate(queue_arrivals_total{minibus_endpoint="Billing"}[3m]))
+          > sum by (minibus_endpoint) (rate(queue_completions_total{minibus_endpoint="Billing"}[3m]))
+          and sum by (minibus_endpoint) (delta(queue_active_messages{minibus_endpoint="Billing"}[3m])) > 0
+          and minibus:queue_inputs_ready
+        for: 2m
+        annotations:
+          summary: Reduce incoming load and check consumer pressure
