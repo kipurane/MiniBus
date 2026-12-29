@@ -15,3 +15,8 @@ The emulator evaluation SHALL compare identical independent workloads at receive
 #### Scenario: Lock budget
 - **WHEN** messages wait behind earlier attempts without renewal
 - **THEN** the evaluation verifies positive remaining lock through each settlement and documents when the budget rules out batching
+
+#### Scenario: Partial receives
+- **WHEN** no single receive includes all three outcomes in a grouped pass
+- **THEN** the evaluation verifies and drains that pass before trying fresh messages, allowing at most three grouped passes
+- **AND** processing or settlement errors propagate immediately

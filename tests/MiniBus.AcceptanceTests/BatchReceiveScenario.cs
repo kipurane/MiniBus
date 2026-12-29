@@ -46,7 +46,11 @@ internal static class BatchReceiveScenario
         var processor = provider.GetRequiredService<MiniBusProcessor>();
 
         // Warm the link and processing paths before measuring both limits.
-        foreach (var limit in new[] { 1, 1, 4 })
+        await RunPassAsync(1);
+        await RunPassAsync(1);
+        await RequireMixedReceiveAsync(() => RunPassAsync(4));
+
+        async Task<bool> RunPassAsync(int limit)
         {
             attempts.Clear();
             var messages = Workload.Select((fault, i) =>
@@ -91,11 +95,6 @@ internal static class BatchReceiveScenario
             timer.Stop();
             output.WriteLine($"limit {limit}, sizes [{string.Join(",", sizes)}], elapsed {timer.Elapsed.TotalMilliseconds:F1} ms, minimum lock {margin.TotalMilliseconds:F1} ms");
             Assert.Equal(attempts.Count, attempts.Select(a => a.Scope).Distinct().Count());
-            if (limit > 1)
-            {
-                Assert.True(mixedGroup, "Expected immediate success, recovered retry and dead letter in one receive.");
-            }
-
             var expected = messages.Where((_, i) => Workload[i] == Fault.Always).Select(m => m.MessageId).ToHashSet();
             while (expected.Count > 0)
             {
@@ -105,7 +104,24 @@ internal static class BatchReceiveScenario
                 Assert.True(expected.Remove(failure.MessageId));
                 await failures.CompleteMessageAsync(failure);
             }
+
+            return mixedGroup;
         }
+    }
+
+    internal static async Task RequireMixedReceiveAsync(Func<Task<bool>> runPass)
+    {
+        // A receive limit is only an upper bound. Retry only fully settled passes.
+        const int maxPasses = 3;
+        for (var pass = 1; pass <= maxPasses; pass++)
+        {
+            if (await runPass())
+            {
+                return;
+            }
+        }
+
+        Assert.Fail($"No receive contained all three outcomes after {maxPasses} fully drained passes.");
     }
 
     private sealed record Work(int Index, Fault Fault) : ICommand;

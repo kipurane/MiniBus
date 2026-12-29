@@ -22,7 +22,7 @@ Use a fresh Billing emulator with the current topology and exclusive access to `
 dotnet test tests/MiniBus.AcceptanceTests --filter FullyQualifiedName~BatchReceiving --logger "console;verbosity=detailed"
 ```
 
-Discard the first warm-up row. Compare actual group sizes, elapsed time and minimum remaining lock using the [scaling guide](../../docs/scaling-on-azure.md#batch-receiving). The isolated integration runner also requires this case and removes its stack afterward.
+Discard the first warm-up row. If partial receives split the three outcomes across groups, the test drains and verifies the dead letters before trying a fresh workload. It allows up to three grouped passes and reports each separately. Processing or settlement failures stop the test immediately. Compare actual group sizes, elapsed time and minimum remaining lock using the [scaling guide](../../docs/scaling-on-azure.md#batch-receiving). The isolated integration runner also requires this case and removes its stack afterward.
 
 ## Sessions and delayed retries
 
