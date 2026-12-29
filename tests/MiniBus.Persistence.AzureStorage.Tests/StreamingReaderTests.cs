@@ -22,4 +22,32 @@ public sealed class StreamingReaderTests
             StreamingReader.ReadAsync(cancelled, new CancellationToken(canceled: true)));
         Assert.False(cancelled.CanRead);
     }
+
+    [Fact]
+    public async Task ReadAsync_CancellationDuringCachedReadPropagatesAndDisposesStream()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var stream = new CachedJsonStream(cancellation);
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            StreamingReader.ReadAsync(stream, cancellation.Token));
+
+        Assert.Equal(cancellation.Token, error.CancellationToken);
+        Assert.False(stream.CanRead);
+    }
+
+    private sealed class CachedJsonStream(CancellationTokenSource cancellation)
+        : MemoryStream("""["ok"]"""u8.ToArray())
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            // Cached bytes remain available even when cancellation arrives during the read.
+            var count = Read(buffer.Span);
+            if (count > 0)
+            {
+                cancellation.Cancel();
+            }
+            return ValueTask.FromResult(count);
+        }
+    }
 }
