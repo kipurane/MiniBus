@@ -28,7 +28,7 @@ public sealed class ServiceBusEmulatorCollection
 }
 
 [Collection(ServiceBusEmulatorCollection.Name)]
-public sealed class ServiceBusEmulatorBillingWorkflowTests
+public sealed class ServiceBusEmulatorBillingWorkflowTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     private const string RetryQueue = "retry-test-queue";
     private const string ConnectionStringEnvironmentVariable = "MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING";
@@ -42,6 +42,14 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests
         "MiniBus.Samples.Billing.FunctionApp.dll",
         "MiniBus.Samples.Inventory.FunctionApp.dll"
     ];
+
+    [ServiceBusEmulatorFact]
+    public async Task BatchReceiving_SettlesIndependentMessagesAndIsolatesRetries()
+    {
+        await SkipWhenEmulatorIsUnavailableAsync();
+        await using var client = new ServiceBusClient(GetConnectionString());
+        await BatchReceiveScenario.CompareAsync(client, GetReceiveTimeout(), output);
+    }
 
     [ServiceBusEmulatorFact]
     public async Task Sessions_ExcludeCompetingReceiverWhileIndependentSessionProgresses()
