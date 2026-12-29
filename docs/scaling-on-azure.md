@@ -174,6 +174,8 @@ The [Billing handler](../samples/MiniBus.Samples.Billing.FunctionApp/Handlers/Cr
 
 This is a sizing example. The [dispatcher](../src/MiniBus.Persistence.Sql/SqlMiniBusOutboxDispatcher.cs) awaits each send and status update in sequence by default. Slow sends, retries and missed ticks can lower capacity further. Measure a full batch under load and allow lease headroom through the last status update. An expired claim can be reclaimed while the original worker is still sending.
 
+[Compare queue arrivals and completions with dispatcher and host pressure](monitoring/README.md#detect-downstream-saturation) before increasing concurrency.
+
 If eligible work keeps aging, check failures and [dispatcher health](../README.md#operational-tooling) first. Adjust cadence or batches within the invocation and lease budgets. For sustained demand, evaluate independent workers sharing SQL claims. Verify replay safety and SQL headroom before adding workers. For independent messages, try `options.DispatcherMaxConcurrency = 4;` in SQL configuration. This limits concurrent send and status work per batch. It cannot raise the 500-row tick ceiling. Check ordering, thread safety and pool capacity across all workers. Return to one if throttling, pool waits or claim losses increase.
 
 ### Local comparison

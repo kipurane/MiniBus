@@ -1,0 +1,233 @@
+{
+  "title": "MiniBus \u00b7 Billing downstream pressure",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Incoming queue \u00b7 messages per second",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(queue_arrivals_total{minibus_endpoint=\"Billing\"}[3m])",
+          "legendFormat": "Arrivals"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(queue_completions_total{minibus_endpoint=\"Billing\"}[3m])",
+          "legendFormat": "Completed"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Incoming queue \u00b7 active messages",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "queue_active_messages{minibus_endpoint=\"Billing\"}",
+          "legendFormat": "Active"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Outgoing dispatcher \u00b7 operations",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "minibus_sql_outbox_backlog{minibus_endpoint=\"Billing\"}",
+          "legendFormat": "Backlog"
+        },
+        {
+          "refId": "B",
+          "expr": "minibus_sql_outbox_retries{minibus_endpoint=\"Billing\"}",
+          "legendFormat": "Retries"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Outgoing dispatcher \u00b7 age",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "minibus_sql_outbox_oldest_eligible_age_seconds{minibus_endpoint=\"Billing\"}",
+          "legendFormat": "Oldest eligible"
+        },
+        {
+          "refId": "B",
+          "expr": "time() - minibus_sql_outbox_sample_time_seconds{minibus_endpoint=\"Billing\"}",
+          "legendFormat": "Observation"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Host \u00b7 concurrent invocations",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(host_active_invocations{minibus_endpoint=\"Billing\"})",
+          "legendFormat": "Active"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(host_invocation_limit{minibus_endpoint=\"Billing\"})",
+          "legendFormat": "Limit"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "SQL pool \u00b7 seconds waiting per second",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(host_sql_pool_wait_seconds_total{minibus_endpoint=\"Billing\"}[3m]))",
+          "legendFormat": "Wait"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Consumer \u00b7 incidents per second",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(host_dependency_throttles_total{minibus_endpoint=\"Billing\"}[3m]))",
+          "legendFormat": "Throttled"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(host_lock_losses_total{minibus_endpoint=\"Billing\"}[3m]))",
+          "legendFormat": "Lock loss"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(host_saga_conflicts_total{minibus_endpoint=\"Billing\"}[3m]))",
+          "legendFormat": "Saga conflicts"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Queue inputs \u00b7 1 when ready, gap when unavailable",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "minibus:queue_inputs_ready{minibus_endpoint=\"Billing\"}",
+          "legendFormat": "Ready"
+        }
+      ]
+    }
+  ]
+}
