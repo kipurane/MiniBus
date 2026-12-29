@@ -80,6 +80,29 @@ For a first experiment with single-message, non-session Service Bus triggers usi
 
 See [Service Bus binding settings](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-service-bus#hostjson-settings) and [Functions concurrency](https://learn.microsoft.com/en-us/azure/azure-functions/functions-concurrency).
 
+### Check the reference apps before scaling
+
+Both [Billing](../samples/MiniBus.Samples.Billing.FunctionApp/host.json) and [Inventory](../samples/MiniBus.Samples.Inventory.FunctionApp/host.json) leave Service Bus concurrency at host defaults. Save the original files and app setting overrides. Apply the trial JSON above to one app at a time, retaining Inventory logging. Record the effective calls per instance, trigger count, cores and instance cap for each run.
+
+| Endpoint | Shipped behavior | Before adding workers |
+| --- | --- | --- |
+| Billing | Local runs default to in-memory payment sagas. Aspire enables SQL. | Set `BillingRequireSharedState=true`, `BillingSqlEnabled=true` and provide `BillingSql` through protected settings. Use the same database and `BillingSqlSchema=MiniBus` on all workers and the dispatcher. Other schemas require adapted migrations. For a fresh database, apply [schema scripts](../src/MiniBus.Persistence.Sql/Schema) in filename order before startup. |
+| Inventory | Direct consumer with three immediate retries and no saga or outbox. | Budget downstream capacity for repeated attempts. The default `InventoryReservationLog` counts repeat deliveries and loses entries on restart. Use a durable idempotent reservation store or reconcile effects independently by invoice ID for this one-reservation-per-invoice trial before counting useful completions. |
+
+For an existing database, follow the [SQL upgrade precautions](../src/MiniBus.Persistence.Sql/README.md#setup). Stop all processors, writers and dispatchers and take a backup before applying migrations. Script 006 rebuilds the inbox primary key and unique saga index. Allow downtime and transaction log space, then run startup validation and `minibus doctor` before resuming traffic.
+
+Both Billing and its timer dispatcher require explicit SQL configuration whenever `WEBSITE_SITE_NAME` is nonblank, even if the flag is false. Set `BillingRequireSharedState` to true or false on hosts without this marker. Use true for shared deployments. Empty or malformed values stop registration. Registration cannot detect replica counts or prove workers share a database.
+
+The sample schedules `InvoicePaymentTimeout` but ships without a trigger for `billing-timeouts`. Before testing cross-worker resumption, deploy a trigger that passes those messages to the Billing processor. Verify that a second worker resumes the saga for the same invoice ID. Keep the SQL dispatcher running during concurrency rollback.
+
+For each endpoint, record a baseline and repeat the same steady, burst and dependency outage loads at each step. Set latency and recovery deadlines before the run. Use the [hosted benchmark](hosted-delivery.md) for matched transport measurements and repeat with the sample handlers and timer to cover their work.
+
+- **Scale limit.** Reserve capacity for other clients and dispatchers. Divide remaining concurrent dependency slots by measured peak slots per instance and round down. Use the smallest result across dependencies and allocate it across competing triggers. If even one instance exceeds the budget, lower concurrency first. Check sustained arrival rate against useful completions and outbox drain.
+- **SQL lease.** Start with the five-minute claim lease and 100-row batch. Measure from claim through the final status write under retries and pauses. Keep the worst observed duration plus a declared safety margin below the lease. Reduce batch size or adjust the lease and retest crash recovery since longer leases delay reclaim.
+- **Rollback.** Restore the previous cap and host settings if tail latency exceeds the target, locks are lost, throttling persists or backlog misses its drain deadline. On Billing also roll back dispatcher tuning for lost claims or growing eligible age. Confirm drain and reconcile persisted effects. On Inventory reconcile unique reservations against submitted invoice IDs after retries.
+
+These trials establish a deployment-specific limit only after measurements. No hosted production ceiling has been verified here.
+
 ### Batch receiving
 
 Keep single-message triggers as the default. Grouping independent receives can save broker calls, but every locked message waits for the attempts and settlements ahead of it. The [emulator comparison](../tests/MiniBus.AcceptanceTests/BatchReceiveScenario.cs) exercises the SDK receiver and calls `MiniBusProcessor.ProcessAsync` once per delivery. It does not enable a Functions batch trigger.
