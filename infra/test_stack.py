@@ -59,6 +59,12 @@ class CleanupTests(unittest.TestCase):
 
 
 class TemplateTests(unittest.TestCase):
+    def test_benchmark_driver_can_read_sagas_for_counter_verification(self):
+        instructions = Path(__file__).with_name("README.md").read_text()
+        grants = [line for line in instructions.splitlines()
+                  if " ON MiniBus.Sagas TO [<driver>]" in line]
+        self.assertEqual(grants, ["GRANT SELECT ON MiniBus.Sagas TO [<driver>];"])
+
     def test_worker_can_validate_schema_before_processing(self):
         instructions = Path(__file__).with_name("README.md").read_text()
         for table, rights in [("Inbox", "SELECT, INSERT"), ("Outbox", "SELECT, INSERT"),

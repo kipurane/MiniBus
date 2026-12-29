@@ -57,6 +57,7 @@ GRANT SELECT, INSERT, UPDATE ON MiniBus.Sagas TO [<prefix>-receiver];
 GRANT INSERT ON dbo.BenchmarkReceipts TO [<prefix>-receiver];
 GRANT SELECT, INSERT ON MiniBus.Inbox TO [<driver>];
 GRANT SELECT, INSERT, UPDATE ON MiniBus.Outbox TO [<driver>];
+GRANT SELECT ON MiniBus.Sagas TO [<driver>];
 GRANT SELECT ON dbo.BenchmarkReceipts TO [<driver>];
 ```
 
