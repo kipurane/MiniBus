@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App";
 
@@ -222,6 +222,32 @@ it("filters outbox recovery on the server and clears the previous claim details"
   expect(screen.getByText("Retry scheduled · Billing · Attempts 2")).toBeTruthy();
   expect(screen.getByText("2030-01-01T10:00:00Z")).toBeTruthy();
   expect(screen.getByText("SQL_OUTBOX_DISPATCH_FAILED")).toBeTruthy();
+});
+
+it("marks historical processing counts and clears the warning on refresh", async () => {
+  click("health");
+  const observedUtc = "2026-01-02T03:04:05Z";
+  const processing = { observedUtc, isStale: true, endpoints: [{ endpointName: "Billing", failures: 0, retries: null }] };
+  await respond(1, { sql: null, processing });
+  expect(screen.getByText(/Historical counts/)).toBeTruthy();
+  expect(screen.getByText("0")).toBeTruthy();
+  const sql = { observedUtc, endpoints: [], overdueSagas: 0 };
+  click("Refresh");
+  await respond(2, { sql, processing: null });
+  expect(screen.queryByText(/Historical counts/)).toBeNull();
+  expect(screen.getByText("No retained operations")).toBeTruthy();
+  const observations = () => within(screen.getByRole("heading", { name: "Processing" }).closest("section")!);
+  expect(observations().getByText("Unavailable")).toBeTruthy();
+  expect(observations().queryByText("Billing")).toBeNull();
+  click("Refresh");
+  await respond(3, { sql, processing: {
+    observedUtc: "2026-01-02T03:12:05Z", isStale: false,
+    endpoints: [{ endpointName: "Billing", failures: 1, failedMessageId: "invoice", retries: 0 }]
+  } });
+  expect(screen.queryByText(/Historical counts/)).toBeNull();
+  expect(screen.getByText("No retained operations")).toBeTruthy();
+  expect(observations().getByText("Observed 2026-01-02 03:12:05 UTC")).toBeTruthy();
+  expect(observations().getByRole("button", { name: "Billing failures (1)" })).toBeTruthy();
 });
 
 it("keeps the newest health observation and targets affected records", async () => {

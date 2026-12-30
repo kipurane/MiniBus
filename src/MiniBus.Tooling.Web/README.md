@@ -81,6 +81,8 @@ Set `MiniBus__Tooling__Sql__OutboxClaimLeaseSeconds` to the dispatcher lease rou
 
 Choose **Health** and use **Refresh** to take a new snapshot. The protected `GET /api/tooling/health` route returns the same observations as [minibus health](../MiniBus.Tooling.Cli/README.md#operational-health). Check each UTC timestamp. Missing sources and unknown counts display as unavailable, while measured zero stays visible.
 
+**Historical counts** means the processing export was older than five minutes when the server returned the snapshot (`processing.isStale`). You can still inspect the affected messages. Check the exporter and refresh to confirm a newer timestamp and a cleared warning. An open snapshot does not update automatically.
+
 - Configure SQL as above and apply scripts through 006. Inspect a highlighted retry or quarantine count for an example outgoing message. Overdue sagas are active records idle for at least 24 hours across the schema. The linked search uses a representative correlation ID.
 - Set `MiniBus__Tooling__ServiceBus__ManagementConnectionString` on the server for queue and subscription inventory. Use a namespace management credential only in a trusted host. Selecting a dead-letter count fills in the destination. **Peek** requires the separate Listen setting under [Dead-letter samples](#dead-letter-samples).
 - Set `MiniBus__Tooling__ProcessingFile` to a trusted local file using the [processing export format](../MiniBus.Tooling.Cli/README.md#operational-health). The host supplies the export. Failure and retry counts open an example message timeline. A failed attempt can have no SQL history.

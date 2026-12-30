@@ -68,7 +68,9 @@ For every recovery action, require authorization, a preview, a reason, confirmat
 - [x] **11. Diagnose stalled sagas** [Verification](changes/diagnose-stalled-sagas/tasks.md#verification) (`diagnose-stalled-sagas`). Compare age and last update with per-type expectations. Show related messages, known timeouts, concurrency conflicts, missing-saga events and application-provided redacted summaries.
 - [x] **12. Resubmit dead-lettered messages** [Verification](changes/resubmit-dead-letter-messages/tasks.md#verification) (`resubmit-dead-letter-messages`). Apply the P0 recovery safeguards to one message at a time. Test duplicate suppression, partial failure and recovery of a failed subscription without repeating work at healthy subscribers.
 
-Exercise incident scenarios across these changes. Stop a dispatcher, interrupt Service Bus, deploy an incompatible contract, exhaust retries and stall a saga. Verify operators can identify affected work and confirm recovery. Interrupt SQL and telemetry separately to check that missing evidence never appears healthy.
+Exercise incident scenarios across these changes. Stop a dispatcher, interrupt Service Bus, deploy an incompatible contract, exhaust retries and stall a saga. Verify operators can identify affected work and confirm recovery.
+
+- [x] **Distinguish stale processing telemetry during outages.** [Verification](changes/flag-stale-processing-telemetry/tasks.md#verification). Interrupt SQL and telemetry separately to check that missing evidence never appears healthy. Flag stalled exports and confirm recovery after refresh.
 
 ### Interactive showcase
 

@@ -33,7 +33,7 @@ public sealed class MiniBusBrokerCliTests
         try
         {
             await File.WriteAllTextAsync(path, """
-                {"observedUtc":"2026-01-02T03:04:05Z","endpoints":[
+                {"observedUtc":"2026-01-02T03:04:05Z","isStale":false,"endpoints":[
                   {"endpointName":"Billing","failures":2,"failedMessageId":"invoice","retries":0,"body":"private"}]}
                 """);
             var reader = new Reader { Entities = [new("Orders", ActiveMessageCount: 0)] };
@@ -52,6 +52,8 @@ public sealed class MiniBusBrokerCliTests
             Assert.Equal("Orders", reader.Destination);
             Assert.Equal(0, health.Broker!.Entities[0].ActiveMessageCount);
             Assert.Null(health.Broker.Entities[0].DeadLetterMessageCount);
+            using var json = JsonDocument.Parse(result.Output);
+            Assert.True(json.RootElement.GetProperty("processing").GetProperty("isStale").GetBoolean());
             Assert.Equal(DateTimeOffset.Parse("2026-01-02T03:04:05Z"), health.Processing!.ObservedUtc);
             Assert.Equal(new ProcessingEndpoint("Billing", 2, "invoice", 0, null), Assert.Single(health.Processing.Endpoints));
 
