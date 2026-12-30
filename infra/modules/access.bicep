@@ -1,14 +1,14 @@
 param bus string
 param queues array
-param retryQueue string
+param triggerQueues array
 param worker string
 param dispatcher string
 
 var send = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39')
 var triggerOwner = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '090c5cfd-751d-490a-894a-3ce6f1109419')
-resource input 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' existing = {
-  name: '${bus}/${retryQueue}'
-}
+resource input 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' existing = [for name in triggerQueues: {
+  name: '${bus}/${name}'
+}]
 resource queue 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' existing = [for name in queues: {
   name: '${bus}/${name}'
 }]
@@ -19,15 +19,15 @@ resource events 'Microsoft.ServiceBus/namespaces/topics/subscriptions@2024-01-01
   parent: topic
   name: 'billing'
 }
-resource listen 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: input
-  name: guid(input.id, worker, triggerOwner)
+resource listen 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (_, i) in triggerQueues: {
+  scope: input[i]
+  name: guid(input[i].id, worker, triggerOwner)
   properties: {
     principalType: 'ServicePrincipal'
     principalId: worker
     roleDefinitionId: triggerOwner
   }
-}
+}]
 resource subscribe 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: events
   name: guid(events.id, worker, triggerOwner)
