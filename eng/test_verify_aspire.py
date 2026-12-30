@@ -65,10 +65,12 @@ class AspireTests(unittest.TestCase):
 
     def test_showcase_ignores_external_targets_and_requires_all_probes(self):
         ports = dict.fromkeys([*aspire.INFRA.values(), *aspire.EXTRA, "Showcase"], 32001)
-        with patch.dict(os.environ, ShowcaseSql="external", ShowcaseDirectory="external", Ports__Showcase="1"):
+        with patch.dict(os.environ, ShowcaseSql="external", ShowcaseDirectory="external", Ports__Showcase="1",
+                        InventoryReservationsSql="external", INVENTORYRESERVATIONSSCHEMA="external"):
             env = aspire.environment("private", ports)
-        for key in ("ShowcaseSql", "ShowcaseDirectory", "Ports__Showcase"):
-            self.assertNotIn(key, env)
+        for key in ("ShowcaseSql", "ShowcaseDirectory", "Ports__Showcase",
+                    "InventoryReservationsSql", "INVENTORYRESERVATIONSSCHEMA"):
+            self.assertNotIn(key, set(env))
 
         def check_startup(process, stage, pending, seconds):
             self.assertEqual(pending(), ["showcase SQL, broker management, DLQ and journal"])

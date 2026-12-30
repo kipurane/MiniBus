@@ -11,16 +11,19 @@ public sealed partial class ReserveInventoryHandler : IHandleMessages<ReserveInv
     private readonly InventoryReservationLog _reservations;
     private readonly ILogger<ReserveInventoryHandler> _logger;
 
+    private readonly SqlInventoryReservations? _sql;
     private readonly ShowcaseReservation? _showcase;
 
     public ReserveInventoryHandler(
         InventoryReservationLog reservations,
         ILogger<ReserveInventoryHandler> logger,
-        ShowcaseReservation? showcase = null)
+        ShowcaseReservation? showcase = null,
+        SqlInventoryReservations? sql = null)
     {
         _reservations = reservations;
         _logger = logger;
         _showcase = showcase;
+        _sql = sql;
     }
 
     public async Task Handle(
@@ -34,11 +37,19 @@ public sealed partial class ReserveInventoryHandler : IHandleMessages<ReserveInv
             return;
         }
 
-        _reservations.Record(new InventoryReservation(
+        var reservation = new InventoryReservation(
             message.InvoiceId,
             message.CustomerId,
             message.Sku,
-            message.Quantity));
+            message.Quantity);
+        if (_sql is null)
+        {
+            _reservations.Record(reservation);
+        }
+        else if (!await _sql.TryReserveAsync(reservation, cancellationToken))
+        {
+            return;
+        }
 
         LogReserved(
             _logger,

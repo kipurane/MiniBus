@@ -32,7 +32,8 @@ def environment(name, ports):
     password = "Mb1!" + secrets.token_hex(16)
     settings = runner["isolated_settings"](ports, password)
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(
-        ("ASPIRE_", "APPHOST__", "ASPNETCORE_", "PARAMETERS__", "MINIBUS_", "SHOWCASE", "PORTS__", "AZUREWEBJOBS", "BILLING", "SERVICEBUS"))}
+        ("ASPIRE_", "APPHOST__", "ASPNETCORE_", "PARAMETERS__", "MINIBUS_", "SHOWCASE", "PORTS__", "AZUREWEBJOBS",
+         "BILLING", "INVENTORYRESERVATIONS", "SERVICEBUS"))}
     env.update(MiniBusVerification=name, ASPIRE_CONTAINER_RUNTIME=runner["RUNTIME"],
                ASPIRE_ALLOW_UNSECURED_TRANSPORT="true", DOTNET_ENVIRONMENT="Development",
                ASPNETCORE_URLS=f'http://localhost:{ports["Dashboard"]}',

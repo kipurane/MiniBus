@@ -27,6 +27,30 @@ namespace MiniBus.AcceptanceTests;
 public sealed class ReferenceSolutionAcceptanceTests
 {
     [Fact]
+    public async Task InventoryReservations_DefaultAppendsAndShowcaseUsesSeparateStorage()
+    {
+        using var provider = BuildInventorySampleStyleProvider();
+        var processor = provider.GetRequiredService<MiniBusProcessor>();
+        var message = new ReserveInventory("invoice", "customer", "sku", 1);
+        for (var i = 0; i < 2; i++)
+        {
+            var actions = new RecordingMessageActions();
+            await processor.ProcessAsync(CreateReceivedMessage(message, "delivery", "flow"), actions);
+            Assert.NotNull(actions.CompletedMessage);
+        }
+        Assert.Equal(2, provider.GetRequiredService<InventoryReservationLog>().Reservations.Count);
+
+        var configuration = CreateInventoryConfiguration();
+        configuration["ShowcaseSession"] = "minibus-check-test";
+        configuration["ShowcaseSql"] = "Server=localhost,1433;Database=master";
+        using var showcase = new ServiceCollection().AddInventoryMiniBus(configuration).BuildServiceProvider();
+        Assert.NotNull(showcase.GetService<ShowcaseReservation>());
+        Assert.Null(showcase.GetService<SqlInventoryReservations>());
+        configuration["InventoryReservationsSql"] = "Server=unused";
+        Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddInventoryMiniBus(configuration));
+    }
+
+    [Fact]
     public async Task SampleExporter_ObservesInventoryRetriesAndDeadLetterThroughBothHosts()
     {
         var directory = Directory.CreateTempSubdirectory();
@@ -389,6 +413,86 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
     public SqlBackedReferenceSolutionAcceptanceTests(SqlServerFixture fixture)
     {
         _fixture = fixture;
+    }
+
+    [SqlServerFact]
+    public async Task InventoryReservations_RaceRestartAndConflictPreserveCommittedDetails()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        var schema = $"[{database.SchemaName}]";
+        var script = await File.ReadAllTextAsync(Path.GetFullPath(
+            "../../../../../samples/MiniBus.Samples.Inventory.FunctionApp/InventoryReservations.sql",
+            AppContext.BaseDirectory));
+        await database.ExecuteNonQueryAsync(script.Replace("[dbo]", schema, StringComparison.Ordinal));
+        var table = $"{schema}.[InventoryReservations]";
+        var original = new ReserveInventory("invoice", "buyer", "sku", 2);
+
+        ServiceProvider Worker()
+        {
+            var configuration = ReferenceSolutionAcceptanceTests.CreateInventoryConfiguration();
+            configuration["InventoryReservationsSql"] = database.ConnectionString;
+            configuration["InventoryReservationsSchema"] = database.SchemaName;
+            var services = new ServiceCollection();
+            services.AddLogging();
+            Samples.Inventory.FunctionApp.Program.ConfigureServices(services, configuration);
+            return services.BuildServiceProvider();
+        }
+
+        static async Task Deliver(ServiceProvider worker, ReserveInventory command, string id, bool conflict = false)
+        {
+            var actions = new ReferenceSolutionAcceptanceTests.RecordingMessageActions();
+            var message = ReferenceSolutionAcceptanceTests.CreateReceivedMessage(command, id, "flow");
+            await worker.GetRequiredService<MiniBusProcessor>().ProcessAsync(message, actions);
+            Assert.Same(message, conflict ? actions.DeadLetteredMessage : actions.CompletedMessage);
+            Assert.Null(conflict ? actions.CompletedMessage : actions.DeadLetteredMessage);
+            Assert.Empty(worker.GetRequiredService<InventoryReservationLog>().Reservations);
+        }
+
+        using (var first = Worker())
+        using (var second = Worker())
+        {
+            await Task.WhenAll(Deliver(first, original, "a"), Deliver(second, original, "b"));
+            Assert.Equal(1, await database.CountRowsAsync(table));
+            var interrupted = ReferenceSolutionAcceptanceTests.CreateReceivedMessage(
+                original with { InvoiceId = "Invoice" }, "lost", "flow");
+            await Assert.ThrowsAsync<IOException>(() => first.GetRequiredService<MiniBusProcessor>()
+                .ProcessAsync(interrupted, new InterruptedCompletion()));
+            Assert.Equal(2, await database.CountRowsAsync(table));
+        }
+
+        using var restarted = Worker();
+        await Deliver(restarted, original with { InvoiceId = "Invoice" }, "lost");
+        Assert.Equal(2, await database.CountRowsAsync(table));
+        await Deliver(restarted, original with { InvoiceId = "invoice " }, "space");
+        Assert.Equal(3, await database.CountRowsAsync(table));
+        var nulSuffix = original with { InvoiceId = "invoice\0" };
+        await Deliver(restarted, nulSuffix, "nul");
+        Assert.Equal(4, await database.CountRowsAsync(table));
+        await Deliver(restarted, nulSuffix, "nul-replay");
+        Assert.Equal(4, await database.CountRowsAsync(table));
+        foreach (var conflict in new[]
+        {
+            original with { CustomerId = "Buyer" },
+            original with { Sku = "sku " },
+            original with { Quantity = 3 }
+        })
+        {
+            await Deliver(restarted, conflict, "a", conflict: true);
+            var rows = await database.QueryStringsAsync(
+                $"SELECT CONCAT(InvoiceId, '|', CustomerId, '|', Sku, '|', Quantity) FROM {table}");
+            Assert.Equal(new[] { "Invoice|buyer|sku|2", "invoice\0|buyer|sku|2", "invoice |buyer|sku|2", "invoice|buyer|sku|2" },
+                rows.Order(StringComparer.Ordinal));
+        }
+    }
+
+    private sealed class InterruptedCompletion : IMiniBusMessageActions
+    {
+        public Task CompleteMessageAsync(ServiceBusReceivedMessage message, CancellationToken cancellationToken = default)
+            => throw new IOException("Completion interrupted.");
+
+        public Task DeadLetterMessageAsync(ServiceBusReceivedMessage message, string deadLetterReason,
+            string? deadLetterErrorDescription = null, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("Unexpected dead letter.");
     }
 
     [SqlServerFact]
@@ -1136,6 +1240,7 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
                 IF OBJECT_ID(N'{SchemaName}.Inbox', N'U') IS NOT NULL
                     DROP TABLE {InboxTableName};
 
+                DROP TABLE IF EXISTS [{SchemaName}].InventoryReservations;
                 DROP TABLE IF EXISTS [{SchemaName}].Invoices;
 
                 IF SCHEMA_ID(N'{SchemaName}') IS NOT NULL
