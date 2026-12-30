@@ -6,7 +6,7 @@ See the [project guide](project.md) for architecture and design decisions.
 
 ### Production deployment priorities
 
-Choose the first actionable item in order. When Azure runs are blocked, start with the [local deployment work](#local-deployment-work). [Windows verification](#first-class-windows-development-support) needs native hosts. Revisit [host-independent processing](#architecture-review-follow-ups) only when a second host has concrete requirements.
+Choose the first actionable item in order. When Azure runs are blocked, start with the [local deployment work](#local-deployment-work). For tooling work, start with [visual operations and system understanding](#visual-operations-and-system-understanding). [Windows verification](#first-class-windows-development-support) needs native hosts. Revisit [host-independent processing](#architecture-review-follow-ups) only when a second host has concrete requirements.
 
 #### P0 — Deploy and validate on Azure
 
@@ -47,6 +47,45 @@ The [review of d3b92a0](../docs/architecture-review.md#architecture-follow-ups) 
 - [x] **Recover interrupted showcase submissions** [Verification](changes/recover-showcase-submissions/tasks.md#verification) (`recover-showcase-submissions`). Make order creation and the intent to send durable together. Evaluate the SQL producer outbox. Exercise failure before send, lost acknowledgement and restart. Show unresolved submissions and let the presenter continue safely without duplicating an invoice.
 - [x] **Expose dead-letter recovery status** [Verification](changes/expose-dead-letter-recovery-status/tasks.md#verification) (`expose-dead-letter-recovery-status`). Provide an authorized, read-only status query in tooling. Move journal parsing out of the showcase. Test missing, unreadable, uncertain, acknowledged and completed records after restart. Keep settlement evidence separate from reservation evidence.
 - [ ] **Evaluate host-independent processing** (`evaluate-host-independent-processing`). When a second host is proposed, map what it shares with the Functions pipeline. Record whether extraction is warranted. Verify equivalent retry scopes, duplicate handling, commit order and settlement behavior before moving orchestration. Keep Azure SDK types out of Core.
+
+### Visual operations and system understanding
+
+Help a developer discover how endpoints connect and an operator follow a failed order from the system map to the relevant records. Priorities here apply within tooling. Work from top to bottom within each phase. UI numbers are stable references.
+
+Extend [Tooling Core](../src/MiniBus.Tooling.Core) and [Tooling Web](../src/MiniBus.Tooling.Web/README.md). Keep the catalog usable without a running broker, SQL or a monitoring backend. Add observations independently, with source, time, scope and any truncation. Distinguish declared routes, observed traffic and confirmed business effects. Keep inspection read-only and retain the [recovery safeguards](#production-tooling).
+
+#### P0 — Discover the system and inspect an endpoint
+
+- [ ] **UI-01 · Endpoint metadata and discovery.** Export and load a versioned catalog of logical endpoints, stable message identities, handlers, inputs, outgoing routes, persistence and dispatcher ownership. Reuse [endpoint declarations](../src/MiniBus.AzureFunctions/DependencyInjection/MiniBusEndpointValidationOptions.cs) where available. Group replicas under one endpoint per environment, flag conflicting declarations and exclude secrets.
+- [ ] **UI-02 · Bounded contexts.** Allow an optional business context, description, owner and tags. Support a flat view and an ungrouped section. Verify moving an endpoint between contexts leaves routing, persistence keys and permissions unchanged.
+- [ ] **UI-03 · Endpoint directory.** Search by endpoint or owner and filter by context, tag and health. Show recent activity when available. Keep endpoints with no observations discoverable and distinguish them from measured inactivity.
+- [ ] **UI-04 · Interactive system map.** Expand contexts, select endpoints and follow directed commands, event subscriptions and scheduled messages. Show fan-out, self-subscriptions and destinations without declared consumers. Offer equivalent keyboard navigation through a route list.
+- [ ] **UI-05 · Endpoint pages.** Give each endpoint a stable environment-scoped link. Show dependencies, handlers, effective settings and available health evidence. Open filtered inbox, outbox, saga and dead-letter views where ownership is established. Verify a producer, a SQL endpoint and a direct consumer expose different capabilities.
+- [ ] **UI-06 · Shared access across endpoints.** Before enabling shared multi-endpoint views, extend [endpoint authorization](../src/MiniBus.Tooling.Web/README.md#shared-host-with-entra-id). Check access and audit before reads. Test that hidden endpoints cannot be inferred through edges, totals, search, exports or direct URLs. Preserve existing single-endpoint restrictions by default.
+
+**First local milestone.** Run UI-01 through UI-05 against the [Showcase](../samples/MiniBus.Samples.Showcase/README.md). Follow Showcase → Billing → Inventory, locate the failed reservation and inspect the matching dead letter. Repeat with telemetry disconnected. The map must still explain the configured routes. Keep this milestone local until UI-06 passes.
+
+#### P1 — Monitor delivery and investigate incidents
+
+- [ ] **UI-07 · Live monitoring.** Reuse [health snapshots](../src/MiniBus.Tooling.Web/README.md#operational-health) and the [sample processing export](#local-deployment-work). Support bounded refresh intervals, pause and resume. Prevent overlapping reads and stale responses. Test a stalled export, an independent SQL outage and recovery.
+- [ ] **UI-09 · Message journeys.** Combine timelines with [processing diagnostics](../src/MiniBus.Tooling.Cli/README.md#correlate-processing-diagnostics). Follow causation across endpoints, branching sends, retries, settlement and replay. Flag ambiguous IDs and missing evidence. Demonstrate the Showcase outage and recovery with one confirmed reservation and unchanged Billing effects.
+- [ ] **UI-12 · Dead-letter investigation.** Bring [CLI grouping](changes/group-dead-letter-failures/tasks.md#verification) to the browser. Group a bounded sample by endpoint, contract and sanitized reason. Show time distribution, representative metadata and trace links. Label sample size and independently observed queue depth.
+- [ ] **UI-13 · Outbox and dispatcher monitoring.** Show backlog, oldest eligible age, progress, drain rate, expired claims, retries and quarantine. Link to affected rows. Stop and restart a dispatcher to demonstrate a stall and subsequent drain. Leave rates unknown without sufficient samples.
+- [ ] **UI-14 · Configuration drift.** Present [doctor results](../src/MiniBus.Tooling.Cli/README.md#deployment-doctor) beside affected routes and endpoints. Compare declared and deployed queues, filters, session modes and dispatcher assignments. Distinguish confirmed drift from missing permissions or evidence.
+- [ ] **UI-10 · Message contract explorer.** From a route, inspect the stable identity, aliases, available schema versions, producers and consumers. Find a renamed contract through a legacy identity and flag unresolved mappings without displaying payloads.
+- [ ] **UI-11 · Saga monitoring.** Surface [saga diagnosis](changes/diagnose-stalled-sagas/tasks.md#verification), redacted stages, recorded transitions, timeout deadlines and completion. Distinguish a scheduled timeout from a handled one. Show gaps when only current state survives.
+- [ ] **UI-08 · Performance trends.** Use a configured history source for throughput, processing p50/p95/p99, retries, failures and duplicate suppression. Compare arrivals and settlements on the same input. Exercise the [saturation and recovery example](../docs/monitoring/README.md#detect-downstream-saturation) and preserve missing intervals.
+
+#### P2 — Understand change and business impact
+
+- [ ] **UI-20 · Infrastructure explorer.** Connect catalog entries to queues, topics, subscriptions, SQL stores, dispatchers and Blob dependencies. Show shared ownership, unmatched resources and incomplete inventory without exposing credentials.
+- [ ] **UI-21 · Architecture documentation export.** Generate deterministic Mermaid and Markdown from authorized catalog entries. Test context grouping, escaped labels and readable route changes in a version-control diff.
+- [ ] **UI-16 · Dependency impact analysis.** Use the map and contract explorer to trace direct and indirect consumers of a selected endpoint or contract. Handle cycles and fan-out. Label potential impact separately from observed failures.
+- [ ] **UI-15 · Business process explorer.** Let applications describe cross-endpoint milestones and supply redacted outcome evidence. Use UI-09 to show completed, waiting, failed and unknown steps for one order. Verify receipt dispatch alone cannot confirm customer delivery.
+- [ ] **UI-22 · External observability integration.** Open scoped traces and dashboards in configured OpenTelemetry viewers, Grafana and Application Insights. Preserve environment and time range, validate destinations and handle unavailable providers without breaking local inspection.
+- [ ] **UI-17 · Deployment history and comparison.** Compare versioned catalog snapshots, contract and route changes, effective settings and performance windows across deployments. Show mixed versions during rollout and identify rollback.
+- [ ] **UI-18 · Incident timeline.** Align deployment events, outages, queue growth, retries and recovery across affected endpoints. Show gaps and clock discrepancies. Verify the timeline distinguishes service restoration from backlog drain.
+- [ ] **UI-19 · Custom operational dashboards.** Save role-specific layouts, selected contexts, metrics and time ranges. Recheck permissions on reopen and handle removed endpoints or providers without leaking previous results.
 
 ### Production tooling
 
@@ -309,8 +348,8 @@ Extend the [interactive showcase](changes/add-interactive-showcase/proposal.md) 
 
 ### Deferred tooling
 
-- [ ] Add browser inventory if [targeted DLQ inspection](#tooling-and-local-operations) and CLI discovery prove insufficient. Defer a full Service Bus Explorer replacement until specific gaps justify it.
-- [ ] Add Azure Monitor/Application Insights query integration for hosted UI diagnostics if local structured log reading is not enough.
+- [ ] Revisit a full Service Bus Explorer replacement only if [UI-20](#visual-operations-and-system-understanding) leaves concrete operator needs unmet.
+- [ ] Add direct Azure Monitor or Application Insights queries if local diagnostics and [UI-22](#visual-operations-and-system-understanding) links prove insufficient.
 - [ ] Add a durable MiniBus-native audit/event store if SQL inbox/outbox/saga state plus logs/traces cannot answer message timeline questions reliably.
 - [ ] Add remote Azure Container Apps or Container Apps Environment deployment templates for the tooling API/UI if local tooling proves useful enough.
 - [ ] Evaluate bounded group retries and historical replay after single-message recovery is proven. Apply the [production recovery safeguards](#production-tooling) to each operation. Keep unrestricted bulk replay out of scope.
