@@ -9,11 +9,16 @@ permissions:
   contents: read
 
 jobs:
-  live-azure-servicebus:
+  changes:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
        github.event.pull_request.user.login != 'dependabot[bot]')
+    uses: ./.github/workflows/changes.yml
+
+  live-azure-servicebus:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: live-azure-servicebus-tests

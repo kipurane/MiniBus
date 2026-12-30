@@ -11,7 +11,12 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+
   solution:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     name: Build and test without infrastructure
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -36,6 +41,8 @@ jobs:
           MINIBUS_REQUIRE_BICEP: "1"
 
   windows:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     name: Build and test on Windows
     runs-on: windows-latest
     timeout-minutes: 20
@@ -61,6 +68,8 @@ jobs:
       - run: python eng/verify.py quick
 
   client:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     name: TypeScript and Vite build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -78,6 +87,8 @@ jobs:
       - run: python3 eng/verify.py quick client
 
   packages:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     name: Release package consumers
     runs-on: ubuntu-24.04
     timeout-minutes: 20

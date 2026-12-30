@@ -11,7 +11,13 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+
   integration:
+    needs: changes
+    # Run this required check even if change detection fails.
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     name: SQL Server, Azurite and Service Bus emulator
     runs-on: ubuntu-24.04
     timeout-minutes: 30

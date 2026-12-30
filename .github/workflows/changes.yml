@@ -1,0 +1,41 @@
+name: Classify changes
+
+on:
+  workflow_call:
+    outputs:
+      docs_only:
+        value: ${{ jobs.changes.outputs.docs_only }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.BASE != ''
+        with:
+          # PR checkouts are merge commits. Pushes and merge groups can span many commits.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || '0' }}
+          persist-credentials: false
+
+      - id: diff
+        if: env.BASE != ''
+        shell: bash
+        run: |
+          # Only skip on a successful, empty diff. Count both sides of renames.
+          # Release verification runs the C# example from this packaged README.
+          if git diff --quiet --no-renames "$BASE" HEAD -- src/MiniBus.AzureFunctions.Testing/README.md &&
+             git diff --quiet --no-renames "$BASE" HEAD -- \
+            ':(exclude)*.md' ':(exclude)openspec/**' \
+            ':(exclude)docs/*.html' ':(exclude)docs/*.css' ':(exclude)docs/*.js' \
+            ':(exclude)docs/images/**' ':(exclude)docs/assets/**' \
+            ':(exclude)docs/CNAME' ':(exclude)docs/.nojekyll'; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          fi
