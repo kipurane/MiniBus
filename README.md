@@ -391,6 +391,8 @@ Ripgrep searches the tooling client sources by default. To inspect its generated
 
 ### Pull request checks
 
+For pull requests, merge groups and pushes to `main`, [the change filter](.github/workflows/changes.yml) skips build, test, package and audit jobs when only Markdown, OpenSpec or GitHub Pages files change. The workflows still report skipped jobs so the required integration check can resolve. Changes to other files, including `docs/recover-outbox.sql`, run the usual checks. Manual and scheduled runs bypass the filter.
+
 The [verification workflow](.github/workflows/verify.yml) runs four independent jobs on pull requests, merge groups, pushes to `main` and manual dispatch. No job needs service credentials, a container runtime or license acceptance.
 
 Run `python3 eng/verify.py quick solution` for restore, build, Python runner checks and serial .NET tests with the offline filter.
