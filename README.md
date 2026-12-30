@@ -166,35 +166,44 @@ python eng/verify.py quick
 
 Expect a successful solution restore and build, runner and offline .NET tests, and client install, tests and build. For a build alone, run `dotnet build MiniBus.sln`. Neither path requires Azure credentials.
 
-### Configure Docker Desktop and run integration tests
+### Configure Podman and run integration tests
 
-For local services, enable hardware virtualization and check [Docker Desktop requirements](https://docs.docker.com/desktop/setup/install/windows-install/). If WSL is missing, run the following in an administrator PowerShell window and restart Windows when prompted.
+For local services, enable hardware virtualization and check the [Podman prerequisites for Windows](https://podman-desktop.io/docs/installation/windows-install/installing-podman-with-podman-desktop/). If WSL is missing, run the following in an administrator PowerShell window and restart Windows when prompted.
 
 ```powershell
 wsl --install --no-distribution
 ```
 
-Update WSL and install Docker Desktop. Install Azure Functions Core Tools v4 for Aspire.
+Update WSL and install Podman, Podman Desktop for Compose setup and Azure Functions Core Tools v4 for Aspire. Select the WSL 2 provider when prompted.
 
 ```powershell
 wsl --update
-winget install --exact --id Docker.DockerDesktop
+winget install --exact --id RedHat.Podman
+winget install --exact --id RedHat.Podman-Desktop
 winget install --exact --id Microsoft.Azure.FunctionsCoreTools
 ```
 
-Start Docker Desktop, select the [WSL 2 engine](https://docs.docker.com/desktop/features/wsl/) under Settings → General and switch to Linux containers if necessary. Wait for the engine to start. Open a fresh, regular PowerShell session in the checkout. Expect `linux`, a Compose version and a 4.x Functions version.
+Open a fresh, regular PowerShell session in the checkout. Run `podman machine list`. On a fresh installation with no machines, create and start the default Linux machine.
 
 ```powershell
-docker info --format '{{.OSType}}'
-docker compose version
+podman machine init
+podman machine start
+```
+
+If you already have a default machine, skip initialization and run `podman machine start` only if it is stopped. In Podman Desktop, open **Settings → Resources** and choose **Setup** on the [Compose tile](https://podman-desktop.io/docs/compose/setting-up-compose) if needed. Reopen PowerShell at the repository root to refresh PATH. Expect a running machine, a Linux host, a Compose version and a 4.x Functions version.
+
+```powershell
+podman machine list
+podman info --format '{{.Host.OS}}'
+podman compose version
 func --version
 ```
 
-Continue only if you accept the SQL Server and Service Bus emulator license terms. Keep these settings in this session only.
+Windows defaults to Docker in the verification runner. Select Podman explicitly for both verification and interactive Aspire. Continue only if you accept the SQL Server and Service Bus emulator license terms. Keep these settings in this session only.
 
 ```powershell
-$env:MINIBUS_CONTAINER_RUNTIME = 'docker'
-$env:ASPIRE_CONTAINER_RUNTIME = 'docker'
+$env:MINIBUS_CONTAINER_RUNTIME = 'podman'
+$env:ASPIRE_CONTAINER_RUNTIME = 'podman'
 $env:ACCEPT_EULA = 'Y'
 python eng/verify.py preflight
 ```
@@ -227,7 +236,7 @@ dotnet samples/MiniBus.Samples.Billing.FunctionApp/bin/Debug/net10.0/MiniBus.Sam
 
 Look for `Seeded CreateInvoice` and the invoice ID. In the AppHost window, press Ctrl+C and wait for shutdown.
 
-**If ports are busy**, check that **Isolated Aspire** is ready. In the original session with the Docker and license settings, run the automated workflow on free ports. It starts its own stack, seeds Billing, checks Inventory and shuts down.
+**If ports are busy**, check that **Isolated Aspire** is ready. In the original session with the Podman and license settings, run the automated workflow on free ports. It starts its own stack, seeds Billing, checks Inventory and shuts down.
 
 ```powershell
 python eng/verify.py aspire
