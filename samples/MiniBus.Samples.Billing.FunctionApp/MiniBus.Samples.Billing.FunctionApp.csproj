@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <Import Project="..\..\src\MiniBus.AzureFunctions.SourceGenerators\MiniBus.AzureFunctions.SourceGenerators.props" />
+
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -17,6 +19,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\MiniBus.AzureFunctions.SourceGenerators\MiniBus.AzureFunctions.SourceGenerators.csproj"
+              OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\MiniBus.Samples.Contracts\MiniBus.Samples.Contracts.csproj" />
     <ProjectReference Include="..\..\src\MiniBus.Core\MiniBus.Core.csproj" />
     <ProjectReference Include="..\..\src\MiniBus.AzureFunctions\MiniBus.AzureFunctions.csproj" />

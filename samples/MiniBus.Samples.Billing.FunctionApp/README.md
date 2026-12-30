@@ -4,7 +4,7 @@ Set `BillingRequireSharedState=true` before scaling. This flag or a nonblank `WE
 
 This sample is the runnable Billing reference workflow for MiniBus. Together with the sibling Inventory Function App under `samples/MiniBus.Samples.Inventory.FunctionApp`, it shows a focused two-endpoint local path through Azure Service Bus transport:
 
-- manual queue and topic/subscription Service Bus trigger wrappers
+- [generated queue and subscription triggers](BillingTriggers.cs) with manual settlement
 - `AddMiniBusAzureFunctions` registration
 - `SystemTextJsonMessageSerializer` registration
 - a command handler that publishes `InvoiceCreated`, sends `ReserveInventory` to Inventory, and sends `SendInvoiceReceipt`
@@ -113,14 +113,14 @@ If that terminal is already in `samples/MiniBus.Samples.Billing.FunctionApp`, us
 
 The seed command sends `CreateInvoice` to the emulator-backed `billing-queue` with MiniBus message-type, message-id, content-type, and correlation metadata. The running Functions hosts should then show:
 
-1. `BillingInputFunction` processing the command.
+1. `BillingInput` processing the command.
 2. `CreateInvoiceHandler` logging invoice creation.
 3. `Billing sample sent Service Bus message ... to inventory-queue.` for the Inventory command.
 4. `InventoryInputFunction` processing the `ReserveInventory` command.
 5. `ReserveInventoryHandler` logging the reservation.
 6. `Billing sample sent Service Bus message ... to billing-receipts.` for the receipt command.
 7. `Billing sample sent Service Bus message ... to domain-events.` for the `InvoiceCreated` publication.
-8. `BillingEventsFunction` processing the `billing` subscription copy.
+8. `BillingEvents` processing the `billing` subscription copy.
 9. `Billing sample scheduled Service Bus message ... to billing-timeouts ...` after the Billing saga requests its timeout.
 
 The default local connection string lives in `local.settings.json`:
@@ -161,10 +161,10 @@ Compare [Billing routes](MiniBusFunctionAppConfiguration.cs), [Inventory input](
 
 | Operation | Destination | What to verify |
 | --- | --- | --- |
-| Seed `CreateInvoice` | `billing-queue` | The seed client can send and [BillingInput](BillingInputFunction.cs) listens. Billing can also schedule retries here. |
+| Seed `CreateInvoice` | `billing-queue` | The seed client can send and [BillingInput](BillingTriggers.cs) listens. Billing can also schedule retries here. |
 | Send `ReserveInventory` | `inventory-queue` | Inventory listens. It uses immediate retries only. |
 | Send `SendInvoiceReceipt` | `billing-receipts` | Verify receipt arrival. The sample has no receipt consumer. |
-| Publish `InvoiceCreated` | `domain-events` | [BillingEvents](BillingEventsFunction.cs) listens on subscription `billing`. |
+| Publish `InvoiceCreated` | `domain-events` | [BillingEvents](BillingTriggers.cs) listens on subscription `billing`. |
 | Schedule `InvoicePaymentTimeout` | `billing-timeouts` | Verify the [saga](Sagas/BillingSaga.cs) schedule is accepted for seven days later. The sample has no timeout trigger. Add a consumer and verify delivery before relying on timeout handling. |
 
 The emulator declares no custom rule for `billing`. Inspect all deployed rules. On a shared topic, match the message subject `billing.invoice-created` from the [contract mapping](../MiniBus.Samples.Contracts/SampleMessageIdentities.cs) and remove any catch-all rule if only invoices should arrive. In a test namespace, publish a matching event and an unrelated event and check which reach the subscription.
@@ -219,7 +219,7 @@ The sample compose file exposes its SQL Server dependency on `localhost:14333` f
    ./samples/MiniBus.Samples.Billing.FunctionApp/seed-local.sh
    ```
 
-6. Drain the outbox after `BillingInputFunction` has processed the command.
+6. Drain the outbox after `BillingInput` has processed the command.
 
    For local troubleshooting or scripted acceptance paths, run the manual drain command from the repository root:
 
@@ -227,7 +227,7 @@ The sample compose file exposes its SQL Server dependency on `localhost:14333` f
    ./samples/MiniBus.Samples.Billing.FunctionApp/drain-outbox-local.sh
    ```
 
-   The first drain sends the captured receipt command, `ReserveInventory` command, and `InvoiceCreated` event through the configured Service Bus routes. After `BillingEventsFunction` processes the event, run the drain command again to dispatch the captured `InvoicePaymentTimeout` schedule. The command reports how many pending Billing outbox operations were dispatched each time.
+   The first drain sends the captured receipt command, `ReserveInventory` command, and `InvoiceCreated` event through the configured Service Bus routes. After `BillingEvents` processes the event, run the drain command again to dispatch the captured `InvoicePaymentTimeout` schedule. The command reports how many pending Billing outbox operations were dispatched each time.
 
    For the preferred Azure Functions reference shape, run the separate timer-triggered dispatcher Function App instead:
 
@@ -261,13 +261,6 @@ The emulator is the local reference path, not the cloud parity proof. Data and e
 
 `BillingSaga` uses Azure Service Bus scheduled messages for timeout requests and the emulator acceptance path verifies that scheduling call succeeds, directly or after SQL outbox drain depending on the workflow. The sample timeout is due after seven days, so the quick local workflow does not wait for the timeout message to be delivered back to the Function App.
 
-Manual wrappers remain the clearest sample default because the trigger boundary stays visible in source. Applications that prefer generated wrappers can reference `MiniBus.AzureFunctions.SourceGenerators` and declare queue or topic/subscription inputs with assembly attributes:
-
-```csharp
-using MiniBus.AzureFunctions.SourceGenerators.Declarations;
-
-[assembly: MiniBusSourceGeneratedServiceBusQueueFunction("BillingInput", "billing-queue", "ServiceBus")]
-[assembly: MiniBusSourceGeneratedServiceBusTopicFunction("BillingEvents", "domain-events", "billing", "ServiceBus")]
-```
+The [Billing project](MiniBus.Samples.Billing.FunctionApp.csproj) references the source generator as an analyzer and imports its build settings explicitly. The Functions SDK uses compiled metadata and the default executor because its own generators cannot see functions produced by another generator. Keep both settings when using a project reference. The NuGet package imports them automatically. See [published host verification](../../docs/hosted-delivery.md#check-the-published-billing-hosts).
 
 SQL inbox/outbox and saga persistence remain opt-in in the Billing sample. Inventory intentionally stays small in this slice: it demonstrates a second endpoint and command ownership without adding SQL persistence, an `InventoryReserved` event, or a broader order workflow. The SQL-backed workflow above keeps schema application and outbox draining visible because production applications own those deployment and scheduling choices.

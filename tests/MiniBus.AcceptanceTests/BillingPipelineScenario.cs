@@ -6,7 +6,6 @@ using Azure.Messaging.ServiceBus;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using MiniBus.AzureFunctions.SourceGenerators.Declarations;
 using MiniBus.AzureServiceBus.Dispatching;
 using MiniBus.AzureServiceBus.TransportMessageMapping;
 using MiniBus.Core.Context;
@@ -20,9 +19,6 @@ using MiniBus.Samples.Contracts.Billing;
 using MiniBus.Samples.Contracts.Inventory;
 using Database = MiniBus.AcceptanceTests.SqlBackedReferenceSolutionAcceptanceTests.SqlServerTestDatabase;
 using Dispatcher = DispatcherApp::MiniBus.Samples.Billing.OutboxDispatcher.FunctionApp.BillingOutboxDispatcherFunction;
-
-[assembly: MiniBusSourceGeneratedServiceBusQueueFunction("PipelineInput", BillingTopology.InputQueue, BillingTopology.ServiceBusConnectionSetting)]
-[assembly: MiniBusSourceGeneratedServiceBusTopicFunction("PipelineEvents", BillingTopology.EventsTopic, BillingTopology.BillingSubscription, BillingTopology.ServiceBusConnectionSetting)]
 
 namespace MiniBus.AcceptanceTests;
 
@@ -55,8 +51,8 @@ internal static class BillingPipelineScenario
                 fault ? invoices[0] : null)));
         await using var provider = services.BuildServiceProvider(validateScopes: true);
         var timer = ActivatorUtilities.CreateInstance<Dispatcher>(provider);
-        var input = Trigger(provider, "PipelineInput");
-        var events = Trigger(provider, "PipelineEvents");
+        var input = Trigger(provider, "BillingInput");
+        var events = Trigger(provider, "BillingEvents");
 
         await using var client = new ServiceBusClient(bus);
         await using var sender = new AzureServiceBusSender(client);
@@ -204,7 +200,7 @@ internal static class BillingPipelineScenario
 
     private static InvokeTrigger Trigger(IServiceProvider provider, string name)
     {
-        var method = typeof(BillingPipelineScenario).Assembly.GetTypes()
+        var method = typeof(BillingSeedResult).Assembly.GetTypes()
             .Where(type => type.Namespace == "MiniBus.AzureFunctions.__Generated")
             .Select(type => type.GetMethod("RunAsync"))
             .Single(method => method?.GetCustomAttribute<FunctionAttribute>()?.Name == name)!;

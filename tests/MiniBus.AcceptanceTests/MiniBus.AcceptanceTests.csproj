@@ -32,8 +32,6 @@
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="../../src/MiniBus.AzureFunctions.SourceGenerators/MiniBus.AzureFunctions.SourceGenerators.csproj"
-                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
         <Compile Include="../../eng/DeliveryBenchmark/FaultSender.cs" Link="FaultSender.cs" />
         <Using Include="Xunit" />
         <Compile Include="../../samples/MiniBus.Samples.AppHost/LocalPorts.cs" Link="LocalPorts.cs" />
