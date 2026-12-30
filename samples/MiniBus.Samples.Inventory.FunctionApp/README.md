@@ -1,5 +1,7 @@
 # MiniBus.Samples.Inventory.FunctionApp
 
+For optional local failure and retry counts, [enable processing health export](../../src/MiniBus.Tooling.Cli/README.md#export-from-the-local-sample-workers) before starting both workers.
+
 This sample is the Inventory endpoint for the emulator-backed Billing reference workflow. It owns `inventory-queue`, processes `ReserveInventory`, and keeps its handler code independent from Azure SDK trigger types.
 
 Build it without local infrastructure:

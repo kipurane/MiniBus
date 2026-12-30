@@ -51,6 +51,67 @@ public sealed class ReferenceSolutionAcceptanceTests
     }
 
     [Fact]
+    public async Task SampleExporter_ObservesInventoryRetriesAndDeadLetterThroughBothHosts()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var inventory = new HostBuilder().ConfigureServices(services =>
+            {
+                var configuration = CreateInventoryConfiguration();
+                configuration["MINIBUS_SAMPLE_PROCESSING_DIRECTORY"] = directory.FullName;
+                Samples.Inventory.FunctionApp.Program.ConfigureServices(services, configuration);
+                services.Replace(ServiceDescriptor.Transient<IHandleMessages<ReserveInventory>, FailingReservation>());
+            }).Build();
+            var id = Guid.NewGuid().ToString("N");
+            var delivery = CreateReceivedMessage(new ReserveInventory("invoice", "customer", "sku", 1), id, "flow");
+            var actions = new RecordingMessageActions();
+            await inventory.Services.GetRequiredService<MiniBusProcessor>().ProcessAsync(delivery, actions);
+            Assert.Same(delivery, actions.DeadLetteredMessage);
+
+            // Start the publishers after processing so the initial tick includes the observation.
+            await inventory.StartAsync();
+            await WaitForFile("inventory.json");
+            using var billing = new HostBuilder().ConfigureServices(services =>
+            {
+                var configuration = CreateBillingConfiguration();
+                configuration["MINIBUS_SAMPLE_PROCESSING_DIRECTORY"] = directory.FullName;
+                Samples.Billing.FunctionApp.Program.ConfigureServices(services, configuration);
+                services.RemoveAll<IAzureServiceBusSender>();
+                services.AddSingleton<IAzureServiceBusSender>(new RecordingServiceBusSender());
+            }).Build();
+            await billing.StartAsync();
+            var path = await WaitForFile("processing.json");
+            var snapshot = await Tooling.Core.MiniBusHealth.ReadProcessingAsync(path);
+            Assert.Equal(new Tooling.Core.ProcessingEndpoint("Inventory", 1, id, 3, id),
+                snapshot!.Endpoints.Single(row => row.EndpointName == "Inventory"));
+            await billing.StopAsync();
+            await inventory.StopAsync();
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+
+        async Task<string> WaitForFile(string name)
+        {
+            var path = Path.Combine(directory.FullName, name);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!File.Exists(path))
+            {
+                await Task.Delay(20, timeout.Token);
+            }
+            return path;
+        }
+    }
+
+    private sealed class FailingReservation : IHandleMessages<ReserveInventory>
+    {
+        public Task Handle(ReserveInventory message, MiniBusContext context, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Reservation unavailable");
+    }
+
+    [Fact]
     public async Task HandlerSql_RejectsCommandsOutsideProcessingAndWithPersistenceDisabled()
     {
         var services = new ServiceCollection();

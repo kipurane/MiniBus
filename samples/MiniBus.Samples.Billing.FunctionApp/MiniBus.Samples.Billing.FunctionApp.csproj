@@ -37,4 +37,7 @@
           CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../SampleProcessingHealth.cs" Link="SampleProcessingHealth.cs" />
+  </ItemGroup>
 </Project>

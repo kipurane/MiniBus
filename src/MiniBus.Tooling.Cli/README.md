@@ -79,6 +79,22 @@ Use a trusted, access-controlled path and replace the file atomically. Include o
 
 Each invocation scans retained SQL history and enumerates broker inventory. Times for those reads mark the beginning of each observation. The providers can change independently. Compare successive snapshots to assess progress and tune polling to your deployment size.
 
+### Export from the local sample workers
+
+Create a fresh private directory and pass the same absolute path to the Billing and Inventory Functions processes. Use one worker process per endpoint on one machine. For example, set these variables before starting the workers and tools from the same shell.
+
+```sh
+export MINIBUS_SAMPLE_PROCESSING_DIRECTORY="$(mktemp -d)"
+export MINIBUS_TOOLING_PROCESSING_FILE="$MINIBUS_SAMPLE_PROCESSING_DIRECTORY/processing.json"
+export MiniBus__Tooling__ProcessingFile="$MINIBUS_TOOLING_PROCESSING_FILE"
+```
+
+[The sample exporter](https://github.com/kipurane/MiniBus/blob/main/samples/SampleProcessingHealth.cs) runs only when the directory is configured. Inventory replaces `inventory.json` on startup and every 30 seconds. Billing reads it on its own 30-second tick and atomically replaces `processing.json` with both rows. Allow a minute for both workers to report. Use `inventory.json` directly for Inventory alone. Keep the directory writable and private, and remove it after stopping both workers.
+
+Each row counts structured `MiniBus.Processing` outcomes since that process started. Restarts reset its totals. Zero means no matching outcomes observed. Each immediate or scheduled delayed retry adds one retry. Each propagated failure or dead letter adds one failure. These count events, so the same message can contribute to both totals. The exporter keeps the latest matching sample GUID, SQL outbox ID or retry ID. Use synthetic data only. If no such ID exists for a positive total, the count stays unknown until a safe example arrives. A missing or unreadable Inventory file leaves both Inventory counts unknown. A single invalid count or unsafe example leaves the other measurement available.
+
+Run `minibus health --format json`, check the telemetry row in `minibus doctor` with your deployment manifest, and refresh Health in the dashboard. Doctor checks coverage even when counts are positive. Other checks need their own settings. The combined timestamp uses the older observation. Stop either worker for over five minutes to see stale evidence and a failed telemetry check. Restart and refresh after both ticks to verify recovery. Failed writes leave the previous file in place and retry on the next tick. This example does not aggregate multiple replicas or retain counts across restarts.
+
 ## Deployment doctor
 
 Run `minibus doctor` or `minibus doctor --format json --schema MiniBus` before enabling traffic. The command only reads metadata, pending endpoint names and local files. It never creates containers, receives messages, starts dispatchers or changes grants. Exit 0 means all requested checks passed. Exit 1 means a failure or invalid usage. Exit 2 means incomplete evidence without a confirmed failure. Each JSON row contains `check`, `status` and `detail`. A `blocked` check indicates denied access. An `unavailable` check lacks a prerequisite or provider support.
