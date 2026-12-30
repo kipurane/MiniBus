@@ -84,7 +84,7 @@ Exercise incident scenarios across these changes. Stop a dispatcher, interrupt S
 Prioritize the other active backlog items before taking on further Windows work.
 
 - [ ] **Verify Docker Desktop integration on Windows.** [Procedure](../README.md#verify-docker-desktop-isolation-on-windows) and [pending Windows evidence](changes/verify-windows-docker-desktop/tasks.md#verification). Run the isolated integration suite against Linux containers for SQL Server, Azurite and the Service Bus emulator. Confirm required tests run without skips and cleanup leaves existing services available.
-- [ ] **Document Windows setup in PowerShell.** Add prerequisites and copyable commands to the [README](../README.md) for installing tools, configuring Docker Desktop, building, running tests and starting the Aspire sample. Verify the instructions from a clean Windows checkout.
+- [ ] **Document Windows setup in PowerShell.** [Guide](../README.md#windows-setup-in-powershell) and [pending clean checkout verification](changes/document-windows-setup/tasks.md#verification). Add prerequisites and copyable commands to the [README](../README.md) for installing tools, configuring Podman, building, running tests and starting the Aspire sample. Verify the instructions from a clean Windows checkout.
 
 #### Completed verification improvements
 

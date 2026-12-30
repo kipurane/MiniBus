@@ -11,19 +11,26 @@ import verify_aspire as aspire
 
 
 class AspireTests(unittest.TestCase):
+    ports = {key: i for i, key in enumerate([*aspire.INFRA.values(), *aspire.EXTRA], 31000)}
+
+    def test_isolated_apphost_uses_verification_runtime_over_inherited_setting(self):
+        for runtime, inherited in (("podman", "docker"), ("docker", "podman")):
+            with self.subTest(runtime=runtime), patch.dict(aspire.runner, RUNTIME=runtime), \
+                    patch.dict(os.environ, ASPIRE_CONTAINER_RUNTIME=inherited):
+                self.assertEqual(aspire.environment("private", self.ports)["ASPIRE_CONTAINER_RUNTIME"], runtime)
+
     def test_connections_match_allocated_ports_without_inherited_targets(self):
-        ports = {key: i for i, key in enumerate([*aspire.INFRA.values(), *aspire.EXTRA], 31000)}
         with patch.dict(os.environ, ServiceBus="external", BillingSql="external",
                         AzureWebJobsStorage="external", MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS="true"):
-            env = aspire.environment("private", ports)
+            env = aspire.environment("private", self.ports)
         self.assertNotIn("ServiceBus", env)
         self.assertNotIn("BillingSql", env)
         self.assertNotIn("AzureWebJobsStorage", env)
         self.assertNotIn("MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS", env)
-        self.assertIn(f"localhost:{ports[5672]}", env["Parameters__servicebus-connection-string"])
-        self.assertIn(f",{ports[1433]}", env["Parameters__billing-sql"])
+        self.assertIn(f"localhost:{self.ports[5672]}", env["Parameters__servicebus-connection-string"])
+        self.assertIn(f",{self.ports[1433]}", env["Parameters__billing-sql"])
         for name, target in aspire.INFRA.items():
-            self.assertEqual(env["Ports__" + name], str(ports[target]))
+            self.assertEqual(env["Ports__" + name], str(self.ports[target]))
 
     def test_only_dispatched_operations_for_the_seed_and_matching_reservation_pass(self):
         invoice = "invoice-" + "a" * 32

@@ -81,7 +81,8 @@ class VerificationReportTests(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, "SECRET")
 
         with patch("billing_credentials.local_password", return_value="test"), \
-                patch.dict(main.__globals__, SUITES=selected, ensure_stack=lambda: None, run_command=run), \
+                patch.dict(main.__globals__, SUITES=selected, ensure_stack=lambda: None, run_command=run,
+                           windows_podman_host=lambda: "npipe:////./pipe/test"), \
                 report.run("solution" if solution else "integration"):
             main(solution=solution)
 

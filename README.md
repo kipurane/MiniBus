@@ -6,6 +6,8 @@ The goal is to hide repetitive messaging infrastructure concerns while keeping b
 
 **Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). Check [SQL identity constraints](src/MiniBus.Persistence.Sql/README.md#identity-constraints) before choosing endpoint names and message IDs. The backlog separates [architecture follow-ups](openspec/backlog.md#architecture-review-follow-ups) from [earlier reliability fixes](openspec/backlog.md#production-reliability). Review [permanent failures and retry limits](src/MiniBus.AzureFunctions/README.md#permanent-failures-and-retry-limits) and [sensitive data settings](src/MiniBus.AzureFunctions/README.md#sensitive-data) before upgrading.
 
+[Set up MiniBus on Windows with PowerShell](#windows-setup-in-powershell)
+
 ## Try the interactive showcase
 
 [Follow two orders through Billing and Inventory](samples/MiniBus.Samples.Showcase/README.md). Simulate an Inventory outage, inspect the retries and recover one dead letter locally. The five-minute walkthrough uses the Service Bus emulator and requires no Azure account.
@@ -131,6 +133,112 @@ ACCEPT_EULA=Y dotnet run --project samples/MiniBus.Samples.AppHost/MiniBus.Sampl
 ```
 
 The AppHost runs the idempotent MiniBus SQL schema applier before the Billing Function App, Billing outbox dispatcher, and `MiniBus.Tooling.Web` start. After those resources are running, seed the workflow.
+
+## Windows setup in PowerShell
+
+### Build and test without containers
+
+On Windows 11 x64, open PowerShell with [WinGet](https://learn.microsoft.com/windows/package-manager/winget/) available. Install any missing tools. Run each command separately and resolve failures before continuing.
+
+```powershell
+winget install --exact --id Git.Git
+winget install --exact --id Microsoft.DotNet.SDK.10
+winget install --exact --id Python.Python.3.12
+winget install --exact --id OpenJS.NodeJS.LTS
+```
+
+Open a new PowerShell window so it picks up PATH changes. From a writable parent directory, clone the repository. For an existing checkout, start at the repository root and skip these two commands.
+
+```powershell
+git clone https://github.com/kipurane/MiniBus.git
+Set-Location MiniBus
+```
+
+Run the remaining steps from the repository root. Check that the [SDK selected by global.json](global.json) resolves, Python reports 3.12 and Node and npm are available. Windows CI uses Node 24. If Python opens the Microsoft Store, check PATH and the Windows app execution aliases.
+
+```powershell
+dotnet --version
+python --version
+node --version
+npm.cmd --version
+python eng/verify.py quick
+```
+
+Expect a successful solution restore and build, runner and offline .NET tests, and client install, tests and build. For a build alone, run `dotnet build MiniBus.sln`. Neither path requires Azure credentials.
+
+### Configure Podman and run integration tests
+
+For local services, enable hardware virtualization and check the [Podman prerequisites for Windows](https://podman-desktop.io/docs/installation/windows-install/installing-podman-with-podman-desktop/). If WSL is missing, run the following in an administrator PowerShell window and restart Windows when prompted.
+
+```powershell
+wsl --install --no-distribution
+```
+
+Update WSL and install Podman, Podman Desktop for Compose setup and Azure Functions Core Tools v4 for Aspire. Select the WSL 2 provider when prompted.
+
+```powershell
+wsl --update
+winget install --exact --id RedHat.Podman
+winget install --exact --id RedHat.Podman-Desktop
+winget install --exact --id Microsoft.Azure.FunctionsCoreTools
+```
+
+Open a fresh, regular PowerShell session in the checkout. Run `podman machine list`. On a fresh installation with no machines, create and start the default Linux machine.
+
+```powershell
+podman machine init
+podman machine start
+```
+
+If you already have a default machine, skip initialization and run `podman machine start` only if it is stopped. In Podman Desktop, open **Settings → Resources** and choose **Setup** on the [Compose tile](https://podman-desktop.io/docs/compose/setting-up-compose) if needed. Reopen PowerShell at the repository root to refresh PATH. Expect a running machine, a Linux host, a Compose version and a 4.x Functions version.
+
+```powershell
+podman machine list
+podman info --format '{{.Host.OS}}'
+podman compose version
+func --version
+```
+
+Verification and the Windows AppHost default to Podman. For Docker, set `$env:MINIBUS_CONTAINER_RUNTIME = 'docker'` for verification and `$env:ASPIRE_CONTAINER_RUNTIME = 'docker'` for direct AppHost launches. Continue only if you accept the SQL Server and Service Bus emulator license terms. Keep these settings in this session only.
+
+```powershell
+$env:ACCEPT_EULA = 'Y'
+python eng/verify.py preflight
+```
+
+Read **Isolated integration** even if preflight exits zero. Resolve blockers for that mode before running the next command. Busy default ports can stay in use.
+
+```powershell
+python eng/verify.py integration --isolated
+```
+
+Check that all required SQL Server, Azurite and emulator cases passed without skips and [isolated cleanup](#isolated-runs) succeeded. Leave unrelated services running.
+
+### Start the Aspire sample
+
+In the same session, check **Aspire launch** in the preflight report. If default ports are busy, skip the interactive steps and use the isolated command below. When **Aspire launch** is ready, trust the local development certificate for the HTTPS dashboard and start the AppHost only if you accept the container terms above. The launch profile also sets `ACCEPT_EULA=Y`.
+
+```powershell
+dotnet dev-certs https --trust
+dotnet run --project samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj
+```
+
+Open the dashboard URL printed by the AppHost. Wait for SQL Server, Azurite and the emulator to run, `billing-sql-schema-apply` to complete and all three Functions hosts and Tooling Web to start.
+
+To seed one invoice while the sample runs on default ports, open a second PowerShell window at the repository root. Clear the connection override in that window so the seed uses the local emulator.
+
+```powershell
+Remove-Item Env:ServiceBus -ErrorAction SilentlyContinue
+dotnet samples/MiniBus.Samples.Billing.FunctionApp/bin/Debug/net10.0/MiniBus.Samples.Billing.FunctionApp.dll --seed
+```
+
+Look for `Seeded CreateInvoice` and the invoice ID. In the AppHost window, press Ctrl+C and wait for shutdown.
+
+**If ports are busy**, check that **Isolated Aspire** is ready. In the original session with the license setting, run the automated workflow on free ports. It starts its own stack, seeds Billing, checks Inventory and shuts down.
+
+```powershell
+python eng/verify.py aspire
+```
 
 ## SQL Persistence
 
@@ -291,7 +399,7 @@ The filter excludes the local service fixtures in [the integration runner](eng/r
 
 On Windows, use `python eng/verify.py` in PowerShell with the same stage arguments. The Windows job runs `python eng/verify.py quick` with Python 3.12, .NET 10 and Node.js 24. It includes portable runner tests, offline .NET tests and the client build. Unix wrapper and signal fixtures run on Ubuntu. Use `quick dotnet` for the .NET subset.
 
-Windows defaults to Docker with Linux containers. Run `python eng/verify.py preflight` before using services. Prefer `integration --isolated` alongside active consumers. Shared Billing on Windows requires `MSSQL_SA_PASSWORD` in the session because the runner cannot verify POSIX file permissions there. Keep the same password when reusing that stack. License acceptance and the [isolated run prerequisites](#isolated-runs) still apply. Use Ctrl+C to allow teardown to finish. Force-closing the console can leave container resources behind.
+Windows defaults to Podman with Linux containers. Run `python eng/verify.py preflight` before using services. Prefer `integration --isolated` alongside active consumers. On Windows, shared Podman tests use the [default machine’s named pipe](https://podman-desktop.io/docs/migrating-from-docker/using-the-docker_host-environment-variable) for Testcontainers. If the pipe cannot be discovered, use isolated integration or check the default machine. Shared Billing on Windows requires `MSSQL_SA_PASSWORD` in the session because the runner cannot verify POSIX file permissions there. Keep the same password when reusing that stack. License acceptance and the [isolated run prerequisites](#isolated-runs) still apply. Use Ctrl+C to allow teardown to finish. Force-closing the console can leave container resources behind.
 
 The solution checks look for Bicep on PATH, then in the Azure CLI configuration directory under `bin` (defaults to `~/.azure/bin`). Install with `az bicep install`. Missing Bicep skips template compilation locally. Set `MINIBUS_REQUIRE_BICEP=1` to fail instead, as the Ubuntu solution job does.
 
@@ -372,7 +480,7 @@ Run `./eng/test-integration.sh --preflight` from the repository root to check in
 - **Blocked** means a prerequisite is missing or a port is unavailable. The integration command requires Billing before any fixture runs. Check unidentified listeners before stopping anything. Billing Compose and Aspire need the same six infrastructure ports, and ports 7071 and 7072 can indicate competing message consumers.
 - **Skipped** applies to live Azure tests, which this runner always disables.
 
-Preflight defaults to Docker on Windows and Podman on macOS and Linux. Set `MINIBUS_CONTAINER_RUNTIME=docker` for Docker. Read the results for the command you plan to run. The overall JSON outcome can be blocked even when your mode is ready.
+Preflight defaults to Podman on Windows, macOS and Linux. Set `MINIBUS_CONTAINER_RUNTIME=docker` for Docker. Read the results for the command you plan to run. The overall JSON outcome can be blocked even when your mode is ready.
 
 | Command | Preflight result |
 | --- | --- |
@@ -444,7 +552,7 @@ Run `python3 eng/test_integration_runner.py` for offline checks of the runner it
 
 ### Integration CI
 
-The [integration workflow](.github/workflows/integration.yml) runs on pull requests, merge groups, pushes to `main` and manual dispatch. It uses the same command and required test list as local verification. On Ubuntu it selects Docker Compose with `MINIBUS_CONTAINER_RUNTIME=docker` and removes the Billing stack after the run. Podman remains the default on macOS and Linux.
+The [integration workflow](.github/workflows/integration.yml) runs on pull requests, merge groups, pushes to `main` and manual dispatch. It uses the same command and required test list as local verification. On Ubuntu it selects Docker Compose with `MINIBUS_CONTAINER_RUNTIME=docker` and removes the Billing stack after the run. Local verification defaults to Podman on every platform.
 
 The job requires no Azure credentials. If you accept the Service Bus emulator and SQL Server container terms for CI, set the GitHub Actions repository variable `MINIBUS_CI_ACCEPT_EULA` to `Y`. The job fails if acceptance is missing, a dependency is unavailable, or a required test fails, skips or goes missing.
 
