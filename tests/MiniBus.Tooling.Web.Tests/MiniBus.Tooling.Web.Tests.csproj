@@ -26,4 +26,8 @@
         <Using Include="Xunit" />
     </ItemGroup>
 
+    <ItemGroup>
+        <Compile Include="../SampleHealthScenario.cs" />
+        <Compile Include="../../samples/SampleProcessingHealth.cs" Link="SampleProcessingHealth.cs" />
+    </ItemGroup>
 </Project>

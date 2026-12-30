@@ -57,6 +57,7 @@ public static class Program
         IServiceCollection services,
         IConfiguration configuration)
     {
+        SampleProcessingHealth.Register(services, configuration["MINIBUS_SAMPLE_PROCESSING_DIRECTORY"], "Billing");
         return services.AddBillingMiniBus(configuration)
             .AddMiniBusEndpointValidation(endpoint =>
             {

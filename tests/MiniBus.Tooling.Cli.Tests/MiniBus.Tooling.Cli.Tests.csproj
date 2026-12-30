@@ -21,4 +21,9 @@
         <ProjectReference Include="../../src/MiniBus.Tooling.Core/MiniBus.Tooling.Core.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+        <Compile Include="../SampleHealthScenario.cs" />
+        <Compile Include="../../samples/SampleProcessingHealth.cs" Link="SampleProcessingHealth.cs" />
+    </ItemGroup>
 </Project>
