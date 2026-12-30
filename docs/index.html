@@ -1503,10 +1503,10 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
 
     <details id="tooling" class="card">
       <summary><h3>Tooling and monitoring</h3></summary>
-      <p>Use the read-only Tooling Web app or run <code>minibus health</code> in the CLI to see where messages are backing up.
-        For continuous monitoring, export MiniBus metrics through OpenTelemetry and use the
-        <a href="https://github.com/kipurane/MiniBus/blob/main/docs/monitoring/README.md">Prometheus alerts and Grafana dashboards</a>
-        to track dispatch delays, retries and failed settlements over time.</p>
+      <p>Start with the local, read-only Tooling Web app or run <code>minibus health</code> for a snapshot.
+        If an invoice is missing, <a href="#tooling-outbox">check whether Billing sent it</a>.
+        If the message left Billing, <a href="#tooling-timeline">trace it to the receiver</a>.
+        For recurring delays, <a href="#tooling-monitoring">compare trends in Grafana</a>.</p>
 
       <h3>Check endpoint health</h3>
       <p>Open <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#operational-health">Health</a>
@@ -1522,7 +1522,36 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         <figcaption>Billing has a backlog while Inventory is clear. Select the highlighted quarantine count to inspect an outgoing message that stopped retrying.</figcaption>
       </figure>
 
-      <h3>Trace a missing inventory reservation</h3>
+      <h3>Check when the workers last reported</h3>
+      <p>Health takes a snapshot each time you refresh. If the processing export was more than five minutes old
+        at that point, the dashboard labels it <strong>Historical counts</strong>. Check the worker’s telemetry
+        exporter, then refresh and confirm that the observation time advances and the warning clears.</p>
+      <figure>
+        <a href="images/tooling-historical.png">
+          <img src="images/tooling-historical.png" width="1180" height="850" loading="lazy"
+            alt="Open full-size Health snapshot showing historical processing counts and unavailable SQL and Service Bus data">
+        </a>
+        <figcaption>The last export recorded two Inventory failures and zero Billing failures. Inventory’s retry count is unknown. Select the two failures to inspect an example message.</figcaption>
+      </figure>
+
+      <h3 id="tooling-outbox">Is Billing still trying to send the invoice?</h3>
+      <p>Open <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#inspect-outbox-recovery">Outbox</a>,
+        set <strong>Endpoint</strong> to <code>Billing</code> and <strong>Message type</strong> to <code>InvoiceCreated</code>.
+        Choose <strong>Retry scheduled</strong> under <strong>Recovery state</strong> and apply the filters.
+        Select an invoice to see how many attempts have failed and when the dispatcher can try again.</p>
+      <figure>
+        <a href="images/tooling-outbox.png">
+          <img src="images/tooling-outbox.png" width="1376" height="900" loading="lazy"
+            alt="Open full-size filtered Billing outbox showing four scheduled retries and the details of invoice-001">
+        </a>
+        <figcaption>The first send of <code>invoice-001</code> failed. Its next retry is scheduled for 12:15 UTC. The results are truncated, so use Next page to see more invoices.</figcaption>
+      </figure>
+      <p>After the retry time, clear the recovery filter and search by message ID to see the new state.
+        <strong>Retry due</strong> means the dispatcher can pick up the operation. <strong>Quarantined</strong> means automatic retries have stopped.
+        Inspect the failure code and follow the <a href="https://github.com/kipurane/MiniBus/blob/main/docs/recover-outbox.md">outbox recovery guide</a>
+        before intervening.</p>
+
+      <h3 id="tooling-timeline">Trace a missing inventory reservation</h3>
       <p>In <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md">MiniBus.Tooling.Web</a>, open the Billing inbox record, copy its correlation ID into the search field and choose <strong>Timeline</strong>.
         Check whether the Inventory command was dispatched and whether the saga has a scheduled timeout.
         A missing timeline source can leave the view incomplete.</p>
@@ -1548,6 +1577,37 @@ minibus show correlation --correlation-id "$CORRELATION_ID" --format json</code>
         Peek reads metadata and leaves dead-lettered messages in place.</p>
       <pre><code>minibus broker queues
 minibus broker dlq peek --queue inventory-queue --limit 10</code></pre>
+
+      <h3 id="tooling-monitoring">Is the dispatcher keeping up?</h3>
+      <p>For continuous monitoring, export MiniBus metrics through OpenTelemetry and follow the
+        <a href="https://github.com/kipurane/MiniBus/blob/main/docs/monitoring/README.md#prometheus-and-grafana">Prometheus and Grafana setup guide</a>.
+        In the <strong>Dispatcher</strong> dashboard, check <strong>Observation age</strong> first.
+        If the SQL sample is current, compare <strong>Active backlog</strong> with <strong>Work and progress</strong>
+        for the same endpoint. These examples show two possible outcomes after a burst of invoices.</p>
+      <div class="grid-2">
+        <div class="mini-card">
+          <strong>Backlog clears</strong>
+          <svg viewBox="0 0 320 116" role="img" aria-label="Example backlog rises from zero to 12 operations and returns to zero within ten minutes">
+            <path d="M24 18H300 M24 82H300" stroke="var(--line)"/>
+            <path d="M24 82L79 18H134L189 50L244 71L300 82" fill="none" stroke="var(--accent-2)" stroke-width="3"/>
+            <text x="0" y="23">12</text><text x="8" y="87">0</text>
+            <text x="24" y="106">Start</text><text x="300" y="106" text-anchor="end">10 min</text>
+          </svg>
+          <p>All 12 operations leave the active backlog. Check the last dispatch time and quarantine count.
+            A row also leaves the backlog when it enters quarantine.</p>
+        </div>
+        <div class="mini-card">
+          <strong>Backlog keeps growing</strong>
+          <svg viewBox="0 0 320 116" role="img" aria-label="Example backlog rises from zero to 12 operations over ten minutes without dropping">
+            <path d="M24 18H300 M24 82H300" stroke="var(--line)"/>
+            <path d="M24 82L79 61H134L189 50L244 29L300 18" fill="none" stroke="var(--warn)" stroke-width="3"/>
+            <text x="0" y="23">12</text><text x="8" y="87">0</text>
+            <text x="24" y="106">Start</text><text x="300" y="106" text-anchor="end">10 min</text>
+          </svg>
+          <p>If the oldest eligible operation keeps waiting longer and the last dispatch time stays fixed,
+            check that the dispatcher is running. Look for expired claims and retries in <strong>Recovery</strong>.</p>
+        </div>
+      </div>
     </details>
 
     </section>
