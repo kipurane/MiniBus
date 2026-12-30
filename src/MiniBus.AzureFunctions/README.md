@@ -118,6 +118,10 @@ A committed inbox duplicate skips processing even if its contract has since been
 
 With message actions and dead-lettering enabled, these failures go straight to the dead-letter queue with reason `MiniBus permanent failure`. The processor writes a minimal audit first, with identifiers, outcome, counters and failure type. If the rejected message has no ID, the audit ID stands in. Missing correlation falls back to the message ID. A failed audit still prevents settlement. With dead-lettering disabled or without actions, the original exception propagates.
 
+A new command with no handler and no enabled saga mapping also fails permanently before inbox commit, even without startup validation. Unhandled events still complete. Committed duplicates still skip handler and saga lookup.
+
+For normal deliveries, retries and duplicates, the processor uses the first nonblank correlation value from the MiniBus header or broker property. If both are missing it uses the logical message ID, including the original ID on a retry. The handler, inbox and audit share this value.
+
 Application exceptions can implement `IMiniBusPermanentFailure` from `MiniBus.Core.Recoverability` to skip both retry tiers. Reserve it for failures that cannot improve on retry. A missing payload behind a valid reference, a transient SQL connection error or a handler timeout can still retry.
 
 To limit extra calls during an outage, configure a shared budget when registering the endpoint.

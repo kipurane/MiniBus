@@ -510,6 +510,13 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
     }
 
     [SqlServerFact]
+    public async Task Tier2_OutboxSnapshotsMutablePayloads()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        await OutgoingMessageMetadataTests.VerifySnapshotsAsync(database);
+    }
+
+    [SqlServerFact]
     public async Task Tier2_OutgoingMessageMetadata_ClaimCheckedRetryPreservesSiblingIdentityOnSqlReplay()
     {
         await using var database = await _fixture.CreateDatabaseAsync();

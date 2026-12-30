@@ -628,7 +628,7 @@
           <tr>
             <th scope="row">Tracing a conversation</th>
             <td>Messages carry IDs, correlation IDs and custom properties. Your code decides which values to forward.</td>
-            <td>Each outgoing operation gets its own ID, keeps the correlation ID and records the incoming message as its cause.</td>
+            <td>Each outgoing operation gets its own ID, keeps the correlation ID and records the incoming message as its cause. Missing correlation defaults to the logical message ID.</td>
           </tr>
         </tbody>
         <tbody>
@@ -656,7 +656,7 @@
           <tr class="key-benefit">
             <th scope="row"><span class="badge">Key benefit</span> Reliable outgoing work</th>
             <td><a href="https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-transactions">Service Bus transactions</a> group broker operations. Coordinating those with SQL writes takes application code.</td>
-            <td><strong>Recover pending sends after a crash.</strong> The optional SQL outbox commits outgoing operations with the inbox and SQL saga changes. A dispatcher reuses stable message IDs on replay. Independent sends can overlap with <a href="https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md#size-the-outbox-dispatcher"><code>DispatcherMaxConcurrency</code></a>.</td>
+            <td><strong>Recover pending sends after a crash.</strong> The optional SQL outbox captures each payload when requested and commits outgoing operations with the inbox and SQL saga changes. A dispatcher reuses stable message IDs on replay. Independent sends can overlap with <a href="https://github.com/kipurane/MiniBus/blob/main/docs/scaling-on-azure.md#size-the-outbox-dispatcher"><code>DispatcherMaxConcurrency</code></a>.</td>
           </tr>
           <tr>
             <th scope="row">Dispatch recovery</th>

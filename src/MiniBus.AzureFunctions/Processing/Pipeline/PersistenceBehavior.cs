@@ -42,7 +42,7 @@ internal sealed class PersistenceBehavior : IMiniBusProcessingBehavior
         }
 
         context.OutboxCollector = _mode == PersistenceMode.InboxAndOutbox
-            ? new MiniBusOutboxOperationCollector()
+            ? new MiniBusOutboxOperationCollector(session)
             : null;
 
         using ((session as IMiniBusScopedPersistenceSession)?.BindToScope(_serviceProvider))

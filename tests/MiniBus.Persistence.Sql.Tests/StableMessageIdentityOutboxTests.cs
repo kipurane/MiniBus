@@ -1,3 +1,4 @@
+using MiniBus.Core.ClaimCheck;
 using MiniBus.Core.Contracts;
 using MiniBus.Core.Headers;
 using MiniBus.Core.Identity;
@@ -9,6 +10,28 @@ namespace MiniBus.Persistence.Sql.Tests;
 
 public sealed class StableMessageIdentityOutboxTests
 {
+    [Fact]
+    public async Task CapturedOperation_SerializesOnceAcrossBothPaths()
+    {
+        var calls = 0;
+        var serializer = new SqlOutboxOperationSerializer(new Serializer { OnSerialize = () => calls++ });
+        var captured = serializer.Capture(CreateOperation());
+        Assert.Equal(1, calls);
+        var sync = serializer.Serialize(captured);
+        var asyncResult = await serializer.SerializeAsync(captured);
+        Assert.Equal(sync.Body, asyncResult.Body);
+        Assert.Equal(sync.HeadersJson, asyncResult.HeadersJson);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void Capture_WithClaimCheckStillRequiresAsyncSerialization()
+    {
+        var serializer = new SqlOutboxOperationSerializer(new Serializer(), new MiniBusClaimCheckOptions { Enabled = true });
+        var captured = serializer.Capture(CreateOperation());
+        Assert.Throws<InvalidOperationException>(() => serializer.Serialize(captured));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

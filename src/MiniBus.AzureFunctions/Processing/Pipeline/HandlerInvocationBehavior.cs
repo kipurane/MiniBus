@@ -39,7 +39,11 @@ internal sealed class HandlerInvocationBehavior : IMiniBusProcessingBehavior
                 context.HandlerContext,
                 _serviceProvider,
                 cancellationToken,
-                handlerInvocation: (handlerType, invoke) => _diagnostics.ObserveHandlerInvocationAsync(context, handlerType, invoke))
+                handlerInvocation: (handlerType, invoke) =>
+                {
+                    context.LastHandlerType = handlerType;
+                    return _diagnostics.ObserveHandlerInvocationAsync(context, handlerType, invoke);
+                })
             .ConfigureAwait(false);
 
         await next(context, cancellationToken).ConfigureAwait(false);

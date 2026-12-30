@@ -127,7 +127,6 @@ internal sealed class MiniBusProcessingDiagnostics
         Type handlerType,
         Func<Task> invoke)
     {
-        context.LastHandlerType = handlerType;
         if (_logger.IsHandlerInvocationEnabled())
         {
             _logger.HandlerInvoked(context, handlerType);

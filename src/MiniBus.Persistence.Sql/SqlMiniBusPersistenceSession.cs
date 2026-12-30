@@ -114,6 +114,8 @@ internal sealed partial class SqlMiniBusPersistenceSession : IMiniBusScopedPersi
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
     }
 
+    public MiniBusOutboxOperation Capture(MiniBusOutboxOperation operation) => _operationSerializer.Capture(operation);
+
     public async Task CommitAsync(
         MiniBusInboxMessage message,
         IReadOnlyCollection<MiniBusOutboxOperation> outboxOperations,

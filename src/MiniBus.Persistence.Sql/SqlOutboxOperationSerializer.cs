@@ -28,6 +28,8 @@ public sealed class SqlOutboxOperationSerializer
             _messageIdentities);
     }
 
+    internal MiniBusOutboxOperation Capture(MiniBusOutboxOperation operation) => _transformer.Capture(operation);
+
     public SerializedOutboxOperation Serialize(MiniBusOutboxOperation operation)
     {
         ArgumentNullException.ThrowIfNull(operation);

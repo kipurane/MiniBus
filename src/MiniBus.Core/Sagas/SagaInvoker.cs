@@ -32,6 +32,8 @@ public sealed class SagaInvoker
         _persistence = persistence;
     }
 
+    public bool HasMapping(Type messageType) => _registry.GetDefinitionsForMessage(messageType).Count != 0;
+
     public async Task InvokeAsync(
         object message,
         MiniBusContext context,

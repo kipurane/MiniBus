@@ -10,6 +10,10 @@ public interface IMiniBusPersistenceSession : IAsyncDisposable
         MiniBusInboxMessage message,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Capture one outgoing operation for this session before the handler can mutate it.
+    /// Providers that defer serialization may override this to freeze the payload for CommitAsync.</summary>
+    MiniBusOutboxOperation Capture(MiniBusOutboxOperation operation) => operation;
+
     Task CommitAsync(
         MiniBusInboxMessage message,
         IReadOnlyCollection<MiniBusOutboxOperation> outboxOperations,
