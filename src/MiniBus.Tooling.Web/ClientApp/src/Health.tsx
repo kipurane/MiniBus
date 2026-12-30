@@ -16,7 +16,7 @@ type Processing = {
 type Snapshot = {
   sql: { observedUtc: string; endpoints: Dispatch[]; overdueSagas: number; overdueCorrelationId: string | null } | null;
   broker: { observedUtc: string; isTruncated?: boolean; entities: Entity[] } | null;
-  processing: { observedUtc: string; endpoints: Processing[] } | null;
+  processing: { observedUtc: string; isStale: boolean; endpoints: Processing[] } | null;
 };
 
 function stamp(value: string) {
@@ -111,6 +111,8 @@ export function Health({ records, timeline }: Views) {
         </table> : <p>No queues or subscriptions</p>)}
       </Source>
       <Source title="Processing" time={processing?.observedUtc}>
+        {processing?.isStale && <p role="status"><strong>Historical counts.</strong>{" "}
+          The export was over five minutes old at refresh. Check the telemetry exporter.</p>}
         {processing && (processing.endpoints.length ? <table>
           <thead><tr><th>Endpoint</th><th>Failures</th><th>Retries</th></tr></thead>
           <tbody>{processing.endpoints.map(row => <tr key={row.endpointName}>

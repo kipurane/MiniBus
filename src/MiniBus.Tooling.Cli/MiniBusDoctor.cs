@@ -87,7 +87,7 @@ internal static class MiniBusDoctor
                 : await ProbeAsync("telemetry", async () =>
                 {
                     var sample = await MiniBusHealth.ReadProcessingAsync(processing, token).ConfigureAwait(false);
-                    return sample is not null && sample.ObservedUtc >= DateTimeOffset.UtcNow.AddMinutes(-5)
+                    return sample is not null && !sample.IsStale
                         && deployment.Endpoints.All(name => sample.Endpoints.Any(e =>
                             e.EndpointName == name && e.Failures.HasValue && e.Retries.HasValue));
                 }, "Expected failure and retry counts for each endpoint within five minutes.", token).ConfigureAwait(false));

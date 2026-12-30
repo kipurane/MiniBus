@@ -22,6 +22,46 @@ public sealed class DeadLetterEndpointTests
         Assert.Equal("""{"sql":null,"broker":null,"processing":null}""", result.Body);
     }
 
+    [Fact]
+    public async Task Health_RechecksProcessingAgeAfterExporterRecovery()
+    {
+        await using var app = CreateApp();
+        var path = Path.GetTempFileName();
+        app.Configuration["MiniBus:Tooling:ProcessingFile"] = path;
+        async Task<JsonElement> ProcessingAsync()
+        {
+            var result = await GetAsync(app, "", path: "/api/tooling/health");
+            Assert.Equal(200, result.Status);
+            return JsonSerializer.Deserialize<JsonElement>(result.Body).GetProperty("processing");
+        }
+
+        try
+        {
+            await File.WriteAllTextAsync(path, """
+                {"observedUtc":"2020-01-01T00:00:00Z","endpoints":[{"endpointName":"Billing","failures":0}]}
+                """);
+            var old = await ProcessingAsync();
+            Assert.True(old.GetProperty("isStale").GetBoolean());
+            Assert.Equal(0, old.GetProperty("endpoints")[0].GetProperty("failures").GetInt32());
+
+            File.Delete(path);
+            Assert.Equal(JsonValueKind.Null, (await ProcessingAsync()).ValueKind);
+
+            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new
+            {
+                observedUtc = DateTimeOffset.UtcNow, isStale = true,
+                endpoints = new[] { new { endpointName = "Billing", failures = 1, failedMessageId = "invoice" } }
+            }));
+            var current = await ProcessingAsync();
+            Assert.False(current.GetProperty("isStale").GetBoolean());
+            Assert.Equal(1, current.GetProperty("endpoints")[0].GetProperty("failures").GetInt32());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]

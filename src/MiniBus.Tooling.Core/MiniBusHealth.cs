@@ -16,7 +16,11 @@ public sealed record BrokerHealth(DateTimeOffset ObservedUtc, IReadOnlyList<Mini
 public sealed record ProcessingEndpoint(string EndpointName, long? Failures, string? FailedMessageId,
     long? Retries, string? RetryMessageId);
 
-public sealed record ProcessingHealth(DateTimeOffset ObservedUtc, IReadOnlyList<ProcessingEndpoint> Endpoints);
+public sealed record ProcessingHealth(DateTimeOffset ObservedUtc, IReadOnlyList<ProcessingEndpoint> Endpoints)
+{
+    // Evaluate at report time, after other providers have finished. Ignore exporter flags.
+    public bool IsStale => ObservedUtc < DateTimeOffset.UtcNow.AddMinutes(-5);
+}
 
 public sealed record MiniBusHealth(SqlHealth? Sql, BrokerHealth? Broker, ProcessingHealth? Processing)
 {
