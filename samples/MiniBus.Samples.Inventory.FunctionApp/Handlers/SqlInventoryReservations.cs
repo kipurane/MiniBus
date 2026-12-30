@@ -31,7 +31,8 @@ public sealed class SqlInventoryReservations
         command.CommandText = $"""
             SELECT CustomerId, Sku, Quantity
             FROM {_table} WITH (UPDLOCK, HOLDLOCK)
-            WHERE InvoiceKey = CONVERT(varbinary(400), @invoice);
+            WHERE InvoiceKey = CONVERT(varbinary(400), @invoice)
+              AND InvoiceByteLength = DATALENGTH(@invoice);
             """;
         command.Parameters.AddWithValue("@invoice", reservation.InvoiceId);
         await using (var reader = await command.ExecuteReaderAsync(token))

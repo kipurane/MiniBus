@@ -404,6 +404,11 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
         Assert.Equal(2, await database.CountRowsAsync(table));
         await Deliver(restarted, original with { InvoiceId = "invoice " }, "space");
         Assert.Equal(3, await database.CountRowsAsync(table));
+        var nulSuffix = original with { InvoiceId = "invoice\0" };
+        await Deliver(restarted, nulSuffix, "nul");
+        Assert.Equal(4, await database.CountRowsAsync(table));
+        await Deliver(restarted, nulSuffix, "nul-replay");
+        Assert.Equal(4, await database.CountRowsAsync(table));
         foreach (var conflict in new[]
         {
             original with { CustomerId = "Buyer" },
@@ -414,7 +419,7 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
             await Deliver(restarted, conflict, "a", conflict: true);
             var rows = await database.QueryStringsAsync(
                 $"SELECT CONCAT(InvoiceId, '|', CustomerId, '|', Sku, '|', Quantity) FROM {table}");
-            Assert.Equal(new[] { "Invoice|buyer|sku|2", "invoice |buyer|sku|2", "invoice|buyer|sku|2" },
+            Assert.Equal(new[] { "Invoice|buyer|sku|2", "invoice\0|buyer|sku|2", "invoice |buyer|sku|2", "invoice|buyer|sku|2" },
                 rows.Order(StringComparer.Ordinal));
         }
     }
