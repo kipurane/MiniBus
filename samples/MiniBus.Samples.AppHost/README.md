@@ -6,7 +6,7 @@ The AppHost composes the existing Billing Function App, Inventory Function App, 
 
 ## Prerequisites
 
-On Windows, follow the [PowerShell setup and launch instructions](../../README.md#windows-setup-in-powershell). The shell examples below use Podman.
+On Windows, follow the [PowerShell setup and launch instructions](../../README.md#windows-setup-in-powershell). Direct Windows launches default to Podman. Set `$env:ASPIRE_CONTAINER_RUNTIME = 'docker'` to use Docker for a direct launch. The shell examples below use Podman.
 
 - Podman with Linux containers and a Compose provider such as `podman-compose`
 - Azure Functions Core Tools for the Function App projects

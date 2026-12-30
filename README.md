@@ -199,11 +199,9 @@ podman compose version
 func --version
 ```
 
-Windows defaults to Docker in the verification runner. Select Podman explicitly for both verification and interactive Aspire. Continue only if you accept the SQL Server and Service Bus emulator license terms. Keep these settings in this session only.
+Verification and the Windows AppHost default to Podman. For Docker, set `$env:MINIBUS_CONTAINER_RUNTIME = 'docker'` for verification and `$env:ASPIRE_CONTAINER_RUNTIME = 'docker'` for direct AppHost launches. Continue only if you accept the SQL Server and Service Bus emulator license terms. Keep these settings in this session only.
 
 ```powershell
-$env:MINIBUS_CONTAINER_RUNTIME = 'podman'
-$env:ASPIRE_CONTAINER_RUNTIME = 'podman'
 $env:ACCEPT_EULA = 'Y'
 python eng/verify.py preflight
 ```
@@ -236,7 +234,7 @@ dotnet samples/MiniBus.Samples.Billing.FunctionApp/bin/Debug/net10.0/MiniBus.Sam
 
 Look for `Seeded CreateInvoice` and the invoice ID. In the AppHost window, press Ctrl+C and wait for shutdown.
 
-**If ports are busy**, check that **Isolated Aspire** is ready. In the original session with the Podman and license settings, run the automated workflow on free ports. It starts its own stack, seeds Billing, checks Inventory and shuts down.
+**If ports are busy**, check that **Isolated Aspire** is ready. In the original session with the license setting, run the automated workflow on free ports. It starts its own stack, seeds Billing, checks Inventory and shuts down.
 
 ```powershell
 python eng/verify.py aspire
@@ -401,7 +399,7 @@ The filter excludes the local service fixtures in [the integration runner](eng/r
 
 On Windows, use `python eng/verify.py` in PowerShell with the same stage arguments. The Windows job runs `python eng/verify.py quick` with Python 3.12, .NET 10 and Node.js 24. It includes portable runner tests, offline .NET tests and the client build. Unix wrapper and signal fixtures run on Ubuntu. Use `quick dotnet` for the .NET subset.
 
-Windows defaults to Docker with Linux containers. Run `python eng/verify.py preflight` before using services. Prefer `integration --isolated` alongside active consumers. Shared Billing on Windows requires `MSSQL_SA_PASSWORD` in the session because the runner cannot verify POSIX file permissions there. Keep the same password when reusing that stack. License acceptance and the [isolated run prerequisites](#isolated-runs) still apply. Use Ctrl+C to allow teardown to finish. Force-closing the console can leave container resources behind.
+Windows defaults to Podman with Linux containers. Run `python eng/verify.py preflight` before using services. Prefer `integration --isolated` alongside active consumers. On Windows, shared Podman tests use the [default machine’s named pipe](https://podman-desktop.io/docs/migrating-from-docker/using-the-docker_host-environment-variable) for Testcontainers. If the pipe cannot be discovered, use isolated integration or check the default machine. Shared Billing on Windows requires `MSSQL_SA_PASSWORD` in the session because the runner cannot verify POSIX file permissions there. Keep the same password when reusing that stack. License acceptance and the [isolated run prerequisites](#isolated-runs) still apply. Use Ctrl+C to allow teardown to finish. Force-closing the console can leave container resources behind.
 
 The solution checks look for Bicep on PATH, then in the Azure CLI configuration directory under `bin` (defaults to `~/.azure/bin`). Install with `az bicep install`. Missing Bicep skips template compilation locally. Set `MINIBUS_REQUIRE_BICEP=1` to fail instead, as the Ubuntu solution job does.
 
@@ -482,7 +480,7 @@ Run `./eng/test-integration.sh --preflight` from the repository root to check in
 - **Blocked** means a prerequisite is missing or a port is unavailable. The integration command requires Billing before any fixture runs. Check unidentified listeners before stopping anything. Billing Compose and Aspire need the same six infrastructure ports, and ports 7071 and 7072 can indicate competing message consumers.
 - **Skipped** applies to live Azure tests, which this runner always disables.
 
-Preflight defaults to Docker on Windows and Podman on macOS and Linux. Set `MINIBUS_CONTAINER_RUNTIME=docker` for Docker. Read the results for the command you plan to run. The overall JSON outcome can be blocked even when your mode is ready.
+Preflight defaults to Podman on Windows, macOS and Linux. Set `MINIBUS_CONTAINER_RUNTIME=docker` for Docker. Read the results for the command you plan to run. The overall JSON outcome can be blocked even when your mode is ready.
 
 | Command | Preflight result |
 | --- | --- |
@@ -554,7 +552,7 @@ Run `python3 eng/test_integration_runner.py` for offline checks of the runner it
 
 ### Integration CI
 
-The [integration workflow](.github/workflows/integration.yml) runs on pull requests, merge groups, pushes to `main` and manual dispatch. It uses the same command and required test list as local verification. On Ubuntu it selects Docker Compose with `MINIBUS_CONTAINER_RUNTIME=docker` and removes the Billing stack after the run. Podman remains the default on macOS and Linux.
+The [integration workflow](.github/workflows/integration.yml) runs on pull requests, merge groups, pushes to `main` and manual dispatch. It uses the same command and required test list as local verification. On Ubuntu it selects Docker Compose with `MINIBUS_CONTAINER_RUNTIME=docker` and removes the Billing stack after the run. Local verification defaults to Podman on every platform.
 
 The job requires no Azure credentials. If you accept the Service Bus emulator and SQL Server container terms for CI, set the GitHub Actions repository variable `MINIBUS_CI_ACCEPT_EULA` to `Y`. The job fails if acceptance is missing, a dependency is unavailable, or a required test fails, skips or goes missing.
 

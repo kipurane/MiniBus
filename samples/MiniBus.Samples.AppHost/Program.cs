@@ -2,6 +2,11 @@ using Aspire.Hosting.ApplicationModel;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
+if (OperatingSystem.IsWindows() && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASPIRE_CONTAINER_RUNTIME")))
+{
+    Environment.SetEnvironmentVariable("ASPIRE_CONTAINER_RUNTIME", "podman");
+}
+
 var verification = Environment.GetEnvironmentVariable("MiniBusVerification");
 var builder = verification is null
     ? DistributedApplication.CreateBuilder(args)

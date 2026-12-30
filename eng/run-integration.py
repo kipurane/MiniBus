@@ -19,7 +19,7 @@ from pathlib import Path
 from verification_process import launch_owned, stop_owned, wait_owned
 from verification_report import temporary_workspace, report as evidence
 
-RUNTIME = os.environ.get("MINIBUS_CONTAINER_RUNTIME") or ("docker" if os.name == "nt" else "podman")
+RUNTIME = os.environ.get("MINIBUS_CONTAINER_RUNTIME") or "podman"
 
 COMPOSE = "samples/MiniBus.Samples.Billing.FunctionApp/servicebus-emulator/compose.yaml"
 EMULATOR = "minibus-billing-servicebus-emulator"
@@ -109,6 +109,14 @@ def runtime_client():
         directory = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
         host = os.environ.get("DOCKER_HOST") or f"unix://{directory}/podman/podman.sock"
     return ["podman", "--url", host]
+
+
+def windows_podman_host():
+    path = probe("podman", "machine", "inspect", "--format", "{{.ConnectionInfo.PodmanPipe.Path}}")
+    pipe = (path or "").replace("\\", "/")
+    if re.fullmatch(r"//\./pipe/[^/]+", pipe):
+        return "npipe://" + pipe
+    return None
 
 
 def configure_local():
@@ -272,10 +280,13 @@ def preflight():
     if sys.platform == "win32" and not os.environ.get("MSSQL_SA_PASSWORD"):
         blocked.add("Billing")
         print("Set MSSQL_SA_PASSWORD for shared Billing on Windows or use --isolated.")
+    if sys.platform == "win32" and RUNTIME == "podman" and runtime and not windows_podman_host():
+        blocked.add("Billing")
+        print("Check the Podman machine pipe for shared Testcontainers or use --isolated.")
     integration = python and sdk and runtime and "Billing" not in blocked
     reason = conflict or "Check Billing tools, ports, readiness and startup settings"
     print("Local integration (shared Billing prerequisite)", "ready" if integration else "blocked")
-    if sdk and runtime:
+    if integration:
         print("  SQL Server and Azurite Testcontainers prerequisites ready (image pulls unchecked)")
     for suites in SUITES.values():
         for suite in suites:
@@ -615,8 +626,13 @@ def main(solution=False, isolated=False, verify_desktop=False):
             else:
                 from billing_credentials import local_password
                 os.environ["MSSQL_SA_PASSWORD"] = local_password()
-                ensure_stack()
                 env = None
+                if sys.platform == "win32" and RUNTIME == "podman":
+                    host = windows_podman_host()
+                    if not host:
+                        raise SystemExit("Check the Podman machine pipe for shared Testcontainers or use --isolated.")
+                    env = dict(os.environ, DOCKER_HOST=host)
+                ensure_stack()
         batches = [SUITES] if solution else [{name: suites} for name, suites in SUITES.items()]
         for projects in batches:
             label = "Solution" if solution else next(iter(projects))

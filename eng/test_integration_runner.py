@@ -17,6 +17,58 @@ runner = runpy.run_path(str(Path(__file__).with_name("run-integration.py")))
 
 
 class PreflightTests(unittest.TestCase):
+    def test_windows_runtime_defaults_to_podman_and_respects_docker(self):
+        script = str(Path(__file__).with_name("run-integration.py"))
+        for setting, expected in ((None, "podman"), ("", "podman"), ("docker", "docker")):
+            with self.subTest(setting=setting), patch.dict(os.environ):
+                if setting is None:
+                    os.environ.pop("MINIBUS_CONTAINER_RUNTIME", None)
+                else:
+                    os.environ["MINIBUS_CONTAINER_RUNTIME"] = setting
+                with patch("os.name", "nt"), patch("sys.platform", "win32"), patch("shutil.which", return_value="installed"):
+                    windows = runpy.run_path(script)
+                    self.assertEqual(windows["runtime_client"](), [expected])
+
+    def test_windows_shared_tests_replace_inherited_docker_host_with_podman_pipe(self):
+        main = runner["main"]
+        tests = Mock()
+        probe = Mock(return_value=r"\\.\pipe\podman-machine-default")
+        with patch("sys.platform", "win32"), patch.dict(os.environ, DOCKER_HOST="tcp://external:2375",
+                                                       MSSQL_SA_PASSWORD="test"), \
+                patch.dict(main.__globals__, RUNTIME="podman", probe=probe, ensure_stack=Mock(), test_projects=tests):
+            main(solution=True)
+            self.assertEqual(tests.call_args.args[2]["DOCKER_HOST"], "npipe:////./pipe/podman-machine-default")
+            self.assertEqual(os.environ["DOCKER_HOST"], "tcp://external:2375")
+
+    def test_windows_missing_podman_pipe_blocks_only_shared_tests(self):
+        main = runner["main"]
+        for pipe in (None, "", "invalid"):
+            def probe(*args):
+                return pipe if args[1] == "machine" else "ok"
+
+            start = Mock()
+            with self.subTest(pipe=pipe), patch("sys.platform", "win32"), patch("shutil.which", return_value="installed"), \
+                    patch.dict(os.environ, MSSQL_SA_PASSWORD="test", ACCEPT_EULA="Y", MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS="180"), \
+                    patch.dict(main.__globals__, RUNTIME="podman", probe=probe, ensure_stack=start, allocate_ports=Mock(),
+                               port_state=lambda port: "free", test_projects=Mock()), \
+                    patch("sys.stdout", new_callable=io.StringIO) as report:
+                runner["preflight"]()
+                self.assertIn("Local integration (shared Billing prerequisite) blocked", report.getvalue())
+                self.assertIn("Isolated integration ready", report.getvalue())
+                self.assertIn("Isolated Aspire ready", report.getvalue())
+                with self.assertRaisesRegex(SystemExit, "Podman machine pipe"):
+                    main()
+                start.assert_not_called()
+
+    def test_default_preflight_blocks_missing_podman(self):
+        env = dict(os.environ, PATH="")
+        env.pop("MINIBUS_CONTAINER_RUNTIME", None)
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name("run-integration.py")), "--preflight"],
+                                env=env, text=True, capture_output=True, check=True)
+        self.assertIn("podman blocked", result.stdout)
+        self.assertIn("Isolated integration blocked", result.stdout)
+        self.assertIn("Isolated Aspire blocked", result.stdout)
+
     @unittest.skipIf(os.name == "nt", "Unix wrapper")
     def test_shell_reports_missing_tools_and_suppresses_failures(self):
         script = Path(__file__).with_name("test-integration.sh")
