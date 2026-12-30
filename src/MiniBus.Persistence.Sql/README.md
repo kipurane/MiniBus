@@ -69,6 +69,8 @@ services.AddMiniBusSqlPersistence(options =>
 
 With the default SQL settings, MiniBus reserves the endpoint and logical ID before resolving the body or invoking handlers. A duplicate skips handlers and sagas. Successful processing commits the inbox record, captured outgoing operations and saga changes together before the Azure Functions adapter completes the received message. A rollback undoes these SQL writes. If the commit outcome is unknown, the processor propagates the failure and the inbox can resolve a redelivery.
 
+In outbox mode, each awaited handler call to `Send`, `Publish` or `Schedule` captures the serialized payload before returning. Later changes to the object or nested collections cannot alter earlier operations. Serialization errors can surface during that call. Claim-check storage and SQL inserts still happen during commit. Custom persistence sessions can implement `IMiniBusPersistenceSession.Capture` to snapshot operations. The default retains the original operation.
+
 Set the switches on `options.Persistence` in `AddMiniBusAzureFunctions`. Setting only `EnableOutbox = false` keeps inbox reservation and transactional saga changes. Sends, publishes and schedules go directly to the transport and can repeat after rollback. Setting both switches to `false` skips the processing session entirely. Each delivery runs again, neither inbox nor outbox is written and any SQL saga persistence runs independently. Outbox-only configuration is rejected because repeated incoming messages can produce identical outgoing IDs.
 
 ### Identity constraints

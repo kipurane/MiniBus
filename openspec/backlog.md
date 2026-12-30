@@ -39,6 +39,8 @@ The [review of d3b92a0](../docs/architecture-review.md#architecture-follow-ups) 
 
 #### High priority
 
+- [x] Reject unhandled commands, preserve audit correlation and snapshot SQL outgoing payloads ([processor regressions](changes/fix-processing-guarantees/tasks.md)).
+
 - [x] **Align SQL identity comparisons** [Verification](changes/align-sql-identity-comparisons/tasks.md#verification) (`align-sql-identity-comparisons`). Define equality for endpoint names, inbox IDs and saga keys across schema constraints, lookups and dispatcher filters. Plan upgrades for existing databases. Test case, accents, trailing spaces and exact duplicates on case-sensitive and case-insensitive SQL databases. Verify handler invocation and saga selection.
 - [x] **Encode outgoing identity fields unambiguously** [Verification](changes/disambiguate-outbox-identities/tasks.md#verification) (`disambiguate-outbox-identities`). Replace delimiter joining for handler-generated IDs. Test distinct field tuples containing pipes, stable IDs on replay and upgrades with pending rows. Preserve stored IDs and document compatibility for reprocessing older inputs.
 

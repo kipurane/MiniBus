@@ -1,6 +1,11 @@
+using MiniBus.Core.Contracts;
+using MiniBus.Core.Recoverability;
 using MiniBus.Core.Sagas;
 
 namespace MiniBus.AzureFunctions.Processing.Pipeline;
+
+internal sealed class UnhandledCommandException(Type type)
+    : InvalidOperationException($"No MiniBus handler or enabled saga consumes command '{type.FullName}'."), IMiniBusPermanentFailure;
 
 internal sealed class SagaInvocationBehavior : IMiniBusProcessingBehavior
 {
@@ -23,6 +28,12 @@ internal sealed class SagaInvocationBehavior : IMiniBusProcessingBehavior
         MiniBusProcessingDelegate next,
         CancellationToken cancellationToken)
     {
+        if (context.DeserializedMessage is ICommand command && context.LastHandlerType is null
+            && (!context.Options.EnableSagas || _sagaInvoker?.HasMapping(command.GetType()) == false))
+        {
+            throw new UnhandledCommandException(command.GetType());
+        }
+
         if (!context.Options.EnableSagas)
         {
             await next(context, cancellationToken).ConfigureAwait(false);

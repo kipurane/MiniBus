@@ -46,6 +46,53 @@ public sealed class OutgoingMessageMetadataTests
         AssertReceived(receiver);
     }
 
+    private sealed record MutableCommand(List<string> Values) : ICommand;
+    private sealed record MutableEvent(List<string> Values) : IEvent;
+    private static readonly DateTimeOffset Due = DateTimeOffset.UnixEpoch.AddYears(80);
+
+    private sealed class MutatingHandler : IHandleMessages<Parent>
+    {
+        public async Task Handle(Parent message, MiniBusContext context, CancellationToken token)
+        {
+            var values = new List<string> { "first" };
+            var command = new MutableCommand(values);
+            await context.Send(command, token);
+            values[0] = LargeChild.Value;
+            await context.Publish(new MutableEvent(values), token);
+            values[0] = "scheduled";
+            await context.Schedule(command, Due, token);
+            values.Clear();
+        }
+    }
+
+    internal static async Task VerifySnapshotsAsync(SqlBackedReferenceSolutionAcceptanceTests.SqlServerTestDatabase database)
+    {
+        var sender = new RecordingServiceBusSender();
+        using var provider = CreateServices(sender, new Receiver())
+            .AddSingleton<IHandleMessages<Parent>, MutatingHandler>()
+            .AddSingleton<MiniBus.Core.Persistence.IMiniBusOutboxDispatcher>(sp => sp.GetRequiredService<AzureServiceBusTransportDispatcher>())
+            .AddMiniBusSqlPersistence(database.ConnectionString, options => options.SchemaName = database.SchemaName)
+            .BuildServiceProvider();
+        var routes = provider.GetRequiredService<AzureServiceBusTransportRoutes>();
+        routes.MapCommand<MutableCommand>("children");
+        routes.MapScheduledMessage<MutableCommand>("timeouts");
+        routes.MapEvent<MutableEvent>("events");
+        var parent = await CreateRetriedParentAsync(provider);
+        await provider.GetRequiredService<MiniBusProcessor>().ProcessAsync(parent);
+        Assert.Empty(sender.Sends);
+        Assert.Empty(sender.Schedules);
+        Assert.Equal(3, await provider.GetRequiredService<SqlMiniBusOutboxDispatcher>().DispatchPendingAsync());
+        var sent = Assert.Single(sender.Sends, s => s.Destination == "children").Message;
+        Assert.Equal("first", Assert.Single(sent.Body.ToObjectFromJson<MutableCommand>(System.Text.Json.JsonSerializerOptions.Web)!.Values));
+        var published = Assert.Single(sender.Sends, s => s.Destination == "events").Message;
+        var reference = MiniBusClaimCheckReferenceReader.Read(AzureServiceBusHeaderMapper.ReadHeaders(ToReceivedMessage(published)));
+        var payload = await provider.GetRequiredService<IMiniBusClaimCheckPayloadStore>().ReadAsync(reference);
+        Assert.Equal(LargeChild.Value, Assert.Single(payload.ToObjectFromJson<MutableEvent>(System.Text.Json.JsonSerializerOptions.Web)!.Values));
+        var schedule = Assert.Single(sender.Schedules);
+        Assert.Equal(Due, schedule.ScheduledEnqueueTime);
+        Assert.Equal("scheduled", Assert.Single(schedule.Message.Body.ToObjectFromJson<MutableCommand>(System.Text.Json.JsonSerializerOptions.Web)!.Values));
+    }
+
     internal static async Task VerifySqlReplayAsync(SqlBackedReferenceSolutionAcceptanceTests.SqlServerTestDatabase database)
     {
         var sender = new RecordingServiceBusSender();

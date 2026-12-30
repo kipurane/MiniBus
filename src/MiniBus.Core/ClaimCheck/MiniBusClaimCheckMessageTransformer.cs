@@ -2,6 +2,7 @@ using System.Globalization;
 using MiniBus.Core.Headers;
 using MiniBus.Core.Contracts;
 using MiniBus.Core.Identity;
+using MiniBus.Core.Persistence;
 using MiniBus.Core.Serialization;
 
 namespace MiniBus.Core.ClaimCheck;
@@ -25,6 +26,18 @@ public sealed class MiniBusClaimCheckMessageTransformer
         _options = options ?? MiniBusClaimCheckOptions.Disabled;
         _payloadStore = payloadStore;
         _messageIdentities = messageIdentities ?? new MiniBusMessageIdentityRegistry();
+    }
+
+    private sealed record Snapshot(Type MessageType, MiniBusOutgoingMessage Payload);
+
+    /// <summary>Freeze a handler operation for later transformation without writing to the payload store.</summary>
+    public MiniBusOutboxOperation Capture(MiniBusOutboxOperation operation)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        var payload = PrepareInline(operation.Message, operation.MessageType, operation.Headers);
+        // A custom serializer may return a view over a reusable buffer.
+        var frozen = payload with { Body = new BinaryData(payload.Body.ToArray()) };
+        return operation with { Message = new Snapshot(operation.MessageType, frozen) };
     }
 
     public MiniBusOutgoingMessage Transform(
@@ -118,6 +131,11 @@ public sealed class MiniBusClaimCheckMessageTransformer
     {
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(messageType);
+        if (message is Snapshot snapshot && snapshot.MessageType == messageType)
+        {
+            return snapshot.Payload;
+        }
+
         if (!messageType.IsInstanceOfType(message))
         {
             throw new ArgumentException($"Message instance must be assignable to '{messageType.FullName}'.", nameof(message));

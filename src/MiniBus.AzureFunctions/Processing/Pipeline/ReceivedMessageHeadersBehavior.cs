@@ -1,4 +1,5 @@
 using MiniBus.AzureServiceBus.TransportMessageMapping;
+using MiniBus.Core.Recoverability;
 
 namespace MiniBus.AzureFunctions.Processing.Pipeline;
 
@@ -23,9 +24,15 @@ internal sealed class ReceivedMessageHeadersBehavior : IMiniBusProcessingBehavio
             headers.TryAdd(MiniBusHeaderNames.MessageId, context.Message.MessageId);
         }
 
-        if (!string.IsNullOrWhiteSpace(context.Message.CorrelationId))
+        if (string.IsNullOrWhiteSpace(headers.GetValueOrDefault(MiniBusHeaderNames.CorrelationId)))
         {
-            headers.TryAdd(MiniBusHeaderNames.CorrelationId, context.Message.CorrelationId);
+            var correlation = !string.IsNullOrWhiteSpace(context.Message.CorrelationId)
+                ? context.Message.CorrelationId
+                : MiniBusOriginalMessageId.Resolve(headers, context.Message.MessageId);
+            if (correlation is not null)
+            {
+                headers[MiniBusHeaderNames.CorrelationId] = correlation;
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(context.Message.ContentType))

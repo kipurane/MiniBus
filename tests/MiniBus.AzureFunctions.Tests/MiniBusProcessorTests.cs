@@ -25,6 +25,121 @@ namespace MiniBus.AzureFunctions.Tests;
 
 public sealed partial class MiniBusProcessorTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProcessAsync_UnhandledCommandFailsPermanentlyBeforeCommit(bool enableUnrelatedSaga)
+    {
+        var session = new RecordingPersistenceSession();
+        var processor = CreateProcessor(new SystemTextJsonMessageSerializer(),
+            services =>
+            {
+                services.AddSingleton<IMiniBusPersistenceSessionFactory>(new RecordingPersistenceSessionFactory(session));
+                if (enableUnrelatedSaga)
+                {
+                    var registry = new SagaRegistry();
+                    registry.Register<BillingSaga, BillingSagaData>();
+                    services.AddSingleton(registry);
+                    services.AddSingleton<ISagaPersistence>(session);
+                    services.AddSingleton<SagaInvoker>();
+                }
+            },
+            options =>
+            {
+                options.EnableSagas = enableUnrelatedSaga;
+                options.Recoverability.ImmediateRetries = 2;
+                options.Recoverability.DelayedRetries.Add(TimeSpan.FromMinutes(1));
+            });
+        var message = CreateMessage(new() { [MiniBusHeaderNames.MessageType] = typeof(TestCommand).AssemblyQualifiedName! });
+        var actions = new RecordingMessageActions();
+
+        await processor.ProcessAsync(message, actions);
+
+        Assert.Same(message, actions.DeadLetteredMessage);
+        Assert.Equal(RecoverabilityDecisionMaker.PermanentFailureDeadLetterReason, actions.DeadLetterReason);
+        Assert.Null(actions.CompletedMessage);
+        Assert.Equal(1, session.BeginCount);
+        Assert.Null(session.CommittedMessage);
+        var failure = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => processor.ProcessAsync(message));
+        Assert.IsAssignableFrom<IMiniBusPermanentFailure>(failure);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_UnhandledEventStillCompletes()
+    {
+        var processor = CreateProcessor(new SystemTextJsonMessageSerializer());
+        var message = CreateMessage(new() { [MiniBusHeaderNames.MessageType] = typeof(OutgoingEvent).AssemblyQualifiedName! });
+        var actions = new RecordingMessageActions();
+
+        await processor.ProcessAsync(message, actions);
+
+        Assert.Same(message, actions.CompletedMessage);
+        Assert.Null(actions.DeadLetteredMessage);
+    }
+
+    [Theory]
+    [InlineData(null, null, null, null, "transport")]
+    [InlineData(null, " ", "logical", null, "logical")]
+    [InlineData(null, null, "logical", "original", "original")]
+    [InlineData(null, "broker", "logical", "original", "broker")]
+    [InlineData(" ", "broker", "logical", "original", "broker")]
+    [InlineData("header", "broker", "logical", "original", "header")]
+    public async Task ProcessAsync_AuditAndDuplicateShareCorrelation(
+        string? header, string? broker, string? logical, string? original, string expected)
+    {
+        var audit = new RecordingAuditWriter();
+        var recorder = new HandlerRecorder();
+        var session = new RecordingPersistenceSession();
+        var processor = CreateProcessor(new SystemTextJsonMessageSerializer(), services =>
+        {
+            services.AddSingleton<IMiniBusAuditWriter>(audit);
+            services.AddSingleton<IMiniBusPersistenceSessionFactory>(new RecordingPersistenceSessionFactory(session));
+            services.AddSingleton(recorder);
+            services.AddSingleton<IHandleMessages<TestCommand>, RecordingCommandHandler>();
+        });
+        var properties = new Dictionary<string, object>
+        {
+            [MiniBusHeaderNames.MessageType] = typeof(TestCommand).AssemblyQualifiedName!
+        };
+        if (logical is not null)
+        {
+            properties[MiniBusHeaderNames.MessageId] = logical;
+        }
+
+        if (original is not null)
+        {
+            properties[MiniBusRecoverabilityHeaderNames.OriginalMessageId] = original;
+        }
+
+        if (header is not null)
+        {
+            properties[MiniBusHeaderNames.CorrelationId] = header;
+        }
+
+        ServiceBusReceivedMessage Delivery() => ServiceBusModelFactory.ServiceBusReceivedMessage(
+            body: new BinaryData("{}"), messageId: "transport", correlationId: broker, properties: new Dictionary<string, object>(properties));
+        var message = Delivery();
+        var first = new RecordingMessageActions();
+        await processor.ProcessAsync(message, first);
+        Assert.Same(message, first.CompletedMessage);
+        Assert.Equal(expected, Assert.Single(recorder.Invocations).Context.CorrelationId);
+        Assert.Equal(expected, session.CommittedMessage!.Headers[MiniBusHeaderNames.CorrelationId]);
+        Assert.Equal(expected, Assert.Single(audit.Records).CorrelationId);
+
+        var committed = session.CommittedMessage;
+        Assert.Equal(original ?? logical ?? "transport", committed.MessageId);
+        var duplicate = new RecordingMessageActions();
+        var redelivery = Delivery();
+        await processor.ProcessAsync(redelivery, duplicate);
+        Assert.Same(redelivery, duplicate.CompletedMessage);
+        Assert.Equal(committed.MessageId, session.CheckedMessage!.MessageId);
+        Assert.Equal(committed.EndpointName, session.CheckedMessage.EndpointName);
+        Assert.Single(recorder.Invocations);
+        Assert.Equal(2, audit.Records.Count);
+        Assert.Equal(MiniBusAuditProcessingOutcome.SkippedDuplicate, audit.Records[1].Outcome);
+        Assert.Equal(expected, audit.Records[1].CorrelationId);
+    }
+
     [Fact]
     public async Task ProcessAsync_UnknownIdentityDeadLettersWithoutInvokingHandler()
     {
@@ -599,7 +714,7 @@ public sealed partial class MiniBusProcessorTests
     }
 
     [Fact]
-    public async Task ProcessAsync_EmitsStartScopeWithoutCorrelationMetadata()
+    public async Task ProcessAsync_EmitsMessageIdAsFallbackCorrelation()
     {
         var logs = new RecordingLoggerFactory();
         var processor = CreateProcessor(new RecordingSerializer(new TestCommand(Guid.NewGuid())), services =>
@@ -622,7 +737,7 @@ public sealed partial class MiniBusProcessorTests
         var scope = Assert.Single(started.Scopes);
         Assert.Equal("Billing", scope[MiniBusProcessingLogProperties.EndpointName]);
         Assert.Equal("sdk-message-id", scope[MiniBusProcessingLogProperties.MessageId]);
-        Assert.False(scope.ContainsKey(MiniBusProcessingLogProperties.CorrelationId));
+        Assert.Equal("sdk-message-id", scope[MiniBusProcessingLogProperties.CorrelationId]);
         Assert.False(scope.ContainsKey(MiniBusProcessingLogProperties.CausationId));
     }
 
@@ -1981,6 +2096,11 @@ public sealed partial class MiniBusProcessorTests
             }
         };
         var processor = CreateProcessor(new RecordingSerializer(new TestCommand(Guid.NewGuid())),
+            services =>
+            {
+                services.AddSingleton(new HandlerRecorder());
+                services.AddSingleton<IHandleMessages<TestCommand>, RecordingCommandHandler>();
+            },
             configureOptions: options => options.Recoverability.ImmediateRetries = 1);
         var message = CreateMessage(new Dictionary<string, object>
         {
@@ -2727,6 +2847,8 @@ public sealed partial class MiniBusProcessorTests
 
         public bool IsProcessed { get; init; }
 
+        public int BeginCount { get; private set; }
+
         public MiniBusInboxMessage? CheckedMessage { get; private set; }
 
         public MiniBusInboxMessage? CommittedMessage { get; private set; }
@@ -2745,12 +2867,12 @@ public sealed partial class MiniBusProcessorTests
 
         public int CompleteCount { get; private set; }
 
-        public Task<bool> TryBeginAsync(
+        public async Task<bool> TryBeginAsync(
             MiniBusInboxMessage message,
             CancellationToken cancellationToken = default)
         {
-            CheckedMessage = message;
-            return Task.FromResult(!IsProcessed);
+            BeginCount++;
+            return !await IsProcessedAsync(message, cancellationToken);
         }
 
         public Task<bool> IsProcessedAsync(
@@ -2758,7 +2880,8 @@ public sealed partial class MiniBusProcessorTests
             CancellationToken cancellationToken = default)
         {
             CheckedMessage = message;
-            return Task.FromResult(IsProcessed);
+            return Task.FromResult(IsProcessed || (CommittedMessage is { } committed
+                && committed.EndpointName == message.EndpointName && committed.MessageId == message.MessageId));
         }
 
         public Task CommitAsync(
