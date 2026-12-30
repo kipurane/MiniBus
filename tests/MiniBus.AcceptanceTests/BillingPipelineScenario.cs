@@ -6,6 +6,7 @@ using Azure.Messaging.ServiceBus;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using MiniBus.AzureFunctions.Processing;
 using MiniBus.AzureServiceBus.Dispatching;
 using MiniBus.AzureServiceBus.TransportMessageMapping;
 using MiniBus.Core.Context;
@@ -157,6 +158,96 @@ internal static class BillingPipelineScenario
                 await receiver.CompleteMessageAsync(message, token);
             }
             Assert.Null(await receiver.PeekMessageAsync(cancellationToken: token));
+        }
+    }
+
+    public static async Task PaymentTimeoutAsync(string bus, string sql, TimeSpan timeout, CancellationToken token)
+    {
+        var invoice = Guid.NewGuid().ToString("N");
+        var other = Guid.NewGuid().ToString("N");
+        await using var database = new Database(sql, $"MiniBusAcceptance_{invoice}");
+        await database.ApplySchemaAsync();
+        var configuration = ReferenceSolutionAcceptanceTests.CreateBillingConfiguration(bus, sql, database.SchemaName);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(configuration);
+        services.AddBillingMiniBus(configuration);
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        var processor = provider.GetRequiredService<MiniBusProcessor>();
+        foreach (var id in new[] { invoice, other })
+        {
+            await processor.ProcessAsync(ReferenceSolutionAcceptanceTests.CreateReceivedMessage(
+                new InvoiceCreated(id, "customer", 42m), id, "shared-flow"), token);
+        }
+
+        Assert.Equal(2, await database.CountPendingOutboxRowsAsync());
+        Assert.Equal(2, await database.QueryScalarAsync<int>($"""
+            SELECT COUNT(*) FROM {database.OutboxTableName}
+            WHERE OperationKind = 'Schedule' AND ABS(DATEDIFF(second, CreatedUtc, DueTime) - 604800) <= 5
+            """));
+        // Accelerate only the target in this test's schema, leaving the sample policy intact.
+        var outgoingId = await database.QueryScalarAsync<string>($"""
+            UPDATE {database.OutboxTableName} SET DueTime = DATEADD(second, 3, SYSUTCDATETIME())
+            OUTPUT inserted.OutgoingMessageId WHERE IncomingMessageId = '{invoice}'
+            """);
+        Assert.NotNull(outgoingId);
+        var before = await VersionsAsync();
+        Assert.Equal(2, before.Count);
+        Assert.Equal(new[] { invoice, other }.Order(), await database.QueryStringsAsync($"""
+            SELECT CorrelationId FROM {database.SagaTableName}
+            WHERE IsCompleted = 0 AND JSON_VALUE(CONVERT(varchar(max), Data), '$.paymentTimedOut') = 'false'
+            ORDER BY CorrelationId
+            """));
+        await using var client = new ServiceBusClient(bus);
+        await using var receiver = client.CreateReceiver(BillingTopology.TimeoutsQueue);
+        var actions = new CompletionActions(receiver);
+        var trigger = Trigger(provider, "BillingTimeouts");
+        await ActivatorUtilities.CreateInstance<Dispatcher>(provider).Run(new TimerInfo(), token);
+        Assert.Equal(2, await database.CountDispatchedOutboxRowsAsync());
+        Assert.Equal(before, await VersionsAsync());
+        await ReceiveAsync(invoice, outgoingId);
+        Assert.Equal(invoice, Assert.Single(await database.QueryStringsAsync($"""
+            SELECT CorrelationId FROM {database.SagaTableName}
+            WHERE IsCompleted = 1 AND JSON_VALUE(CONVERT(varchar(max), Data), '$.paymentTimedOut') = 'true'
+            """)));
+        var after = await VersionsAsync();
+        Assert.Equal(2, after.Count);
+        Assert.Single(after.Except(before));
+        Assert.Equal(before.Single(row => row.StartsWith(other, StringComparison.Ordinal)),
+            after.Single(row => row.StartsWith(other, StringComparison.Ordinal)));
+        Assert.Equal(3, await database.CountRowsAsync(database.InboxTableName));
+
+        await using var sender = client.CreateSender(BillingTopology.TimeoutsQueue);
+        var factory = provider.GetRequiredService<AzureServiceBusMessageFactory>();
+        await ReplayAsync(invoice, outgoingId, 3);
+        await ReplayAsync(invoice, "late", 4);
+        await ReplayAsync("unknown", "unmatched", 5);
+
+        Task<IReadOnlyList<string>> VersionsAsync() => database.QueryStringsAsync($"""
+            SELECT CONCAT(CorrelationId, ':', CONVERT(varchar(18), Version, 1))
+            FROM {database.SagaTableName} ORDER BY CorrelationId
+            """);
+
+        async Task ReplayAsync(string id, string messageId, int inboxCount)
+        {
+            var message = factory.CreateMessage(new InvoicePaymentTimeout(id), typeof(InvoicePaymentTimeout),
+                new Dictionary<string, string> { [MiniBusHeaderNames.MessageId] = messageId });
+            await sender.SendMessageAsync(message, token);
+            await ReceiveAsync(id, messageId);
+            Assert.Equal(inboxCount, await database.CountRowsAsync(database.InboxTableName));
+            Assert.Equal(after, await VersionsAsync());
+            Assert.Equal(2, await database.CountRowsAsync(database.OutboxTableName));
+        }
+
+        async Task ReceiveAsync(string id, string messageId)
+        {
+            var message = await receiver.ReceiveMessageAsync(timeout, token);
+            Assert.NotNull(message);
+            Assert.Equal(messageId, message.MessageId);
+            Assert.Equal(id, Read<InvoicePaymentTimeout>(message).InvoiceId);
+            var completed = actions.Completed;
+            await trigger(message, actions, token);
+            Assert.Equal(completed + 1, actions.Completed);
         }
     }
 

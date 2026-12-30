@@ -135,9 +135,9 @@ Set the `ServiceBus` environment variable before the seed command when it should
 
 ### Verify manual settlement
 
-With the local emulator ready, start Billing with `AzureFunctionsJobHost__logging__logLevel__default=Debug func start` in the sample directory. Check the per-function overrides for `BillingInput` and `BillingEvents`. Both should set `AutoCompleteMessages` to false even when the host default is true.
+With the local emulator ready, start Billing with `AzureFunctionsJobHost__logging__logLevel__default=Debug func start` in the sample directory. Check the per-function overrides for `BillingInput`, `BillingEvents` and `BillingTimeouts`. All three should set `AutoCompleteMessages` to false even when the host default is true.
 
-Seed one invoice with SQL disabled. For each trigger, check for one `CompleteAsync start` and matching `CompleteAsync done` followed by a successful function result. Use debug logging only for the local check because the output can include message and lock identifiers.
+Seed one invoice with SQL disabled. For the command and event triggers, check for one `CompleteAsync start` and matching `CompleteAsync done` followed by a successful function result. Use debug logging only for the local check because the output can include message and lock identifiers.
 
 ## Emulator Topology
 
@@ -167,7 +167,11 @@ Compare [Billing routes](MiniBusFunctionAppConfiguration.cs), [Inventory input](
 | Send `ReserveInventory` | `inventory-queue` | Inventory listens. It uses immediate retries only. |
 | Send `SendInvoiceReceipt` | `billing-receipts` | Verify receipt arrival. The sample has no receipt consumer. |
 | Publish `InvoiceCreated` | `domain-events` | [BillingEvents](BillingTriggers.cs) listens on subscription `billing`. |
-| Schedule `InvoicePaymentTimeout` | `billing-timeouts` | Verify the [saga](Sagas/BillingSaga.cs) schedule is accepted for seven days later. The sample has no timeout trigger. Add a consumer and verify delivery before relying on timeout handling. |
+| Schedule `InvoicePaymentTimeout` | `billing-timeouts` | Verify the [saga](Sagas/BillingSaga.cs) schedule is accepted for seven days later. [BillingTimeouts](BillingTriggers.cs) needs Listen for delivery and Send for delayed retries on this same queue. |
+
+Before deploying the listener, inspect pending timeouts and confirm the worker uses the same SQL state as the invoice handlers. The worker completes only the active saga with the matching invoice ID and sets `PaymentTimedOut`. Completed and unknown invoices are acknowledged without creating state. In-memory state disappears on restart. The dispatcher needs Send for the original schedule. Billing schedules delayed retries directly using the scheduled destination.
+
+Run `ACCEPT_EULA=Y python3 eng/verify.py integration --isolated` from the repository root after accepting the emulator and SQL Server terms. `BillingTimeouts_CompletesOnlyMatchingInvoiceOnce` shortens one pending deadline in a disposable SQL schema and exercises the generated trigger, duplicate delivery and unmatched invoices.
 
 The emulator declares no custom rule for `billing`. Inspect all deployed rules. On a shared topic, match the message subject `billing.invoice-created` from the [contract mapping](../MiniBus.Samples.Contracts/SampleMessageIdentities.cs) and remove any catch-all rule if only invoices should arrive. In a test namespace, publish a matching event and an unrelated event and check which reach the subscription.
 

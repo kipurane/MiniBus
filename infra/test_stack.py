@@ -144,6 +144,13 @@ class TemplateTests(unittest.TestCase):
             expression = modules["permissions"]["properties"]["parameters"][key]
             self.assertTrue(expression.startswith("[if(variables('benchmark'), createObject('value', ''), "), expression)
         grants = modules["permissions"]["properties"]["template"]["resources"]
+        inputs = broker["outputs"]["triggerQueues"]["value"]
+        self.assertEqual(inputs, ["[variables('inputQueue')]", "[variables('timeoutQueue')]"])
+        self.assertEqual(broker["variables"]["inputQueue"], "billing-queue")
+        self.assertEqual(broker["variables"]["timeoutQueue"], "billing-timeouts")
+        listen = next(grant for grant in grants if grant.get("copy", {}).get("name") == "listen")
+        self.assertEqual(listen["copy"]["count"], "[length(parameters('triggerQueues'))]")
+        self.assertIn("parameters('triggerQueues')[copyIndex()]", listen["scope"])
         self.assertCountEqual(
             [(grant["properties"]["principalId"], grant["scope"].split("'")[1],
               grant["properties"]["roleDefinitionId"]) for grant in grants],

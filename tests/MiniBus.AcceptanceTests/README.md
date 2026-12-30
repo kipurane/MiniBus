@@ -22,6 +22,8 @@ Two independently configured processors share the current framework, endpoint, w
 
 ## Generated Billing pipeline
 
+For `BillingTimeouts_CompletesOnlyMatchingInvoiceOnce`, use a fresh, exclusive loopback emulator with an empty `billing-timeouts` queue. The test shortens one deadline and leaves the control invoice scheduled for seven days. Use isolated verification for cleanup or recreate the disposable broker after direct execution.
+
 Use a fresh, exclusive loopback Billing emulator and SQL Server for the [steady, burst and recovery cases](../../docs/hosted-delivery.md#verify-the-billing-pipeline-locally). Run `dotnet test tests/MiniBus.AcceptanceTests --filter FullyQualifiedName~GeneratedPipeline` against that stack or use isolated integration for automatic teardown. Each case drops its own SQL schema. Recreate a manually managed disposable stack after testing to remove scheduled seven-day timeouts or interrupted work.
 
 ## Compare single and grouped receives

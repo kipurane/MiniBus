@@ -340,14 +340,17 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests(Xunit.Abstractions.IT
     }
 
     [SqlBackedServiceBusEmulatorFact]
+    public async Task BillingTimeouts_CompletesOnlyMatchingInvoiceOnce()
+    {
+        var connection = await RequireLocalBillingAsync();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(110));
+        await BillingPipelineScenario.PaymentTimeoutAsync(connection, BillingSqlConnection, GetReceiveTimeout(), deadline.Token);
+    }
+
+    [SqlBackedServiceBusEmulatorFact]
     public async Task RollingUpgrade_ResumesInvoicesAcrossMixedWorkersAndRollback()
     {
-        await SkipWhenEmulatorIsUnavailableAsync();
-        await SkipWhenSqlServerIsUnavailableAsync();
-        await SkipWhenSampleFunctionHostsAreRunningAsync();
-        var connection = GetConnectionString();
-        Skip.If(!ServiceBusConnectionStringProperties.Parse(connection).Endpoint.IsLoopback,
-            "Rolling upgrades require a local emulator.");
+        var connection = await RequireLocalBillingAsync();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(110));
         await RollingUpgradeScenario.RunAsync(connection, BillingSqlConnection, GetReceiveTimeout(), deadline.Token);
     }
@@ -361,14 +364,20 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests(Xunit.Abstractions.IT
     [SqlBackedServiceBusEmulatorFact]
     public Task GeneratedPipeline_RecoversFromFaultsWithoutRepeatingEffects() => RunPipelineAsync(PipelineLoad.Fault);
 
-    private static async Task RunPipelineAsync(PipelineLoad load)
+    private static async Task<string> RequireLocalBillingAsync()
     {
         await SkipWhenEmulatorIsUnavailableAsync();
         await SkipWhenSqlServerIsUnavailableAsync();
         await SkipWhenSampleFunctionHostsAreRunningAsync();
         var connection = GetConnectionString();
         Skip.If(!ServiceBusConnectionStringProperties.Parse(connection).Endpoint.IsLoopback,
-            "The pipeline workload requires a disposable local emulator.");
+            "This scenario requires a disposable local emulator.");
+        return connection;
+    }
+
+    private static async Task RunPipelineAsync(PipelineLoad load)
+    {
+        var connection = await RequireLocalBillingAsync();
         await SkipWhenInventoryQueueIsUnavailableAsync(connection);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(110));
         await BillingPipelineScenario.RunAsync(load, connection, BillingSqlConnection, GetReceiveTimeout(), deadline.Token);

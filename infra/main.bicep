@@ -101,7 +101,7 @@ module permissions 'modules/access.bicep' = if (!benchmark) {
   name: 'billing-access'
   params: {
     bus: broker.outputs.namespaceName
-    retryQueue: broker.outputs.retryQueue
+    triggerQueues: broker.outputs.triggerQueues
     queues: broker.outputs.queueNames
     payloadAccount: benchmark ? '' : payloads!.outputs.account
     worker: hosts[0].outputs.principal
