@@ -552,10 +552,17 @@ with runner["evidence"].run("integration"):
             expected.extend(f"FullyQualifiedName!~{project}.{suite}." for suite in suites)
         self.assertCountEqual(exclusions, expected)
 
+    def test_command_without_custom_environment_checks_exit_status(self):
+        with patch("subprocess.run") as run:
+            runner["run_command"](["dotnet", "test"], None)
+            run.assert_called_once_with(["dotnet", "test"], check=True)
+
     def test_full_solution_is_serial_and_unfiltered_and_requires_local_cases(self):
         main = runner["main"]
+        run = Mock()
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, MSSQL_SA_PASSWORD="test"), \
-             patch("subprocess.run") as run, patch.dict(main.__globals__, ensure_stack=lambda: None,
+             patch.dict(main.__globals__, run_command=run, ensure_stack=lambda: None,
+                        windows_podman_host=lambda: "npipe:////./pipe/test",
                         SUITES={directory: {"Cases": "Cases.cs"}}):
             project = Path(directory)
             (project / "Cases.cs").write_text("[SqlServerFact] public Task Local() {}")
@@ -565,9 +572,8 @@ with runner["evidence"].run("integration"):
             command = run.call_args.args[0]
             self.assertEqual(command[:4], ["dotnet", "test", "MiniBus.sln", "-m:1"])
             self.assertNotIn("--filter", command)
-            self.assertTrue(run.call_args.kwargs["check"])
 
-            def write_reports(args, **kwargs):
+            def write_reports(args, env):
                 results = Path(args[args.index("--results-directory") + 1])
                 (results / "live.trx").write_text('<TestRun><UnitTestResult testName="Live" outcome="NotExecuted"/></TestRun>')
                 (results / "local.trx").write_text(
@@ -609,10 +615,11 @@ with runner["evidence"].run("integration"):
 
     def test_timeout_does_not_run_tests(self):
         main = runner["main"]
-        with patch.dict(main.__globals__, running=lambda: True, ready=lambda: False), \
+        run = Mock()
+        with patch.dict(main.__globals__, run_command=run, running=lambda: True, ready=lambda: False,
+                        windows_podman_host=lambda: "npipe:////./pipe/test"), \
              patch("time.monotonic", side_effect=[0, 181]), \
-             patch.dict(os.environ, MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS="180", MSSQL_SA_PASSWORD="test"), \
-             patch("subprocess.run") as run:
+             patch.dict(os.environ, MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS="180", MSSQL_SA_PASSWORD="test"):
             with self.assertRaisesRegex(SystemExit, "timed out"):
                 main()
             run.assert_not_called()
