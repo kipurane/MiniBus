@@ -705,4 +705,4 @@ The [SQL package check](eng/verify-sql-package.py) requires Python 3 and .NET SD
 
 ## Status
 
-MiniBus is a preview framework. The next priorities are [delivery correctness and recovery](openspec/backlog.md#production-reliability), followed by [business transaction support](openspec/backlog.md#features-for-application-integration) and workload-based tuning.
+MiniBus is a preview framework. The next priority is to [validate deployment, delivery and scaling on Azure](openspec/backlog.md#production-deployment-priorities). The [sample and tooling backlog](openspec/backlog.md#local-deployment-work) lists work that can proceed without an Azure subscription.
