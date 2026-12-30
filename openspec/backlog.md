@@ -6,21 +6,25 @@ See the [project guide](project.md) for architecture and design decisions.
 
 ### Production deployment priorities
 
-Choose the first item in order with actionable work. Check the linked evidence before repeating local checks. Revisit blocked items when their prerequisites change. The [Azure scaling roadmap](#azure-scaling-roadmap) tracks the existing benchmark and hosting guidance tasks. New change IDs are proposals.
-
-| Item | Locally actionable work | Prerequisites for completion |
-| --- | --- | --- |
-| 1 · Azure stack | Local checks complete. Live verification blocked. | Designate a disposable group, subscription, region, Entra administrator and shared control resource. Follow the [deployment and cleanup runbook](../infra/README.md). |
-| 2 · Hosted baseline | Local driver and workload checks complete. Measurements blocked. | Isolated Azure benchmark stack, approved USD ceiling and duration, alert and independent cutoff. Record costs and teardown. |
-| 3 · Hosted pipeline | [Local emulator checks](changes/verify-hosted-processing-pipeline/tasks.md#verification) cover generated triggers, processor retries, effects and timer drain. Hosted comparison blocked. | Repeat on an approved isolated deployment and compare with item 2 under matched conditions. |
-| 4 · Hosting guidance | Local configuration checks complete. Production validation blocked. | Measurements from 2 and 3 and an approved isolated deployment for scale and rollback trials. |
+Choose the first actionable item in order. When Azure runs are blocked, start with the [local deployment work](#local-deployment-work). [Windows verification](#first-class-windows-development-support) needs native hosts. Revisit [host-independent processing](#architecture-review-follow-ups) only when a second host has concrete requirements.
 
 #### P0 — Deploy and validate on Azure
 
-- [ ] **1. Provision the full MiniBus stack with Bicep** [Local verification and pending Azure check](changes/provision-minibus-azure-stack/tasks.md#verification) (`provision-minibus-azure-stack`). Provide reusable Bicep modules and a reference deployment for Azure Functions, Service Bus queues, topics, subscriptions and filters, Azure SQL, and Storage for host state and claim-check payloads. Include managed identities and least-privilege access, application settings, and monitoring. Document environment parameters, SQL schema deployment in script order, validation with `minibus doctor`, and safe cleanup. Keep secrets out of templates and distinguish application-owned resources from shared resources. Support disposable benchmark deployments with explicit cost and time limits. Verify cleanup preserves shared resources.
-- **2. Benchmark hosted delivery** (`benchmark-hosted-delivery`). Complete the [isolated Azure measurements](changes/benchmark-hosted-delivery/tasks.md#verification) to establish a direct and durable delivery baseline.
-- [ ] **3. Verify the hosted processing pipeline** (`verify-hosted-processing-pipeline`). Repeat matched steady, burst and outage cases with generated Functions triggers, `MiniBusProcessor`, sample handlers and the outbox timer. Verify retries, duplicate suppression, business effects, settlement and backlog drain after recovery. Compare results with the [hosted benchmark](../docs/hosted-delivery.md), which bypasses these components.
-- **4. Validate production hosting guidance** (`validate-hosting-guidance`). Use both sets of results to [verify scale limits and rollback criteria](changes/validate-hosting-guidance/tasks.md#verification).
+All four changes have local evidence. Keep each item open until the linked task has hosted evidence. Before billable runs, agree on isolated resources, a USD ceiling and duration, a cost alert and an independent cutoff. Include teardown in the budget and record actual costs and cleanup.
+
+- [ ] **1. Verify the Bicep stack on Azure** (`provision-minibus-azure-stack`, [task 1.4](changes/provision-minibus-azure-stack/tasks.md#verification)). Select a subscription, region and Entra administrator. Follow the [runbook](../infra/README.md) for Billing and the benchmark in separate disposable groups. Verify scoped access, ordered SQL setup, startup, Billing delivery and `minibus doctor`. Confirm removal of owned resources and continued access to a shared control outside the stack.
+- [ ] **2. Benchmark hosted delivery** (`benchmark-hosted-delivery`, [task 1.3](changes/benchmark-hosted-delivery/tasks.md#verification)). Run the [direct and durable matrix](../docs/hosted-delivery.md) on the isolated benchmark stack. Collect the [scaling measurements](#azure-scaling-roadmap) through downstream settlement.
+- [ ] **3. Verify the hosted processing pipeline** (`verify-hosted-processing-pipeline`, [task 1.3](changes/verify-hosted-processing-pipeline/tasks.md#verification)). Match item 2's steady, burst and sender fault cases with generated Functions triggers, `MiniBusProcessor`, sample handlers and the outbox timer. Measure retries, duplicate suppression, settlement, business effects and drain after recovery. Report additional handler failures and timer outages separately.
+- [ ] **4. Validate production hosting guidance** (`validate-hosting-guidance`, [task 1.3](changes/validate-hosting-guidance/tasks.md#verification)). Use results from 2 and 3 to [test scale limits, lease sizing and rollback](../docs/scaling-on-azure.md#check-the-reference-apps-before-scaling) for SQL Billing and direct Inventory. Publish reproducible settings and reconcile effects after rollback.
+
+#### Local deployment work
+
+These proposed changes can be verified without an Azure subscription. Record hosted results separately under P0.
+
+- [ ] **P1 · Publish a generated Billing worker for the hosted comparison** (`publish-generated-billing-worker`). The [emulator tests](../tests/MiniBus.AcceptanceTests/BillingPipelineScenario.cs) invoke generated methods in process. The [deployment guide](../infra/README.md#publish-and-check) uses handwritten triggers. Provide a deployable worker for [item 3](../docs/hosted-delivery.md#outstanding-azure-comparison). Run the published worker and one timer owner against isolated local services. Verify one trigger per input, manual settlement, retry and duplicate handling, and outbox drain on the timer schedule. Distinguish outgoing commands from completed downstream effects.
+- [ ] **P1 · Export processing health from the sample hosts** (`export-sample-processing-health`). [Doctor](../src/MiniBus.Tooling.Cli/README.md#deployment-doctor) requires current counts for every declared endpoint. Provide an opt-in example that writes the [existing format](../src/MiniBus.Tooling.Cli/README.md#operational-health) atomically from observed failures and retries. Define the counting window, include safe example IDs and preserve unknown counts when coverage is incomplete. Exercise measured zero, retries, failures, a stopped exporter and recovery through doctor, health JSON and the dashboard.
+- [ ] **P1 · Make Inventory reservations durable across redelivery** (`persist-inventory-reservations`). The [default log](../samples/MiniBus.Samples.Inventory.FunctionApp/Handlers/InventoryReservationLog.cs) counts repeats and loses state on restart. Offer an opt-in SQL path for the [one-reservation-per-invoice trial](../docs/scaling-on-azure.md#check-the-reference-apps-before-scaling). Race two workers, interrupt settlement after commit and replay after restart. Verify one reservation per invoice, detect conflicting reservation details and preserve the lightweight local and showcase paths.
+- [ ] **P2 · Process Billing payment timeouts** (`consume-billing-timeouts`). The [sample schedules a timeout without a listener](../samples/MiniBus.Samples.Billing.FunctionApp/README.md#service-bus-deployment-review). Wire `billing-timeouts` to the [existing saga](../samples/MiniBus.Samples.Billing.FunctionApp/Sagas/BillingSaga.cs) and cover receiver permissions and retry routing. Keep the seven-day default. Use a short isolated test deadline to prove delivery after SQL outbox dispatch, completion of only the matching saga and safe handling of duplicate or unmatched timeouts.
 
 #### P1 — Recover messages and upgrade safely
 
@@ -31,7 +35,7 @@ The [architecture review](../docs/architecture-review.md) records the findings b
 
 ### Architecture review follow-ups
 
-The [review of d3b92a0](../docs/architecture-review.md#architecture-follow-ups) identified five items. The SQL changes address the two high-priority risks. Showcase submission recovery and dead-letter recovery status are complete. Host-independent processing remains a proposal.
+The [review of d3b92a0](../docs/architecture-review.md#architecture-follow-ups) identified five items. The SQL changes address the two high-priority risks. Showcase submission recovery and dead-letter recovery status are complete. Host-independent processing is conditional on a second host.
 
 #### High priority
 
@@ -46,7 +50,7 @@ The [review of d3b92a0](../docs/architecture-review.md#architecture-follow-ups) 
 
 ### Production tooling
 
-Use the [shared tooling core](#tooling-and-local-operations) for consistent CLI and web results. The names below are proposed OpenSpec change IDs. Keep inspection read-only and expose recovery through separate, explicitly authorized actions.
+Use the [shared tooling core](#tooling-and-local-operations) for consistent CLI and web results. Keep inspection read-only and expose recovery through separate, explicitly authorized actions.
 
 #### P0 — First production deployment
 
@@ -85,8 +89,8 @@ Exercise incident scenarios across these changes. Stop a dispatcher, interrupt S
 
 Prioritize the other active backlog items before taking on further Windows work.
 
-- [ ] **Verify Docker Desktop integration on Windows.** [Procedure](../README.md#verify-docker-desktop-isolation-on-windows) and [pending Windows evidence](changes/verify-windows-docker-desktop/tasks.md#verification). Run the isolated integration suite against Linux containers for SQL Server, Azurite and the Service Bus emulator. Confirm required tests run without skips and cleanup leaves existing services available.
-- [ ] **Document Windows setup in PowerShell.** [Guide](../README.md#windows-setup-in-powershell) and [pending clean checkout verification](changes/document-windows-setup/tasks.md#verification). Add prerequisites and copyable commands to the [README](../README.md) for installing tools, configuring Podman, building, running tests and starting the Aspire sample. Verify the instructions from a clean Windows checkout.
+- [ ] **Verify Docker Desktop integration on Windows** ([task 1.2](changes/verify-windows-docker-desktop/tasks.md#verification)). Follow the [isolation procedure](../README.md#verify-docker-desktop-isolation-on-windows) with Linux containers alongside shared Billing. Record versions, revision and required SQL Server, Azurite and emulator results with no skips. Verify cleanup removes only owned resources and shared services stay ready without restarting.
+- [ ] **Verify the PowerShell setup guide on a clean Windows checkout** ([task 1.2](changes/document-windows-setup/tasks.md#verification)). Follow the [published guide](../README.md#windows-setup-in-powershell). Record versions, revision, build and test results, direct Aspire launch with the Podman default and Docker override, service readiness and teardown.
 
 #### Completed verification improvements
 
@@ -111,7 +115,7 @@ See [run isolation, summary and cancellation evidence](changes/consolidate-verif
 
 #### Live Azure Service Bus coverage
 
-The [live Azure run](https://github.com/kipurane/MiniBus/actions/runs/50913025058) at `a760ddf` passed all 16 tests with zero failures or skips. See the [live suite guide](../tests/MiniBus.AzureServiceBus.IntegrationTests/README.md) for automatic PR runs and manual dispatch.
+At `a760ddf`, the [live Azure run](https://github.com/kipurane/MiniBus/actions/runs/50913025058) passed all 16 tests then in the suite with zero failures or skips. See the [live suite guide](../tests/MiniBus.AzureServiceBus.IntegrationTests/README.md) for automatic PR runs and manual dispatch.
 
 - [x] **Scheduled outbox replay**. [ReplayedScheduledOperation_DeliversOnceWhenDue](../tests/MiniBus.AzureServiceBus.IntegrationTests/LiveOutboxReplayIntegrationTests.cs) verifies two schedules use the same broker ID and only one copy arrives when due.
 - [x] **Malformed incoming messages**. [MalformedInputs_DeadLetterWithRedactedDiagnosticsWithoutInvokingHandler](../tests/MiniBus.AzureServiceBus.IntegrationTests/LiveProcessingIntegrationTests.cs) verifies separate dead-letter reasons and redacted diagnostics for invalid JSON and an unknown contract, with no handler invocation.
@@ -122,7 +126,7 @@ The [live Azure run](https://github.com/kipurane/MiniBus/actions/runs/5091302505
 - [x] Resolve the [Aspire Dashboard advisory](https://github.com/advisories/GHSA-4g86-54fm-h9h8) in the [sample AppHost](../samples/MiniBus.Samples.AppHost/MiniBus.Samples.AppHost.csproj). [Verification](changes/patch-aspire-dashboard/tasks.md#verification) covers Aspire 13.6.5 on macOS ARM64 and the reference environment on isolated ports.
 - [x] [Package SQL schema scripts as non-compiling content](changes/fix-sql-package-schema-content/proposal.md). The [consumer check](../eng/verify-sql-package.py) verifies the archive, restored build actions and fresh consumer builds on SDKs 10 and 11.
 - [x] [Run solution restore, build, infrastructure-free tests and the TypeScript/Vite build on pull requests without secrets](../.github/workflows/verify.yml). [Local verification](changes/verify-pull-requests/tasks.md#verification) covers the test selection, locked client build and full Podman command.
-- [x] Verify mixed outbox batches in SQL Server. [The integration test](../tests/MiniBus.Persistence.Sql.Tests/SqlServerIntegrationTests.cs#L196) verifies failure metadata and claim release for an unknown identity alongside a successful dispatch.
+- [x] Verify mixed outbox batches in SQL Server. [`Outbox_MixedIdentityBatchDispatchesValidRowsAndCountsDecodeFailures`](../tests/MiniBus.Persistence.Sql.Tests/SqlServerIntegrationTests.cs) verifies failure metadata and claim release for an unknown identity alongside a successful dispatch.
 - [x] [Report unavailable emulator workflows as xUnit skips](changes/fix-emulator-test-skips/proposal.md). The [offline adapter check](../eng/test_emulator_skips.py) verifies all emulator skips and required CI rejection. [Local verification](changes/fix-emulator-test-skips/tasks.md#verification) covers selective skips, readiness failure and the running stack.
 - [x] [Verify clean and incremental Release packs in CI](../eng/verify-release.py). The [hosted job](https://github.com/kipurane/MiniBus/actions/runs/49092800542/job/151012923781) passed for the installed CLI, generated Function App, packaged assets and locked installs. See [timings and regression checks](changes/verify-release-packages/tasks.md#verification).
 - [x] [Run required local integration suites](../eng/test-integration.sh) with Podman readiness checks and [verified SQL Server, Azurite and emulator results](changes/run-local-integration-tests/tasks.md#verification).
@@ -254,13 +258,13 @@ Use the [local timing method and workload matrix](../docs/architecture-review.md
 
 #### Azure scaling roadmap
 
-Use the [Azure scaling guide](../docs/scaling-on-azure.md) and follow the [production deployment priorities](#production-deployment-priorities) for remaining work. The existing benchmark runs in process against local services. Keep its results separate from hosted measurements.
+Use the [Azure scaling guide](../docs/scaling-on-azure.md). Track the benchmark and hosting guidance under [production deployment priorities](#production-deployment-priorities). Keep local benchmark results separate from hosted measurements.
 
 ##### P0 — Establish capacity and correctness
 
-- [ ] **1. Benchmark end-to-end delivery on Azure Functions** [Harness](../docs/hosted-delivery.md) and [verification](changes/benchmark-hosted-delivery/tasks.md#verification) (`benchmark-hosted-delivery`). Extend the local matrix with cold starts, steady traffic, bursts and dependency failures on isolated Azure resources. Compare direct and durable delivery through downstream settlement. Record plan, instance count, concurrency, payload size, key distribution, p50/p95/p99 latency, useful throughput, backlog drain time and cost. Measure transaction duration and pool waits with slow handlers, Blob reads and writes and large outgoing batches. Profile serialization, header copies, handler reflection and Blob container checks before optimizing. Document opt-in, limits and cleanup.
+- **1. Benchmark end-to-end delivery on Azure Functions** (deployment item 2). Verify cold starts, steady traffic, bursts and dependency failures on isolated Azure resources. Report simulated sender faults separately from service outages. Compare direct and durable delivery through downstream settlement. Record plan, instance count, concurrency, payload size, key distribution, p50/p95/p99 latency, useful throughput, backlog drain time and cost. Measure transaction duration and pool waits with slow handlers, Blob reads and writes and large outgoing batches. Profile serialization, header copies, handler reflection and Blob container checks before optimizing. Document opt-in, limits and cleanup.
 - [x] **2. Test multi-instance correctness** [Local verification](changes/test-multi-instance-delivery/tasks.md#verification) (`test-multi-instance-delivery`). Prove overlap across separate workers sharing SQL and Service Bus. Race duplicate IDs, concurrent saga starts and updates, dispatcher claims and lease expiry. Interrupt workers before and after commit and after send. Reconcile inbox keys, business effects, saga versions, replay IDs and settlements after recovery.
-- [ ] **3. Validate production hosting guidance** [Sample checks](changes/validate-hosting-guidance/tasks.md#verification) (`validate-hosting-guidance`). Hosted measurements remain pending. Use the results to publish reproducible host settings, scale limits, lease sizing and rollback criteria for SQL and direct endpoints. Check sample configurations against the [guide](../docs/scaling-on-azure.md) and flag process-local saga state in scaled deployments.
+- **3. Validate production hosting guidance** (deployment item 4). [Sample checks](changes/validate-hosting-guidance/tasks.md#verification) cover configuration and rejection of process-local saga state in hosted Billing. Use the hosted trials to establish operating limits.
 
 ##### P1 — Improve delivery under load
 
@@ -299,7 +303,7 @@ Extend the [interactive showcase](changes/add-interactive-showcase/proposal.md) 
 - [ ] **Pause and resume the outbox dispatcher.** Place an order while dispatch is paused. Show the committed Billing work and pending SQL outbox operations, then resume dispatch and watch Inventory reserve the item without resubmitting the order.
 - [ ] **Deliver the same order twice.** Deliver the same logical message to Billing twice. Show the inbox suppressing the second delivery and verify that invoice, receipt command and reservation counts stay unchanged.
 - [ ] **Recover during automatic retries.** Make Inventory fail a fixed number of attempts and recover before retries run out. Show one reservation, no dead letter and no operator intervention.
-- [ ] **Let the payment deadline expire.** Shorten the seven-day timeout only for the showcase. Follow the scheduled timeout to the matching invoice and show the payment saga marking the invoice as timed out and completing.
+- [ ] **Let the payment deadline expire.** Once [Billing consumes timeouts](#local-deployment-work), shorten the seven-day timeout for the showcase session. Follow the scheduled timeout to the matching invoice and show the payment saga marking the invoice as timed out and completing.
 - [ ] **Restart services mid-order.** Restart the sample hosts after Billing commits and before dispatch. Show the same order resuming from persisted state with one reservation and no repeat Billing work.
 - [ ] **Investigate several failed reservations.** Allow multiple outstanding orders, group their dead letters by failure reason and recover only the previewed queue head. Show which orders still need attention. Demonstrate bounded group recovery only if the [deferred tooling](#deferred-tooling) safeguards are in place.
 
