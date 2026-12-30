@@ -22,6 +22,71 @@ public sealed class DoctorTests
         """;
 
     [Fact]
+    public async Task SampleExporter_PeriodicPublicationRestoresMissingSnapshotAndStopsWithHost()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "inventory.json");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var exporter = new Samples.SampleProcessingHealth(directory.FullName, "Inventory", TimeSpan.FromMilliseconds(50));
+            await exporter.StartAsync(timeout.Token);
+            async Task WaitForSnapshot()
+            {
+                while (!File.Exists(path))
+                {
+                    await Task.Delay(20, timeout.Token);
+                }
+            }
+
+            await WaitForSnapshot();
+            File.Delete(path);
+            await WaitForSnapshot();
+            await exporter.StopAsync(timeout.Token);
+            var contents = await File.ReadAllTextAsync(path);
+            await Task.Delay(150, timeout.Token);
+            Assert.Equal(contents, await File.ReadAllTextAsync(path));
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task SampleExporter_ReportsCoverageThroughDoctorAndHealth()
+    {
+        var config = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(config, Manifest.Replace("[\"Billing\"]", "[\"Billing\",\"Inventory\"]"));
+            await MiniBus.Tests.SampleHealthScenario.ExerciseAsync(async (path, covered) =>
+            {
+                string? Setting(string key) => key switch
+                {
+                    "MINIBUS_TOOLING_DEPLOYMENT_FILE" => config,
+                    "MINIBUS_TOOLING_PROCESSING_FILE" => path,
+                    _ => null
+                };
+                var doctor = new StringWriter();
+                var code = await MiniBusToolingCliProgram.RunAsync(["doctor", "--format", "json"],
+                    doctor, TextWriter.Null, getSetting: Setting);
+                var checks = JsonSerializer.Deserialize<DeploymentCheck[]>(doctor.ToString(), JsonSerializerOptions.Web)!;
+                Assert.Equal(covered ? "pass" : "fail", checks.Single(c => c.Check == "telemetry").Status);
+                Assert.Equal(covered ? 2 : 1, code);
+                var health = new StringWriter();
+                Assert.Equal(0, await MiniBusToolingCliProgram.RunAsync(["health", "--format", "json"],
+                    health, TextWriter.Null, getSetting: Setting));
+                return JsonSerializer.Deserialize<JsonElement>(health.ToString()).GetProperty("processing");
+            });
+        }
+        finally
+        {
+            File.Delete(config);
+        }
+    }
+
+    [Fact]
     public async Task Doctor_ReportsIndependentChecksAndSanitizesInvalidInputs()
     {
         var config = Path.GetTempFileName();

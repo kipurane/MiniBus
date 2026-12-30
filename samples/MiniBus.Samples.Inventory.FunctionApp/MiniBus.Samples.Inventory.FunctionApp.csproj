@@ -29,4 +29,7 @@
     <None Update="local.settings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../SampleProcessingHealth.cs" Link="SampleProcessingHealth.cs" />
+  </ItemGroup>
 </Project>

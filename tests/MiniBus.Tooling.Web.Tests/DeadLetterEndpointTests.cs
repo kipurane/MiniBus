@@ -14,6 +14,19 @@ namespace MiniBus.Tooling.Web.Tests;
 public sealed class DeadLetterEndpointTests
 {
     [Fact]
+    public async Task SampleExporter_ReportsCoverageThroughDashboard()
+    {
+        await using var app = CreateApp();
+        await MiniBus.Tests.SampleHealthScenario.ExerciseAsync(async (path, _) =>
+        {
+            app.Configuration["MiniBus:Tooling:ProcessingFile"] = path;
+            var result = await GetAsync(app, "", path: "/api/tooling/health");
+            Assert.Equal(200, result.Status);
+            return JsonSerializer.Deserialize<JsonElement>(result.Body).GetProperty("processing");
+        });
+    }
+
+    [Fact]
     public async Task Health_UnconfiguredSourcesAreNullAndProtectedByAccessFilter()
     {
         await using var app = CreateApp();

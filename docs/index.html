@@ -1511,7 +1511,9 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
       <h3>Check endpoint health</h3>
       <p>Open <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#operational-health">Health</a>
         and choose <strong>Refresh</strong>. Check the observation time for each source before comparing SQL dispatch,
-        Service Bus queues and processing failures. An unavailable count means the value is unknown.</p>
+        Service Bus queues and processing failures. An unavailable count means the value is unknown.
+        <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md#export-from-the-local-sample-workers">Enable processing health export</a>
+        to see retries and failures from the local Billing and Inventory workers.</p>
       <figure>
         <a href="images/tooling-health.png">
           <img src="images/tooling-health.png" width="1250" height="910" loading="lazy"
