@@ -1504,8 +1504,9 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
     <details id="tooling" class="card">
       <summary><h3>Tooling and monitoring</h3></summary>
       <p>Start with the local, read-only Tooling Web app or run <code>minibus health</code> for a snapshot.
-        If an invoice is missing, <a href="#tooling-outbox">check whether Billing sent it</a>.
-        If the message left Billing, <a href="#tooling-timeline">trace it to the receiver</a>.
+        Follow an order from the <a href="#tooling-inbox">Billing inbox</a> to the
+        <a href="#tooling-timeline">Inventory timeline</a>. For a delayed invoice, check
+        <a href="#tooling-outbox">outgoing retries</a> and <a href="#tooling-sagas">saga progress</a>.
         For recurring delays, <a href="#tooling-monitoring">compare trends in Grafana</a>.</p>
 
       <h3>Check endpoint health</h3>
@@ -1534,6 +1535,20 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         <figcaption>The last export recorded two Inventory failures and zero Billing failures. Inventory’s retry count is unknown. Select the two failures to inspect an example message.</figcaption>
       </figure>
 
+      <h3 id="tooling-inbox">Did Billing process the order?</h3>
+      <p>Open <strong>Inbox</strong>, enter <code>Billing</code> under <strong>Endpoint</strong> and
+        <code>submit-781</code> under <strong>Message ID</strong>, then choose <strong>Apply filters</strong>.
+        Use both fields because different endpoints can process the same message ID. Select the row to see
+        when Billing recorded the message and which order it belongs to.</p>
+      <figure>
+        <a href="images/tooling-inbox.png">
+          <img src="images/tooling-inbox.png" width="1280" height="604" loading="lazy"
+            alt="Open full-size Inbox search for submit-781 at Billing with the selected record’s processing time and correlation ID">
+        </a>
+        <figcaption>Billing recorded <code>submit-781</code> at 13:42 UTC. Its <code>correlationId</code>,
+          <code>order-1042</code>, connects this input to the <a href="#tooling-timeline">Inventory reservation</a> sent a second later.</figcaption>
+      </figure>
+
       <h3 id="tooling-outbox">Is Billing still trying to send the invoice?</h3>
       <p>Open <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#inspect-outbox-recovery">Outbox</a>,
         set <strong>Endpoint</strong> to <code>Billing</code> and <strong>Message type</strong> to <code>InvoiceCreated</code>.
@@ -1551,9 +1566,30 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         Inspect the failure code and follow the <a href="https://github.com/kipurane/MiniBus/blob/main/docs/recover-outbox.md">outbox recovery guide</a>
         before intervening.</p>
 
+      <h3 id="tooling-sagas">Is the invoice saga still waiting?</h3>
+      <p>A saga tracks a workflow across messages. The
+        <a href="https://github.com/kipurane/MiniBus/blob/main/samples/MiniBus.Samples.Billing.FunctionApp/Sagas/BillingSaga.cs">sample Billing saga</a>
+        uses the invoice ID to match an <code>InvoiceCreated</code> event with its payment timeout.
+        Open <strong>Sagas</strong> in local Tooling Web, enter <code>invoice-001</code> under
+        <strong>List correlation</strong>, choose <strong>Active</strong> under <strong>Saga status</strong>
+        and select the matching record.</p>
+      <figure>
+        <a href="images/tooling-sagas.png">
+          <img src="images/tooling-sagas.png" width="1280" height="620" loading="lazy"
+            alt="Open full-size Sagas view filtered to active invoice-001 with BillingSagaData and its timestamps">
+        </a>
+        <figcaption>The creation and last update times match. The saga is still active, with
+          <code>isCompleted</code> set to <code>false</code> and no <code>completedUtc</code> timestamp.</figcaption>
+      </figure>
+      <p>The sample requests a timeout seven days after handling <code>InvoiceCreated</code>, so several quiet days are expected.
+        After the timeout is due, switch to <strong>All states</strong> and check for a completion time.
+        If the saga is still active, look for the <code>InvoicePaymentTimeout</code> operation in the outbox and check whether it was dispatched.</p>
+
       <h3 id="tooling-timeline">Trace a missing inventory reservation</h3>
-      <p>In <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md">MiniBus.Tooling.Web</a>, open the Billing inbox record, copy its correlation ID into the search field and choose <strong>Timeline</strong>.
-        Check whether the Inventory command was dispatched and whether the saga has a scheduled timeout.
+      <p>In <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md">MiniBus.Tooling.Web</a>,
+        choose <strong>Correlation</strong> at the top, enter <code>order-1042</code> from the
+        <a href="#tooling-inbox">Billing inbox record</a> and choose <strong>Timeline</strong>.
+        Check whether Billing dispatched the Inventory command.
         A missing timeline source can leave the view incomplete.</p>
       <p>With <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#dead-letter-samples">broker access configured</a>,
         select a queue or a topic and subscription, then choose <strong>Peek</strong>. The browser highlights exact
