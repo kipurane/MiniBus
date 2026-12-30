@@ -30,11 +30,22 @@ public static class MiniBusInventoryFunctionAppConfiguration
         services.RemoveAll<IAzureServiceBusDelayedRetryScheduler>();
 
         services.AddSingleton<IMessageSerializer, SystemTextJsonMessageSerializer>();
+        var sql = configuration["InventoryReservationsSql"];
         if (configuration["ShowcaseSession"]?.StartsWith("minibus-check-", StringComparison.Ordinal) == true)
         {
+            if (sql is not null)
+            {
+                throw new InvalidOperationException("Showcase sessions cannot use InventoryReservationsSql.");
+            }
+
             services.AddSingleton(new ShowcaseReservation(configuration["ShowcaseSql"]
                 ?? throw new InvalidOperationException("Missing showcase database.")));
         }
+        else if (sql is not null)
+        {
+            services.AddSingleton(new SqlInventoryReservations(sql, configuration["InventoryReservationsSchema"] ?? "dbo"));
+        }
+
         services.AddSingleton<InventoryReservationLog>();
         services.AddTransient<IHandleMessages<ReserveInventory>, ReserveInventoryHandler>();
 
