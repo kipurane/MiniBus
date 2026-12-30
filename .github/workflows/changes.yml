@@ -30,7 +30,9 @@ jobs:
         shell: bash
         run: |
           # Only skip on a successful, empty diff. Count both sides of renames.
-          if git diff --quiet --no-renames "$BASE" HEAD -- \
+          # Release verification runs the C# example from this packaged README.
+          if git diff --quiet --no-renames "$BASE" HEAD -- src/MiniBus.AzureFunctions.Testing/README.md &&
+             git diff --quiet --no-renames "$BASE" HEAD -- \
             ':(exclude)*.md' ':(exclude)openspec/**' \
             ':(exclude)docs/*.html' ':(exclude)docs/*.css' ':(exclude)docs/*.js' \
             ':(exclude)docs/images/**' ':(exclude)docs/assets/**' \

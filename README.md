@@ -391,7 +391,7 @@ Ripgrep searches the tooling client sources by default. To inspect its generated
 
 ### Pull request checks
 
-For pull requests, merge groups and pushes to `main`, [the change filter](.github/workflows/changes.yml) skips build, test, package and audit jobs when only Markdown, OpenSpec or GitHub Pages files change. The workflows still report skipped jobs so the required integration check can resolve. Changes to other files, including `docs/recover-outbox.sql`, run the usual checks. Manual and scheduled runs bypass the filter.
+For pull requests, merge groups and pushes to `main`, [the change filter](.github/workflows/changes.yml) skips build, test, package and audit jobs when only Markdown, OpenSpec or GitHub Pages files change. The workflows still report skipped jobs so the required integration check can resolve. Changes to `src/MiniBus.AzureFunctions.Testing/README.md` still run the usual checks because release verification executes its C# example. Changes to `docs/recover-outbox.sql` also run the checks. Manual and scheduled runs bypass the filter.
 
 The [verification workflow](.github/workflows/verify.yml) runs four independent jobs on pull requests, merge groups, pushes to `main` and manual dispatch. No job needs service credentials, a container runtime or license acceptance.
 
