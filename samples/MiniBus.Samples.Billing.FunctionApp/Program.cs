@@ -60,8 +60,7 @@ public static class Program
         return services.AddBillingMiniBus(configuration)
             .AddMiniBusEndpointValidation(endpoint =>
             {
-                endpoint.IncludeTriggersFrom<BillingInputFunction>();
-                endpoint.IncludeTriggersFrom<BillingEventsFunction>();
+                endpoint.IncludeTriggersFromAssemblyOf<BillingSeedResult>();
                 endpoint.Queue<CreateInvoice>(BillingTopology.InputQueue, "billing.create-invoice");
                 endpoint.Subscription<InvoiceCreated>(BillingTopology.EventsTopic, BillingTopology.BillingSubscription, "billing.invoice-created");
                 endpoint.RetryQueue<InvoiceCreated>(BillingTopology.InputQueue);

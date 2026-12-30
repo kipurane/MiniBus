@@ -44,7 +44,7 @@ For a cold candidate, let the app scale to zero first. Verify startup and instan
 
 ## Verify the Billing pipeline locally
 
-Run `ACCEPT_EULA=Y ./eng/test-integration.sh --isolated` after accepting the SQL Server and Service Bus emulator terms. The runner requires all three [pipeline tests](../tests/MiniBus.AcceptanceTests/BillingPipelineScenario.cs) and removes the disposable stack. The tests invoke generated queue and subscription methods in process with real broker settlement, Billing registration, SQL and the sample dispatcher timer. The sample apps themselves use handwritten triggers.
+Run `ACCEPT_EULA=Y ./eng/test-integration.sh --isolated` after accepting the SQL Server and Service Bus emulator terms. The runner requires all three [pipeline tests](../tests/MiniBus.AcceptanceTests/BillingPipelineScenario.cs) and removes the disposable stack. They invoke the [published worker’s generated functions](../samples/MiniBus.Samples.Billing.FunctionApp/BillingTriggers.cs) and dispatcher method in process with real broker settlement, Billing registration and SQL.
 
 Each case matches the direct, one-worker, unique-key, 1024-byte ASCII field, single-command, zero-delay, inline baseline. The steady case targets one offer every 20 ms. Burst and fault offer without pacing. Consumption starts after offering, and the test invokes the timer explicitly. These are correctness checks. The host scheduler, trigger binding, scale and end-to-end latency still need a deployed run.
 
@@ -53,11 +53,29 @@ Each case matches the direct, one-worker, unique-key, 1024-byte ASCII field, sin
 | Completed commands | 100 | 101 |
 | Handler attempts | 100 | 101 |
 | Completed events and persisted sagas | 100 each | 100 each |
-| Receipt, reservation and scheduled timeout | 100 each | 100 each |
+| Receipt command, reservation command and scheduled timeout | 100 each | 100 each |
 | Pending operations before and after each timer invocation | 300 → 0, 100 → 0 | 300 → 0, 100 → 0 |
 
 Fault reuses the benchmark's pre-send error at index 0 and lost acknowledgement at index 1. Each retries after one second. The first invoice also fails once after the handler stages its work. The processor retries immediately. The duplicate of the second invoice must complete without another handler attempt.
 
+### Check the published Billing hosts
+
+Publish to two empty directories from the repository root.
+
+```bash
+dotnet publish samples/MiniBus.Samples.Billing.FunctionApp -c Release -o artifacts/billing-worker
+dotnet publish samples/MiniBus.Samples.Billing.OutboxDispatcher.FunctionApp -c Release -o artifacts/billing-timer
+```
+
+Check each `functions.metadata`. Expect only generated `BillingInput` on `billing-queue` and `BillingEvents` on `domain-events/billing` with `autoCompleteMessages: false` in the worker. Its `worker.config.json` must disable worker indexing. Expect only `BillingOutboxDispatcher` in the timer. Deploy each directory to its own [Billing app](../infra/README.md#publish-and-check).
+
+For a local check use fresh disposable [Billing services](../samples/MiniBus.Samples.Billing.FunctionApp/README.md) with no competing listeners or drains. In both shells set `FUNCTIONS_WORKER_RUNTIME=dotnet-isolated`, `BillingSqlEnabled=true`, and explicit `BillingSql`, `ServiceBus` and `AzureWebJobsStorage` connections to the isolated SQL database, emulator and Azurite. Keep local settings out of publish directories.
+
+1. From the worker directory run `dotnet MiniBus.Samples.Billing.FunctionApp.dll --apply-sql-schema`. Run `func start --dotnet-isolated --no-build --port 7171` and confirm both listeners load. Substitute free ports as needed.
+2. Send a [CreateInvoice](../samples/MiniBus.Samples.Billing.FunctionApp/BillingSampleSeeder.cs) and wait for successful manual completion. Expect one inbox row and three pending outbox rows. Resend the same envelope with the same broker and MiniBus message IDs. Check for `skipped-duplicate`, another successful completion and unchanged counts. See the [isolated retry experiment](../openspec/changes/publish-generated-billing-worker/tasks.md#verification) for the transient fault.
+3. From the timer directory set `BillingOutboxDispatchSchedule` to `*/5 * * * * *` and run `func start --dotnet-isolated --no-build --port 7173`. Watch scheduled invocations drain the three operations and the subsequent timeout. Confirm subscription completion, two inbox rows, one matching saga, four dispatched operations and zero pending.
+4. Peek for one matching command each in `billing-receipts` and `inventory-queue`. These prove dispatch only. Receipt delivery, a completed reservation and seven-day timeout consumption require separate evidence. Stop both hosts and remove the disposable services.
+
 ### Outstanding Azure comparison
 
-After approval of the [isolated deployment and cost controls](../infra/README.md), collect the direct and durable baseline first. For the pipeline run, deploy generated bindings in place of the handwritten Billing triggers and enable one timer owner. Keep the same region, plan, limits, warm-up, offered load and SQL tier. Match producer paths separately. Record the revision, effective settings, timestamps, retry attempts, completed IDs, effects by invoice, pending rows, time from last offer to drain, costs and cleanup for each pair. Match sender faults first and label the extra handler failure and timer interruption separately. Report command settlement latency separately from downstream completion because Billing fans out and schedules future work. Discard runs with missing evidence or competing consumers. Follow the cleanup steps above.
+After approval of the [isolated deployment and cost controls](../infra/README.md), collect the direct and durable baseline first. For the pipeline run, deploy the published Billing worker and enable one timer owner. Keep the same region, plan, limits, warm-up, offered load and SQL tier. Match producer paths separately. Record the revision, effective settings, timestamps, retry attempts, completed IDs, effects by invoice, pending rows, time from last offer to drain, costs and cleanup for each pair. Match sender faults first and label the extra handler failure and timer interruption separately. Report command settlement latency separately from downstream completion because Billing fans out and schedules future work. Discard runs with missing evidence or competing consumers. Follow the cleanup steps above.
