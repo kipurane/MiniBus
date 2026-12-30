@@ -11,7 +11,7 @@ This sample is the runnable Billing reference workflow for MiniBus. Together wit
 - `SystemTextJsonMessageSerializer` registration
 - a command handler that publishes `InvoiceCreated`, sends `ReserveInventory` to Inventory, and sends `SendInvoiceReceipt`
 - a separate Inventory endpoint that owns `inventory-queue` and handles `ReserveInventory`
-- a Billing saga that reacts to `InvoiceCreated` and requests a timeout
+- a Billing saga that reacts to `InvoiceCreated` and completes when the payment timeout arrives
 - real `ServiceBusClient` and `AzureServiceBusSender` registration
 - explicit Service Bus routes and recoverability settings
 - an opt-in SQL-backed reliability path for inbox, outbox, and saga state
@@ -135,9 +135,9 @@ Set the `ServiceBus` environment variable before the seed command when it should
 
 ### Verify manual settlement
 
-With the local emulator ready, start Billing with `AzureFunctionsJobHost__logging__logLevel__default=Debug func start` in the sample directory. Check the per-function overrides for `BillingInput` and `BillingEvents`. Both should set `AutoCompleteMessages` to false even when the host default is true.
+With the local emulator ready, start Billing with `AzureFunctionsJobHost__logging__logLevel__default=Debug func start` in the sample directory. Check the per-function overrides for `BillingInput`, `BillingEvents` and `BillingTimeouts`. All three should set `AutoCompleteMessages` to false even when the host default is true.
 
-Seed one invoice with SQL disabled. For each trigger, check for one `CompleteAsync start` and matching `CompleteAsync done` followed by a successful function result. Use debug logging only for the local check because the output can include message and lock identifiers.
+Seed one invoice with SQL disabled. The timeout is due in seven days. For each immediate invocation of `BillingInput` and `BillingEvents`, check for one `CompleteAsync start` and matching `CompleteAsync done` followed by a successful function result. Use debug logging only for the local check because the output can include message and lock identifiers.
 
 ## Emulator Topology
 
@@ -167,7 +167,9 @@ Compare [Billing routes](MiniBusFunctionAppConfiguration.cs), [Inventory input](
 | Send `ReserveInventory` | `inventory-queue` | Inventory listens. It uses immediate retries only. |
 | Send `SendInvoiceReceipt` | `billing-receipts` | Verify receipt arrival. The sample has no receipt consumer. |
 | Publish `InvoiceCreated` | `domain-events` | [BillingEvents](BillingTriggers.cs) listens on subscription `billing`. |
-| Schedule `InvoicePaymentTimeout` | `billing-timeouts` | Verify the [saga](Sagas/BillingSaga.cs) schedule is accepted for seven days later. The sample has no timeout trigger. Add a consumer and verify delivery before relying on timeout handling. |
+| Schedule `InvoicePaymentTimeout` | `billing-timeouts` | Verify the [saga](Sagas/BillingSaga.cs) schedule is accepted for seven days later. Grant the dispatcher Send and the Billing worker Listen and Send. [BillingTimeouts](BillingTriggers.cs) receives the deadline and any delayed retries on this same queue. |
+
+Before enabling the listener, inspect outstanding deadlines and confirm every worker uses the same SQL state. An overdue timeout can arrive immediately. Billing sets `PaymentTimedOut` and completes only the active saga matching the invoice ID. Duplicate deliveries and timeouts for completed or unknown invoices settle without creating or changing saga state. A restart loses in-memory sagas.
 
 The emulator declares no custom rule for `billing`. Inspect all deployed rules. On a shared topic, match the message subject `billing.invoice-created` from the [contract mapping](../MiniBus.Samples.Contracts/SampleMessageIdentities.cs) and remove any catch-all rule if only invoices should arrive. In a test namespace, publish a matching event and an unrelated event and check which reach the subscription.
 
@@ -261,7 +263,7 @@ The test skips when the emulator is not reachable on `localhost:5672`. Set `MINI
 
 The emulator is the local reference path, not the cloud parity proof. Data and entities do not persist across emulator container restarts, the emulator omits some Azure Service Bus cloud features, and live Azure Service Bus integration coverage remains follow-up work.
 
-`BillingSaga` uses Azure Service Bus scheduled messages for timeout requests and the emulator acceptance path verifies that scheduling call succeeds, directly or after SQL outbox drain depending on the workflow. The sample timeout is due after seven days, so the quick local workflow does not wait for the timeout message to be delivered back to the Function App.
+`BillingSaga` uses Azure Service Bus scheduled messages for timeout requests and the emulator acceptance path verifies that scheduling call succeeds, directly or after SQL outbox drain depending on the workflow. The quick workflow stops at scheduling. The [isolated acceptance test](../../tests/MiniBus.AcceptanceTests/BillingPipelineScenario.cs) checks the seven-day default, shortens one SQL deadline to three seconds, then invokes the generated trigger with the broker delivery. It checks settlement and saga state after delivery, replay and unmatched timeouts.
 
 The [Billing project](MiniBus.Samples.Billing.FunctionApp.csproj) references the source generator as an analyzer and imports its build settings explicitly. The Functions SDK uses compiled metadata and the default executor because its own generators cannot see functions produced by another generator. Keep both settings when using a project reference. The NuGet package imports them automatically. See [published host verification](../../docs/hosted-delivery.md#check-the-published-billing-hosts).
 

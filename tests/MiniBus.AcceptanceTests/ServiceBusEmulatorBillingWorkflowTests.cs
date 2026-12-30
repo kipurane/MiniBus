@@ -353,6 +353,19 @@ public sealed class ServiceBusEmulatorBillingWorkflowTests(Xunit.Abstractions.IT
     }
 
     [SqlBackedServiceBusEmulatorFact]
+    public async Task BillingTimeout_CompletesOnlyMatchingSagaAfterDispatch()
+    {
+        await SkipWhenEmulatorIsUnavailableAsync();
+        await SkipWhenSqlServerIsUnavailableAsync();
+        await SkipWhenSampleFunctionHostsAreRunningAsync();
+        var connection = GetConnectionString();
+        Skip.If(!ServiceBusConnectionStringProperties.Parse(connection).Endpoint.IsLoopback,
+            "Payment timeout delivery requires a local emulator.");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        await BillingPipelineScenario.VerifyTimeoutAsync(connection, BillingSqlConnection, GetReceiveTimeout(), deadline.Token);
+    }
+
+    [SqlBackedServiceBusEmulatorFact]
     public Task GeneratedPipeline_DrainsSteadyLoadOncePerInvoice() => RunPipelineAsync(PipelineLoad.Steady);
 
     [SqlBackedServiceBusEmulatorFact]

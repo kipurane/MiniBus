@@ -143,7 +143,16 @@ class TemplateTests(unittest.TestCase):
         for key in ("dispatcher", "payloadAccount"):
             expression = modules["permissions"]["properties"]["parameters"][key]
             self.assertTrue(expression.startswith("[if(variables('benchmark'), createObject('value', ''), "), expression)
+        self.assertEqual(broker["variables"]["inputQueue"], "billing-queue")
+        self.assertEqual(broker["variables"]["timeoutQueue"], "billing-timeouts")
+        self.assertEqual(broker["outputs"]["workerQueues"]["value"],
+                         ["[variables('inputQueue')]", "[variables('timeoutQueue')]"])
+        self.assertEqual(modules["permissions"]["properties"]["parameters"]["workerQueues"]["value"],
+                         "[reference('broker').outputs.workerQueues.value]")
         grants = modules["permissions"]["properties"]["template"]["resources"]
+        listen = next(grant for grant in grants if grant.get("copy", {}).get("name") == "listen")
+        self.assertEqual(listen["copy"]["count"], "[length(parameters('workerQueues'))]")
+        self.assertIn("parameters('workerQueues')[copyIndex()]", listen["scope"])
         self.assertCountEqual(
             [(grant["properties"]["principalId"], grant["scope"].split("'")[1],
               grant["properties"]["roleDefinitionId"]) for grant in grants],

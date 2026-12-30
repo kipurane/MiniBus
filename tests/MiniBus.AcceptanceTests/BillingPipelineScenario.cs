@@ -33,6 +33,94 @@ internal static class BillingPipelineScenario
 {
     private const int Count = 100;
 
+    public static async Task VerifyTimeoutAsync(string bus, string sql, TimeSpan timeout, CancellationToken token)
+    {
+        var invoice = Guid.NewGuid().ToString("N");
+        var other = Guid.NewGuid().ToString("N");
+        await using var database = new Database(sql, $"MiniBusAcceptance_{invoice}");
+        await database.ApplySchemaAsync();
+        var configuration = ReferenceSolutionAcceptanceTests.CreateBillingConfiguration(bus, sql, database.SchemaName);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(configuration);
+        services.AddBillingMiniBus(configuration);
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        var processor = provider.GetRequiredService<MiniBus.AzureFunctions.Processing.MiniBusProcessor>();
+        var start = DateTimeOffset.UtcNow;
+        foreach (var id in new[] { invoice, other })
+        {
+            await ProcessAsync(ReferenceSolutionAcceptanceTests.CreateReceivedMessage(
+                new InvoiceCreated(id, "customer", 42m), id, "shared"));
+        }
+
+        Assert.Equal(2, await database.CountPendingOutboxRowsAsync());
+        var due = await database.QueryScalarAsync<DateTimeOffset>($"""
+            SELECT DueTime FROM {database.OutboxTableName}
+            WHERE IncomingMessageId = '{invoice}' AND OperationKind = 'Schedule'
+            """);
+        Assert.InRange(due, start.AddDays(7), DateTimeOffset.UtcNow.AddDays(7));
+        var controlVersion = await VersionAsync(other);
+        // Only accelerate the selected schedule in this run's private schema.
+        await database.ExecuteNonQueryAsync($"""
+            UPDATE {database.OutboxTableName} SET DueTime = DATEADD(second, 3, SYSUTCDATETIME())
+            WHERE IncomingMessageId = '{invoice}'
+            """);
+        var expectedId = await database.QueryScalarAsync<string>($"""
+            SELECT OutgoingMessageId FROM {database.OutboxTableName} WHERE IncomingMessageId = '{invoice}'
+            """);
+        await using var client = new ServiceBusClient(bus);
+        await using var receiver = client.CreateReceiver(BillingTopology.TimeoutsQueue);
+        await ActivatorUtilities.CreateInstance<Dispatcher>(provider).Run(new TimerInfo(), token);
+        Assert.Equal(2, await database.CountDispatchedOutboxRowsAsync());
+        Assert.Equal(2, await database.CountRowsAsync(database.SagaTableName));
+        Assert.Empty(await CompletedAsync());
+
+        var delivery = await receiver.ReceiveMessageAsync(timeout, token);
+        Assert.NotNull(delivery);
+        Assert.Equal(expectedId, delivery.MessageId);
+        Assert.Equal(invoice, Read<InvoicePaymentTimeout>(delivery).InvoiceId);
+        var actions = new CompletionActions(receiver);
+        await Trigger(provider, "BillingTimeouts")(delivery, actions, token);
+        Assert.Equal(1, actions.Completed);
+        Assert.Equal(invoice, Assert.Single(await CompletedAsync()));
+        Assert.Equal("true", await database.QueryScalarAsync<string>($"""
+            SELECT JSON_VALUE(CONVERT(varchar(max), Data), '$.paymentTimedOut')
+            FROM {database.SagaTableName} WHERE CorrelationId = '{invoice}'
+            """));
+        var completedVersion = await VersionAsync(invoice);
+        await CheckStateAsync(3);
+        await ProcessAsync(delivery);
+        await CheckStateAsync(3);
+        foreach (var id in new[] { invoice, "unknown" })
+        {
+            await ProcessAsync(ReferenceSolutionAcceptanceTests.CreateReceivedMessage(
+                new InvoicePaymentTimeout(id), $"late-{id}", "shared"));
+            await CheckStateAsync(id == invoice ? 4 : 5);
+        }
+
+        async Task ProcessAsync(ServiceBusReceivedMessage message)
+        {
+            var settlement = new ReferenceSolutionAcceptanceTests.RecordingMessageActions();
+            await processor.ProcessAsync(message, settlement, token);
+            Assert.Same(message, settlement.CompletedMessage);
+        }
+
+        Task<IReadOnlyList<string>> CompletedAsync() => database.QueryStringsAsync(
+            $"SELECT CorrelationId FROM {database.SagaTableName} WHERE IsCompleted = 1");
+
+        Task<long> VersionAsync(string id) => database.QueryScalarAsync<long>(
+            $"SELECT CONVERT(bigint, Version) FROM {database.SagaTableName} WHERE CorrelationId = '{id}'");
+
+        async Task CheckStateAsync(int inbox)
+        {
+            Assert.Equal(inbox, await database.CountRowsAsync(database.InboxTableName));
+            Assert.Equal(2, await database.CountRowsAsync(database.OutboxTableName));
+            Assert.Equal(2, await database.CountRowsAsync(database.SagaTableName));
+            Assert.Equal(controlVersion, await VersionAsync(other));
+            Assert.Equal(completedVersion, await VersionAsync(invoice));
+        }
+    }
+
     public static async Task RunAsync(PipelineLoad load, string bus, string sql, TimeSpan timeout, CancellationToken token)
     {
         var run = Guid.NewGuid().ToString("N");

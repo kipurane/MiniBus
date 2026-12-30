@@ -63,6 +63,7 @@ public static class Program
             {
                 endpoint.IncludeTriggersFromAssemblyOf<BillingSeedResult>();
                 endpoint.Queue<CreateInvoice>(BillingTopology.InputQueue, "billing.create-invoice");
+                endpoint.Queue<InvoicePaymentTimeout>(BillingTopology.TimeoutsQueue, "billing.invoice-payment-timeout");
                 endpoint.Subscription<InvoiceCreated>(BillingTopology.EventsTopic, BillingTopology.BillingSubscription, "billing.invoice-created");
                 endpoint.RetryQueue<InvoiceCreated>(BillingTopology.InputQueue);
                 if (BillingSampleSqlPersistence.IsEnabled(configuration))

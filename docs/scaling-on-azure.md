@@ -93,7 +93,7 @@ For an existing database, follow the [SQL upgrade precautions](../src/MiniBus.Pe
 
 Both Billing and its timer dispatcher require explicit SQL configuration whenever `WEBSITE_SITE_NAME` is nonblank, even if the flag is false. Set `BillingRequireSharedState` to true or false on hosts without this marker. Use true for shared deployments. Empty or malformed values stop registration. Registration cannot detect replica counts or prove workers share a database.
 
-The sample schedules `InvoicePaymentTimeout` but ships without a trigger for `billing-timeouts`. Before testing cross-worker resumption, deploy a trigger that passes those messages to the Billing processor. Verify that a second worker resumes the saga for the same invoice ID. Keep the SQL dispatcher running during concurrency rollback.
+The generated `BillingTimeouts` trigger receives `InvoicePaymentTimeout` from `billing-timeouts`. Verify that the worker can receive and schedule retries on that queue. Verify that a second worker resumes the saga for the same invoice ID. Keep the SQL dispatcher running during concurrency rollback.
 
 For each endpoint, record a baseline and repeat the same steady, burst and dependency outage loads at each step. Set latency and recovery deadlines before the run. Use the [hosted benchmark](hosted-delivery.md) for matched transport measurements and repeat with the sample handlers and timer to cover their work.
 

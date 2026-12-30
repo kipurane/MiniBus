@@ -167,6 +167,21 @@ public sealed class ReferenceSolutionAcceptanceTests
     }
 
     [Fact]
+    public async Task BillingTimeoutRetry_ReturnsToTimeoutQueue()
+    {
+        var sender = new RecordingServiceBusSender();
+        await using var provider = BuildSampleStyleProvider(sender);
+        var scheduler = provider.GetRequiredService<IAzureServiceBusDelayedRetryScheduler>();
+        var message = CreateReceivedMessage(new InvoicePaymentTimeout("invoice"), "deadline", "workflow");
+        await scheduler.ScheduleRetryAsync(message, typeof(InvoicePaymentTimeout), DateTimeOffset.UtcNow.AddSeconds(10),
+            new Dictionary<string, string>());
+
+        var retry = Assert.Single(sender.Schedules);
+        Assert.Equal("billing-timeouts", retry.Destination);
+        Assert.Equal("deadline", retry.Message.ApplicationProperties[MiniBusRecoverabilityHeaderNames.OriginalMessageId]);
+    }
+
+    [Fact]
     public async Task Tier1_SampleStyleBillingWorkflow_ComposesWithoutInfrastructure()
     {
         var sender = new RecordingServiceBusSender();

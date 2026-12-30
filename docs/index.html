@@ -1105,7 +1105,7 @@
         <code>InvoicePaymentTimeout</code> for seven days later. When the timeout arrives, find the invoice
         by ID and mark it timed out. Ignore timeouts for unknown or completed invoices.</p>
       <p>Both examples start after the trigger deserializes the message. They show the timeout path only.
-        The host sends scheduled messages to <code>billing-timeouts</code> and needs a trigger to receive them.</p>
+        The Billing sample schedules messages on <code>billing-timeouts</code>. Its generated <code>BillingTimeouts</code> trigger passes them to the Billing processor.</p>
 
       <div class="grid-2">
         <div>

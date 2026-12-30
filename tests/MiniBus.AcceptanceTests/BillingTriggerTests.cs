@@ -25,7 +25,8 @@ public class BillingTriggerTests
             .Where(method => method.IsDefined(typeof(FunctionAttribute)))
             .ToDictionary(method => method.GetCustomAttribute<FunctionAttribute>()!.Name, Trigger);
 
-        Assert.Equal(2, functions.Count);
+        Assert.Equal(3, functions.Count);
+        Assert.Equal("billing-timeouts", functions["BillingTimeouts"].QueueName);
         Assert.Equal("billing-queue", functions["BillingInput"].QueueName);
         Assert.Equal("domain-events", functions["BillingEvents"].TopicName);
         Assert.Equal("billing", functions["BillingEvents"].SubscriptionName);

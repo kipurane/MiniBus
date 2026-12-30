@@ -67,7 +67,7 @@ dotnet publish samples/MiniBus.Samples.Billing.FunctionApp -c Release -o artifac
 dotnet publish samples/MiniBus.Samples.Billing.OutboxDispatcher.FunctionApp -c Release -o artifacts/billing-timer
 ```
 
-Check each `functions.metadata`. Expect only generated `BillingInput` on `billing-queue` and `BillingEvents` on `domain-events/billing` with `autoCompleteMessages: false` in the worker. Its `worker.config.json` must disable worker indexing. Expect only `BillingOutboxDispatcher` in the timer. Deploy each directory to its own [Billing app](../infra/README.md#publish-and-check).
+Check each `functions.metadata`. Expect only generated `BillingInput` on `billing-queue`, `BillingTimeouts` on `billing-timeouts` and `BillingEvents` on `domain-events/billing` with `autoCompleteMessages: false` in the worker. Its `worker.config.json` must disable worker indexing. Expect only `BillingOutboxDispatcher` in the timer. Deploy each directory to its own [Billing app](../infra/README.md#publish-and-check).
 
 For a local check use fresh disposable [Billing services](../samples/MiniBus.Samples.Billing.FunctionApp/README.md) with no competing listeners or drains. In both shells set `FUNCTIONS_WORKER_RUNTIME=dotnet-isolated`, `BillingSqlEnabled=true`, and explicit `BillingSql`, `ServiceBus` and `AzureWebJobsStorage` connections to the isolated SQL database, emulator and Azurite. Keep local settings out of publish directories.
 

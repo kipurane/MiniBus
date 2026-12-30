@@ -10,9 +10,10 @@ resource bus 'Microsoft.ServiceBus/namespaces@2024-01-01' = {
 }
 
 var inputQueue = 'billing-queue'
+var timeoutQueue = 'billing-timeouts'
 var names = benchmark ? ['minibus-benchmark'] : [
   inputQueue
-  'billing-timeouts'
+  timeoutQueue
   'billing-receipts'
   'inventory-queue'
 ]
@@ -54,5 +55,5 @@ resource rule 'Microsoft.ServiceBus/namespaces/topics/subscriptions/rules@2024-0
 }
 
 output namespaceName string = bus.name
-output retryQueue string = inputQueue
+output workerQueues array = [inputQueue, timeoutQueue]
 output queueNames array = names
