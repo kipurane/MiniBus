@@ -37,6 +37,8 @@ jobs:
         env:
           ACCEPT_EULA: ${{ vars.MINIBUS_CI_ACCEPT_EULA }}
           MINIBUS_CONTAINER_RUNTIME: docker
+          # Allow a full one-minute Billing queue lock plus time for emulator redelivery.
+          MINIBUS_SERVICEBUS_EMULATOR_RECEIVE_TIMEOUT_SECONDS: "90"
         run: |
           if [[ "$ACCEPT_EULA" != Y ]]; then
             echo "::error::Missing CI license acceptance. See Integration CI in README.md."
