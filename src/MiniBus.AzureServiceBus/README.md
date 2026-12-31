@@ -37,6 +37,20 @@ The Functions adapter registers `IAzureServiceBusDelayedRetryScheduler`. In a st
 
 Routes are explicit. A missing route fails dispatch instead of guessing a destination. Applications remain responsible for creating Azure Service Bus queues, topics, subscriptions, and any duplicate-detection settings they need.
 
+### Message identity and replay
+
+For a new handler send, publish or schedule, MiniBus copies the correlation, session and safe application headers. The current delivery ID becomes the cause. Each call snapshots its own body and gets a fresh direct ID or a deterministic SQL outbox ID. When dispatch repeats, the stored outgoing ID overrides the serialized message ID. Replay reuses the saved bytes and any claim-check reference without uploading the payload again.
+
+A delayed retry copies the body and recovery headers and sets an attempt-specific ID. Before replacing the ID, both the Functions processor and the standalone scheduler take the first nonblank value in this order.
+
+1. `MiniBus.CorrelationId`
+2. Broker correlation ID
+3. `MiniBus.OriginalMessageId`
+4. `MiniBus.MessageId`
+5. Broker message ID
+
+The scheduler requires one of the last three values to identify the original delivery, even when correlation is supplied.
+
 ### Delayed retry queues
 
 Configure routes separately for each receiving endpoint. For every event it retries, use `MapDelayedRetry<TEvent>` with a queue only that endpoint consumes. The example uses Billing's existing input queue. Ensure the queue trigger passes events to the same processor. The scheduler rejects a missing event retry mapping or a destination registered as a publish topic. The application owns the broker topology.
