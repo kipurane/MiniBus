@@ -214,6 +214,12 @@ public sealed class SqlMiniBusToolingReader :
         {
             return MiniBusToolingQueryResult<MiniBusOutboxRecord>.Unsupported("Invalid list cursor.");
         }
+        if (filter.OutboxOperationId is { } operationId)
+        {
+            predicates.Add("Id = @OperationId");
+            AddParameter(command, "@OperationId", operationId);
+        }
+
         if (!string.IsNullOrWhiteSpace(filter.MessageType))
         {
             predicates.Add("MessageType = @MessageType");
@@ -647,6 +653,7 @@ public sealed class SqlMiniBusToolingReader :
 
     private static string? ValidateInboxSupport(MiniBusToolingQueryFilter filter)
     {
+        if (filter.OutboxOperationId.HasValue) return "Operation ID requires outbox records.";
         if (!string.IsNullOrWhiteSpace(filter.MessageType)) return "Message type requires outbox records.";
         return !string.IsNullOrWhiteSpace(filter.Status)
                && !StringEquals(filter.Status, "Processed")
@@ -683,6 +690,7 @@ public sealed class SqlMiniBusToolingReader :
         out MiniBusSagaStatus? status)
     {
         status = null;
+        if (filter.OutboxOperationId.HasValue) return "Operation ID requires outbox records.";
         if (!string.IsNullOrWhiteSpace(filter.MessageType)) return "Message type requires outbox records.";
         if (!string.IsNullOrWhiteSpace(filter.EndpointName)
             || !string.IsNullOrWhiteSpace(filter.MessageId))

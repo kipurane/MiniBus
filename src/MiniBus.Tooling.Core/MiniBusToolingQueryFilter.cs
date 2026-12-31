@@ -8,6 +8,8 @@ public sealed record MiniBusToolingQueryFilter
 
     public string? Cursor { get; init; }
 
+    public Guid? OutboxOperationId { get; init; }
+
     public string? MessageType { get; init; }
 
     public string? MessageId { get; init; }

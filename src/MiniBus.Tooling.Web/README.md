@@ -20,6 +20,26 @@ Choose a list and apply filters before saving, copying a link or exporting. Time
 
 List requests accept `cursor` and outbox requests accept `messageType`. If more rows match, the response includes `X-MiniBus-Truncated: true` and `X-MiniBus-Next-Cursor`. Repeat the same query with that cursor to continue. Records can move between requests as state changes. **Export page** reruns the current page query through `/api/tooling/export/{list}`. The JSON contains timestamps and applicable status and attempt counts. It excludes identifiers, headers, errors and cursor values. The response signals truncation in the header.
 
+## Quarantine duplicate risk
+
+In local **Outbox**, filter by **Quarantined** and select an operation. The preview reads the current SQL row by operation GUID, then checks the stored outgoing ID against each configured receiver’s SQL inbox in the same database. It cannot issue a recovery ticket or requeue a message. Shared deployments return 403 for GET `/api/tooling/quarantine-risk?operationId=<guid>`, including for administrators. A row outside quarantine returns 404.
+
+Set `MiniBus__Tooling__QuarantineEvidenceDirectory` to a private absolute directory outside the web root, dedicated to one environment and database. Give the web host read access only. A trusted investigator supplies one file per operation, for example `11111111-1111-1111-1111-111111111111.json` using the lowercase GUID from **Full record**. Replace files atomically. Use exact sender and outgoing IDs and list only receivers authorized for **every** local viewer. Check historical routing and subscriptions yourself. The viewer cannot discover additional subscribers.
+
+```json
+{
+  "sender": "Billing",
+  "outgoingMessageId": "invoice-2481",
+  "acceptance": { "source": "Broker trace", "atUtc": "2026-03-01T10:01:00Z" },
+  "receivers": [
+    { "endpoint": "Inventory", "effect": { "source": "Reservation ledger", "atUtc": "2026-03-01T10:02:00Z" } },
+    { "endpoint": "Notifications" }
+  ]
+}
+```
+
+Supply optional acceptance and effect entries only for independently confirmed events. Use short non-sensitive source labels and UTC event times. Omit uncertain observations. The file is limited to 64 KiB and 32 distinct receivers. Missing files, invalid scope or mismatched identities leave receiver coverage unknown. Invalid observation times leave that confirmation unknown. Expired, absent or inaccessible inbox history cannot rule out processing. A confirmation does not count repeated deliveries or effects. [Reconcile all effects and check idempotency before recovery](../../docs/recover-outbox.md#preview-and-reconcile).
+
 ## Configuration
 
 The API denies anonymous requests by default. For direct local development, set `MiniBus__Tooling__AllowLocalAccess=true` and bind to loopback. This allows requests from the local machine with a localhost or loopback host and no forwarding headers. Keep this setting disabled behind a reverse proxy or on shared machines.

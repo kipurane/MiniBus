@@ -10,6 +10,7 @@ import {
 import { DeadLetterSample } from "./DeadLetterSample";
 import { useLatestRequest } from "./useLatestRequest";
 import { Catalog } from "./Catalog";
+import { QuarantineRisk } from "./QuarantineRisk";
 import { Health } from "./Health";
 import { Searches, stateLabel, useSearchLocation, type ViewName } from "./Searches";
 import "./styles.css";
@@ -105,11 +106,11 @@ export function App({ session }: { session?: Session }) {
           {error && <div className="notice">{error}</div>}
 
           {view === "health"
-            ? <Health records={(path, heading) => <RecordResults key={path} path={path} title={heading} />}
+            ? <Health records={(path, heading) => <RecordResults local={!session?.endpoint} key={path} path={path} title={heading} />}
                 timeline={result => <TimelineView timeline={result} />} />
             : <>
                 <Searches key={view + filters} view={view} filters={filters} navigate={navigate} session={session} />
-                <RecordResults key={view + "?" + filters} path={filters.size ? view + "?" + filters : view}
+                <RecordResults local={!session?.endpoint} key={view + "?" + filters} path={filters.size ? view + "?" + filters : view}
                   title={title} canExport={!session?.endpoint || session.role === "Administrator"} />
               </>}
           <div className="comparison">
@@ -122,14 +123,14 @@ export function App({ session }: { session?: Session }) {
   );
 }
 
-function RecordResults({ path, title, canExport }: { path: string; title: string; canExport?: boolean }) {
+function RecordResults({ path, title, canExport, local }: { local: boolean; path: string; title: string; canExport?: boolean }) {
   const [cursor, setCursor] = useState("");
   const page = cursor ? path + (path.includes("?") ? "&" : "?") + new URLSearchParams({ cursor }) : path;
-  return <RecordPage key={page} page={page} title={title} canExport={canExport} first={!cursor} go={setCursor} />;
+  return <RecordPage local={local} key={page} page={page} title={title} canExport={canExport} first={!cursor} go={setCursor} />;
 }
 
-function RecordPage({ page, title, canExport, first, go }: {
-  page: string; title: string; canExport?: boolean; first: boolean; go: (cursor: string) => void;
+function RecordPage({ local, page, title, canExport, first, go }: {
+  local: boolean; page: string; title: string; canExport?: boolean; first: boolean; go: (cursor: string) => void;
 }) {
   const [next, setNext] = useState("");
   const [records, setRecords] = useState<ToolingRecord[]>([]);
@@ -166,14 +167,14 @@ function RecordPage({ page, title, canExport, first, go }: {
         </section>
 
         <section className="detail">
-          {selected ? <RecordDetail record={selected} /> : <p>Select a record to inspect details.</p>}
+          {selected ? <RecordDetail local={local} record={selected} /> : <p>Select a record to inspect details.</p>}
         </section>
       </div>
     </>
   );
 }
 
-function RecordDetail({ record }: { record: ToolingRecord }) {
+function RecordDetail({ local, record }: { local: boolean; record: ToolingRecord }) {
   if (isOutbox(record)) {
     return (
       <>
@@ -187,6 +188,7 @@ function RecordDetail({ record }: { record: ToolingRecord }) {
           <dt>Claim expired</dt><dd>{record.claimAge == null ? "—" : record.claimExpired == null ? "Unknown" : record.claimExpired ? "Yes" : "No"}</dd>
           <dt>Failure</dt><dd>{record.lastErrorSummary ?? "—"}</dd>
         </dl>
+        {local && record.statusName === "Quarantined" && <QuarantineRisk key={record.id} record={record} />}
         <details><summary>Full record</summary><pre>{JSON.stringify(record, null, 2)}</pre></details>
       </>
     );
@@ -227,7 +229,7 @@ function recordKey(record: ToolingRecord, index: number): string {
   }
 
   if (isOutbox(record)) {
-    return record.outgoingMessageId;
+    return record.id;
   }
 
   return `${record.correlationId}-${index}`;

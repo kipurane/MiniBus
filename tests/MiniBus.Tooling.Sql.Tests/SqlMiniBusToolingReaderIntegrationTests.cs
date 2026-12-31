@@ -308,6 +308,11 @@ public sealed class SqlMiniBusToolingReaderIntegrationTests :
 
         var byId = rows.ToDictionary(row => row.OutgoingMessageId);
         Assert.Equal(future, byId["RetryScheduled"].NextAttemptUtc);
+        var operation = new MiniBusToolingQueryFilter { OutboxOperationId = byId["Quarantined"].Id, Limit = 1 };
+        var selected = await reader.ListAsync(operation);
+        Assert.Equal("Quarantined", Assert.Single(selected.Records).OutgoingMessageId);
+        Assert.False(selected.IsTruncated);
+        Assert.Empty((await reader.ListAsync(operation with { Status = "Pending" })).Records);
         Assert.Equal(past, byId["Quarantined"].QuarantinedUtc);
         Assert.Equal("SQL_OUTBOX_DISPATCH_FAILED", byId["Quarantined"].LastErrorSummary);
         Assert.DoesNotContain("secret", JsonSerializer.Serialize(rows));
