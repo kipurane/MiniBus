@@ -18,7 +18,17 @@ For shared runs, the Service Bus emulator tests require the [Billing sample stac
 
 Run `ACCEPT_EULA=Y python3 eng/verify.py integration --isolated` with the [local prerequisites](../../README.md#run-local-integration-tests). The runner owns the disposable stack. The [scenario](RollingUpgradeScenario.cs) needs exclusive access to an empty `batch-test-queue` and creates a temporary SQL schema.
 
-Two independently configured processors share the current framework, endpoint, wire name and saga data type. V1 records one unit per invoice. After adding a nullable source column, V2 dispatches both pending commands. V1 and V2 each apply two more units. Swapping the deliveries between processors must leave both balances at three. After V2 shuts down, V1 completes another replay of V2’s input without changing either balance. V1 then dispatches and applies the final four units even with V2's extra JSON field. Both original balances must reach seven with no work pending. See the [rollback guide](../../README.md#rolling-upgrades-and-rollback).
+Run the offline check before deployment.
+
+```sh
+dotnet test tests/MiniBus.AcceptanceTests --filter FullyQualifiedName~RollingUpgradeCompatibilityTests
+```
+
+[Worker V1](../RollingUpgrade/V1/Worker.cs) and [worker V2](../RollingUpgrade/V2/Worker.cs) compile separately with assembly versions 1.0.0.0 and 2.0.0.0. Each owns its command, handler and saga. Both use [Balance](../RollingUpgrade/State/Balance.cs) from Upgrade.State pinned at 1.0.0.0. The [compatibility tests](RollingUpgradeCompatibilityTests.cs) compare both registrations with a fixed release key and exercise a mismatch that changes only the assembly version.
+
+For your own release, capture each deployed saga's exact `DataType` from the SQL Sagas table or the previous build. Compare it ordinally with `SqlSagaDataSerializer.GetDataTypeName(definition.DataType)` for the corresponding candidate registration. Keep the baseline independent of the candidate. A mismatch can start a second saga for an existing correlation. Block rollout until you restore the original identity or [migrate the rows and rehearse rollback](../../README.md#upgrading-a-contract). Check JSON compatibility separately.
+
+The rehearsal loads both assemblies in one process on the current MiniBus runtime with a shared endpoint and wire name. V1 records one unit per invoice. After adding a nullable source column, V2 dispatches both pending commands. V1 and V2 each apply two more units. Swapping the deliveries between processors must leave both balances at three. After V2 shuts down, V1 completes another replay of V2’s input without changing either balance. V1 then dispatches and applies the final four units even with V2's extra JSON field. Both original balances must reach seven with no work pending. See the [rollback guide](../../README.md#rolling-upgrades-and-rollback).
 
 ## Generated Billing pipeline
 

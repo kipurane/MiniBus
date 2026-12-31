@@ -358,7 +358,7 @@ SQL saga lookup uses the assembly-qualified data type and correlation ID. Messag
 3. If checks fail, stop new writers and wait for in-flight transactions. Inspect pending, scheduled and failed work. If the previous version can consume all of it, restore the previous workers and dispatchers against the expanded database. Verify drain and reconcile invoice effects and saga totals before restoring traffic.
 4. A required field, changed units, a dropped column or a saga field an old writer would erase can prevent rollback. Keep compatible workers available to drain or migrate incompatible state. Defer destructive schema changes until the rollback and replay windows close.
 
-The [rolling upgrade rehearsal](tests/MiniBus.AcceptanceTests/README.md#rolling-upgrades) exercises two application revisions on the same MiniBus runtime. Repeat it with your actual contracts and migrations before rollout.
+The [rolling upgrade rehearsal](tests/MiniBus.AcceptanceTests/README.md#rolling-upgrades) checks two independently versioned worker assemblies on the same MiniBus runtime. Run its offline saga key check first. Even an assembly version change alone can break lookup. Repeat it with your actual contracts and migrations before rollout.
 
 ### Verification command
 

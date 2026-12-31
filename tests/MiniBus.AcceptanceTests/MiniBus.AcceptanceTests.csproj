@@ -23,6 +23,8 @@
     </ItemGroup>
 
     <ItemGroup>
+        <ProjectReference Include="../RollingUpgrade/V1/Upgrade.V1.csproj" />
+        <ProjectReference Include="../RollingUpgrade/V2/Upgrade.V2.csproj" />
         <ProjectReference Include="../../samples/MiniBus.Samples.Contracts/MiniBus.Samples.Contracts.csproj" />
         <ProjectReference Include="../../samples/MiniBus.Samples.Billing.OutboxDispatcher.FunctionApp/MiniBus.Samples.Billing.OutboxDispatcher.FunctionApp.csproj" Aliases="DispatcherApp" />
         <ProjectReference Include="../../samples/MiniBus.Samples.Billing.FunctionApp/MiniBus.Samples.Billing.FunctionApp.csproj" />

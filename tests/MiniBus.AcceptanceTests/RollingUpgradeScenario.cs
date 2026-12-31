@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Azure.Messaging.ServiceBus;
-using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using MiniBus.AzureFunctions.DependencyInjection;
 using MiniBus.AzureFunctions.Processing;
@@ -8,7 +7,6 @@ using MiniBus.AzureFunctions.Settlement;
 using MiniBus.AzureServiceBus.Dispatching;
 using MiniBus.AzureServiceBus.Routing;
 using MiniBus.AzureServiceBus.TransportMessageMapping;
-using MiniBus.Core.Context;
 using MiniBus.Core.Contracts;
 using MiniBus.Core.Handlers;
 using MiniBus.Core.Persistence;
@@ -16,6 +14,9 @@ using MiniBus.Core.Sagas;
 using MiniBus.Core.Serialization;
 using MiniBus.Persistence.Sql;
 using MiniBus.Persistence.Sql.DependencyInjection;
+using Upgrade.State;
+using V1 = Upgrade.V1;
+using V2 = Upgrade.V2;
 using Database = MiniBus.AcceptanceTests.SqlBackedReferenceSolutionAcceptanceTests.SqlServerTestDatabase;
 
 namespace MiniBus.AcceptanceTests;
@@ -36,7 +37,7 @@ internal static class RollingUpgradeScenario
         await using var client = new ServiceBusClient(bus);
         await using var sender = client.CreateSender(Queue);
         await using var receiver = client.CreateReceiver(Queue);
-        await using var old = Worker<V1>(db, client, amount => new V1(amount.Id, amount.Amount * 2));
+        await using var old = Worker<V1.Installment>(db, client, OldRegistry(), sql => new V1.Writer(sql, db.SchemaName));
         foreach (var id in ids)
         {
             var seed = new ServiceBusMessage(BinaryData.FromObjectAsJson(new { id, amount = 1 })) { MessageId = id };
@@ -51,7 +52,7 @@ internal static class RollingUpgradeScenario
         var sagaIds = await AssertInvoiceStateAsync(steps: 1, total: 1, pending: 2);
         await db.ExecuteNonQueryAsync($"ALTER TABLE {invoices} ADD Source nvarchar(20) NULL;");
         ServiceBusReceivedMessage processedByV2;
-        await using (var current = Worker<V2>(db, client, amount => new V2(amount.Id, amount.Amount * 2, "mobile")))
+        await using (var current = Worker<V2.Installment>(db, client, CurrentRegistry(), sql => new V2.Writer(sql, db.SchemaName)))
         {
             await DispatchAsync(current);
             var mixed = await ReceivePairAsync();
@@ -78,7 +79,7 @@ internal static class RollingUpgradeScenario
 
         await DispatchAsync(old);
         var remaining = await ReceivePairAsync();
-        Assert.Equal("mobile", remaining[0].Body.ToObjectFromJson<V2>(JsonSerializerOptions.Web)!.Source);
+        Assert.Equal("mobile", remaining[0].Body.ToObjectFromJson<V2.Installment>(JsonSerializerOptions.Web)!.Source);
         foreach (var message in remaining)
             await ProcessAsync(old, message);
         Assert.Equal(sagaIds, await AssertInvoiceStateAsync(steps: 3, total: 7, pending: 0));
@@ -92,7 +93,7 @@ internal static class RollingUpgradeScenario
                 var message = await receiver.ReceiveMessageAsync(timeout, token);
                 Assert.NotNull(message);
                 Assert.Equal(Identity, message.ApplicationProperties["MiniBus.MessageType"]);
-                var id = message.Body.ToObjectFromJson<V1>(JsonSerializerOptions.Web)!.Id;
+                var id = message.Body.ToObjectFromJson<V1.Installment>(JsonSerializerOptions.Web)!.Id;
                 Assert.Contains(id, ids);
                 deliveries.Add(id, message);
             }
@@ -117,7 +118,8 @@ internal static class RollingUpgradeScenario
             Assert.Equal(2 * steps, await db.CountRowsAsync(db.InboxTableName));
             Assert.Equal(pending, await db.CountPendingOutboxRowsAsync());
             Assert.Equal(2 * (steps - 1), await db.CountDispatchedOutboxRowsAsync());
-            Assert.Equal(2, await db.CountRowsAsync(db.SagaTableName));
+            Assert.Equal(new[] { ReleasedKey, ReleasedKey },
+                await db.QueryStringsAsync($"SELECT DataType FROM {db.SagaTableName}"));
             var rows = await db.QueryStringsAsync($"SELECT CONCAT(Id, '/', Amount) FROM {invoices} ORDER BY Id, Amount");
             Assert.Equal(ids.SelectMany(id => Enumerable.Range(0, steps).Select(i => $"{id}/{1 << i}")), rows);
             if (steps > 1)
@@ -129,17 +131,34 @@ internal static class RollingUpgradeScenario
                 var saga = await old.GetRequiredService<ISagaPersistence>().LoadAsync<Balance>(id, token);
                 Assert.NotNull(saga);
                 Assert.Equal(total, saga.Data.Total);
+                Assert.NotEqual(Guid.Empty, saga.Data.Id);
                 keys.Add(saga.Data.Id);
             }
+            Assert.NotEqual(keys[0], keys[1]);
             return keys.ToArray();
         }
     }
 
-    private static ServiceProvider Worker<T>(Database db, ServiceBusClient client, Func<T, T> next)
-        where T : class, IInstallment
+    internal const string ReleasedKey =
+        "Upgrade.State.Balance, Upgrade.State, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";
+
+    internal static SagaRegistry OldRegistry()
     {
         var registry = new SagaRegistry();
-        registry.Register<InvoiceSaga<T>, Balance>();
+        registry.Register<V1.InvoiceSaga, Balance>();
+        return registry;
+    }
+
+    internal static SagaRegistry CurrentRegistry()
+    {
+        var registry = new SagaRegistry();
+        registry.Register<V2.InvoiceSaga, Balance>();
+        return registry;
+    }
+
+    private static ServiceProvider Worker<T>(Database db, ServiceBusClient client, SagaRegistry registry,
+        Func<ISqlMiniBusCommandFactory, IHandleMessages<T>> writer) where T : class, ICommand
+    {
         var routes = new AzureServiceBusTransportRoutes();
         routes.MapCommand<T>(Queue);
         return new ServiceCollection()
@@ -157,61 +176,8 @@ internal static class RollingUpgradeScenario
             .AddSingleton<IAzureServiceBusSender>(_ => new AzureServiceBusSender(client))
             .AddSingleton<IMiniBusOutboxDispatcher, AzureServiceBusTransportDispatcher>()
             .AddMiniBusSqlPersistence(db.ConnectionString, options => options.SchemaName = db.SchemaName)
-            .AddScoped<IHandleMessages<T>>(scope => new Writer<T>(
-                scope.GetRequiredService<ISqlMiniBusCommandFactory>(), db.SchemaName, next))
+            .AddScoped(scope => writer(scope.GetRequiredService<ISqlMiniBusCommandFactory>()))
             .BuildServiceProvider(validateScopes: true);
-    }
-
-    private interface IInstallment : ICommand
-    {
-        string Id { get; }
-        int Amount { get; }
-    }
-
-    private sealed record V1(string Id, int Amount) : IInstallment;
-    private sealed record V2(string Id, int Amount, string? Source) : IInstallment;
-
-    private sealed class Writer<T>(ISqlMiniBusCommandFactory sql, string schema, Func<T, T> next)
-        : IHandleMessages<T> where T : class, IInstallment
-    {
-        public async Task Handle(T message, MiniBusContext context, CancellationToken cancellationToken)
-        {
-            await using var command = sql.CreateCommand();
-            if (message is V2 current)
-            {
-                command.CommandText = $"INSERT INTO [{schema}].Invoices (Id, Amount, Source) VALUES (@id, @amount, @source)";
-                command.Parameters.Add(new SqlParameter("@source", current.Source ?? "legacy"));
-            }
-            else
-            {
-                command.CommandText = $"INSERT INTO [{schema}].Invoices (Id, Amount) VALUES (@id, @amount)";
-            }
-            command.Parameters.Add(new SqlParameter("@id", message.Id));
-            command.Parameters.Add(new SqlParameter("@amount", message.Amount));
-            await command.ExecuteNonQueryAsync(cancellationToken);
-            if (message.Amount < 4)
-                await context.Send(next(message), cancellationToken);
-        }
-    }
-
-    private sealed class Balance : ISagaData
-    {
-        public Guid Id { get; set; }
-        public string CorrelationId { get; set; } = "";
-        public bool IsCompleted { get; set; }
-        public int Total { get; set; }
-    }
-
-    private sealed class InvoiceSaga<T> : MiniBusSaga<Balance>, IHandleSagaMessages<T> where T : class, IInstallment
-    {
-        public override void ConfigureHowToFindSaga(SagaMapper<Balance> mapper) =>
-            mapper.StartsWith<T>(message => message.Id);
-
-        public Task Handle(T message, MiniBusContext context, CancellationToken cancellationToken)
-        {
-            Data.Total += message.Amount;
-            return Task.CompletedTask;
-        }
     }
 
     private sealed class Settlement(ServiceBusReceiver receiver) : IMiniBusMessageActions

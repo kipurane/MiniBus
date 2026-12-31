@@ -1496,7 +1496,9 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         <a href="https://github.com/kipurane/MiniBus/blob/main/tests/MiniBus.AcceptanceTests/ContractCompatibilityTests.cs">fixed compatibility examples</a>.</p>
       <p>Expand application tables before deploying new writers. Keep the expanded schema during code rollback.
         The <a href="https://github.com/kipurane/MiniBus/blob/main/README.md#rolling-upgrades-and-rollback">rolling upgrade guide</a>
-        covers pending work, mixed workers and changes that can block rollback.</p>
+        covers pending work, mixed workers and changes that can block rollback.
+        Run the <a href="https://github.com/kipurane/MiniBus/blob/main/tests/MiniBus.AcceptanceTests/README.md#rolling-upgrades">offline saga key check</a>
+        before deploying a new worker assembly. A version change in the saga data assembly can prevent lookup of existing rows.</p>
 
       <p>To investigate a missing invoice, <a href="#tooling">check endpoint health and trace the message</a>.</p>
     </details>
