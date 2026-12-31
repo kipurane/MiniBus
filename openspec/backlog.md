@@ -127,6 +127,16 @@ Exercise incident scenarios across these changes. Stop a dispatcher, interrupt S
 
 ### Development and verification improvements
 
+#### Synthetic workloads
+
+Follow the [synthetic workloads proposal](changes/synthetic-workloads/proposal.md) in priority order. Keep large runs opt-in.
+
+- [ ] **P1 — Generate deterministic smoke and demo profiles.** Verify linked Billing and Inventory outcomes on an isolated stack. [Tasks 1.1–1.3](changes/synthetic-workloads/tasks.md#1-p1-smoke-and-demo-profiles)
+- [ ] **P1 — Populate historical data for Tooling.** Exercise filters, pagination and timelines over realistic SQL history. [Tasks 2.1–2.2](changes/synthetic-workloads/tasks.md#2-p1-historical-data)
+- [ ] **P2 — Extend benchmarks with configurable live workloads.** Control traffic and reconcile delivery effects per input. [Tasks 3.1–3.2](changes/synthetic-workloads/tasks.md#3-p2-live-workloads)
+- [ ] **P2 — Report performance and compare baselines.** Compare equivalent runs and flag incomplete results. [Tasks 4.1–4.2](changes/synthetic-workloads/tasks.md#4-p2-reports-and-baselines)
+- [ ] **P3 — Test stress, soak and degradation.** Measure saturation, sustained resource use and recovery after disruption. [Tasks 5.1–5.2](changes/synthetic-workloads/tasks.md#5-p3-stress-and-soak)
+
 #### First-class Windows development support
 
 - [x] **Run Windows CI on pull requests.** The `windows-latest` job in [pull request checks](../.github/workflows/verify.yml) restores and builds the solution and runs the infrastructure-free unit tests. [Verification](changes/run-windows-pr-checks/tasks.md#verification).
