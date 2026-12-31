@@ -1,8 +1,7 @@
 using MiniBus.Core.Context;
 using MiniBus.AzureServiceBus.Dispatching;
-using MiniBus.AzureServiceBus.TransportMessageMapping;
+using MiniBus.Core.Headers;
 using MiniBus.Core.Persistence;
-using MiniBus.Core.Recoverability;
 
 namespace MiniBus.AzureFunctions.Processing;
 
@@ -108,42 +107,7 @@ internal sealed class MiniBusReceivedMessageContext : MiniBusContext
 
     private IReadOnlyDictionary<string, string> CreateOutgoingHeaders()
     {
-        return new Dictionary<string, string>(GetOutgoingHeaderTemplate(), StringComparer.Ordinal);
+        _outgoingHeaderTemplate ??= MiniBusMessageHeaders.ForChild(_headers, CorrelationId, MessageId, _sensitiveHeaders);
+        return new Dictionary<string, string>(_outgoingHeaderTemplate, StringComparer.Ordinal);
     }
-
-    private IReadOnlyDictionary<string, string> GetOutgoingHeaderTemplate()
-    {
-        if (_outgoingHeaderTemplate is not null)
-        {
-            return _outgoingHeaderTemplate;
-        }
-
-        // Only new operations use this template. Recovery needs the original delivery headers.
-        var outgoingHeaders = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            [MiniBusHeaderNames.CorrelationId] = CorrelationId,
-            [MiniBusHeaderNames.CausationId] = MessageId
-        };
-
-        foreach (var (name, value) in _headers)
-        {
-            if (!IsDeliveryHeader(name) && !_sensitiveHeaders.Contains(name))
-            {
-                outgoingHeaders.TryAdd(name, value);
-            }
-        }
-
-        _outgoingHeaderTemplate = outgoingHeaders;
-        return outgoingHeaders;
-    }
-
-    private static bool IsDeliveryHeader(string name) =>
-        name is MiniBusHeaderNames.MessageId
-            or MiniBusHeaderNames.MessageType
-            or MiniBusHeaderNames.EnclosedMessageTypes
-            or MiniBusHeaderNames.ContentType
-            or MiniBusRecoverabilityHeaderNames.OriginalMessageId
-        || name.StartsWith("MiniBus.Retry.", StringComparison.Ordinal)
-        || name.StartsWith("MiniBus.Exception.", StringComparison.OrdinalIgnoreCase)
-        || name.StartsWith("MiniBus.ClaimCheck.", StringComparison.Ordinal);
 }

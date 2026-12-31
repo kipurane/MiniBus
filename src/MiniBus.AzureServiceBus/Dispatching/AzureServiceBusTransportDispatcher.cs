@@ -1,6 +1,7 @@
 using MiniBus.AzureServiceBus.Routing;
 using MiniBus.AzureServiceBus.TransportMessageMapping;
 using MiniBus.Core.Contracts;
+using MiniBus.Core.Headers;
 using MiniBus.Core.Persistence;
 
 namespace MiniBus.AzureServiceBus.Dispatching;
@@ -92,10 +93,7 @@ public sealed class AzureServiceBusTransportDispatcher : IMiniBusOutboxDispatche
             _ => throw new ArgumentOutOfRangeException(nameof(operation), operation.Kind, "Unsupported MiniBus outbox operation kind.")
         };
 
-        var headers = new Dictionary<string, string>(operation.Headers, StringComparer.Ordinal)
-        {
-            [TransportMessageMapping.MiniBusHeaderNames.MessageId] = operation.OutgoingMessageId
-        };
+        var headers = MiniBusMessageHeaders.WithMessageId(operation.Headers, operation.OutgoingMessageId);
         _routes.ValidateSession(destination, headers);
         var message = _messageFactory.CreateMessage(operation.Body, operation.MessageType, headers);
 

@@ -665,6 +665,67 @@ public sealed class AzureServiceBusTransportTests
         Assert.Equal("custom-value", schedule.Message.ApplicationProperties["Custom"]);
     }
 
+    [Theory]
+    [InlineData("header", "broker", "original", "delivery", "header", "original")]
+    [InlineData(null, "broker", "original", "delivery", "broker", "original")]
+    [InlineData(" ", "broker", "original", "delivery", "broker", "original")]
+    [InlineData(null, " ", "original", "delivery", "original", "original")]
+    [InlineData(null, null, " ", "delivery", "delivery", "delivery")]
+    [InlineData(null, null, null, " ", "transport", "transport")]
+    public async Task DelayedRetryScheduler_ResolvesCorrelationBeforeReplacingDeliveryId(
+        string? header, string? broker, string? original, string delivery, string expected, string expectedOriginal)
+    {
+        var sender = new RecordingSender();
+        var scheduler = CreateCommandRetryScheduler(sender);
+        var received = ServiceBusModelFactory.ServiceBusReceivedMessage(
+            body: BinaryData.FromString("payload"), messageId: "transport", correlationId: broker);
+        var headers = new Dictionary<string, string>
+        {
+            [MiniBusHeaderNames.MessageId] = delivery,
+            [MiniBusRecoverabilityHeaderNames.DelayedAttempt] = "2",
+            [MiniBusRecoverabilityHeaderNames.ExceptionMessage] = "failed"
+        };
+        if (header is not null)
+        {
+            headers[MiniBusHeaderNames.CorrelationId] = header;
+        }
+        if (original is not null)
+        {
+            headers[MiniBusRecoverabilityHeaderNames.OriginalMessageId] = original;
+        }
+
+        await scheduler.ScheduleRetryAsync(received, typeof(TestCommand), DateTimeOffset.UtcNow, headers);
+
+        var retry = Assert.Single(sender.Schedules).Message;
+        Assert.Equal("payload", retry.Body.ToString());
+        Assert.Equal(expectedOriginal, retry.ApplicationProperties[MiniBusRecoverabilityHeaderNames.OriginalMessageId]);
+        Assert.Equal("2", retry.ApplicationProperties[MiniBusRecoverabilityHeaderNames.DelayedAttempt]);
+        Assert.Equal("failed", retry.ApplicationProperties[MiniBusRecoverabilityHeaderNames.ExceptionMessage]);
+        Assert.Equal(expected, retry.CorrelationId);
+        Assert.Equal(expected, retry.ApplicationProperties[MiniBusHeaderNames.CorrelationId]);
+        Assert.Equal(delivery, headers[MiniBusHeaderNames.MessageId]);
+    }
+
+    [Fact]
+    public async Task DelayedRetryScheduler_RejectsMissingIdentityEvenWithCorrelation()
+    {
+        var sender = new RecordingSender();
+        var scheduler = CreateCommandRetryScheduler(sender);
+        var received = ServiceBusModelFactory.ServiceBusReceivedMessage(correlationId: "workflow");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => scheduler.ScheduleRetryAsync(
+            received, typeof(TestCommand), DateTimeOffset.UtcNow, new Dictionary<string, string>()));
+
+        Assert.Empty(sender.Schedules);
+    }
+
+    private static AzureServiceBusDelayedRetryScheduler CreateCommandRetryScheduler(RecordingSender sender)
+    {
+        var routes = new AzureServiceBusTransportRoutes();
+        routes.MapCommand<TestCommand>("billing");
+        return new AzureServiceBusDelayedRetryScheduler(routes, sender);
+    }
+
     [Fact]
     public async Task DelayedRetryScheduler_ScopesStableAttemptIdsToOriginalAndQueue()
     {

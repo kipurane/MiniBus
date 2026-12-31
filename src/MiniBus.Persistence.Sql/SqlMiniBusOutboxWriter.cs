@@ -2,7 +2,6 @@ using System.Data;
 using System.Data.Common;
 using MiniBus.Core.Headers;
 using MiniBus.Core.Persistence;
-using MiniBus.Core.Recoverability;
 using static MiniBus.Persistence.Sql.SqlCommandParameters;
 
 namespace MiniBus.Persistence.Sql;
@@ -47,19 +46,13 @@ public sealed class SqlMiniBusOutboxWriter
             throw new ArgumentException("Specify send, publish or schedule with a due time only for schedule.", nameof(operation));
         }
 
-        if (operation.Headers.Keys.Any(name => name == MiniBusRecoverabilityHeaderNames.OriginalMessageId
-            || name.StartsWith("MiniBus.ClaimCheck.", StringComparison.Ordinal)
-            || name.StartsWith("MiniBus.Retry.", StringComparison.Ordinal)
-            || name.StartsWith("MiniBus.Exception.", StringComparison.OrdinalIgnoreCase)))
+        if (operation.Headers.Keys.Any(MiniBusMessageHeaders.IsRecoveryOrClaimCheckHeader))
         {
             throw new ArgumentException("Producer headers cannot include delivery or claim-check metadata.", nameof(operation));
         }
 
         var id = $"producer:{Guid.NewGuid():N}";
-        var headers = new Dictionary<string, string>(operation.Headers, StringComparer.Ordinal)
-        {
-            [MiniBusHeaderNames.MessageId] = id
-        };
+        var headers = MiniBusMessageHeaders.WithMessageId(operation.Headers, id);
         var serialized = await _serializer.SerializeAsync(operation with { Headers = headers }, cancellationToken)
             .ConfigureAwait(false);
         // IncomingMessageId is required by the existing schema. This marker has no inbox counterpart.

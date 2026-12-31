@@ -586,7 +586,7 @@
           <li><strong>SQL commit</strong>Billing records the incoming message in the inbox and saves the inventory request in the outbox in one transaction.</li>
           <li class="failure"><strong>Worker stops</strong>The worker crashes before completing the incoming message. The inventory request is still pending.</li>
           <li class="success"><strong>Inbox · On redelivery</strong>MiniBus finds the completed message and skips the Billing handler.</li>
-          <li class="success"><strong>Outbox · On dispatch</strong>The dispatcher sends the saved request to Service Bus, even if redelivery hasn’t happened yet.</li>
+          <li class="success"><strong>Outbox · On dispatch</strong>The dispatcher can send the saved request before redelivery. Each dispatch attempt uses the same outgoing ID and payload.</li>
         </ol>
       </figure>
       <p><a href="#handlers">Compare the two handlers side by side.</a></p>
