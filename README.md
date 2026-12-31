@@ -40,7 +40,15 @@ The [processor](src/MiniBus.AzureFunctions/Processing/MiniBusProcessor.cs) follo
 3. Direct sends run when the handler calls the context. With the SQL outbox enabled, MiniBus collects outgoing operations and commits them with the inbox and SQL saga changes.
 4. On success, write any configured audit record and complete the incoming message. Processing failures can trigger an immediate retry, scheduled retry, dead-lettering or propagation to the host.
 
-An independent dispatcher can send committed outbox rows as soon as the SQL transaction commits. Inbound completion does not wait for the drain. Delivery is at least once, so consumers must tolerate duplicates. An application's separate database transaction, HTTP calls and Blob writes are outside the default SQL transaction.
+An independent dispatcher can send committed outbox rows as soon as the SQL transaction commits. Inbound completion does not wait for the drain.
+
+### Designing for duplicate delivery
+
+**At-least-once delivery with effectively-once business processing** means a message can arrive more than once, yet the intended change happens once. For example, a dispatcher can crash after the broker accepts a payment command and send it again on restart. A successful retry should leave one charge.
+
+- **Same message.** Enable the SQL inbox on each receiver and retain its records through the longest retry and manual recovery window. Once processing commits, MiniBus skips the handlers for that endpoint and logical message ID on redelivery. [Enlist handler SQL writes](src/MiniBus.Persistence.Sql/README.md#handler-sql-commands) so they commit or roll back with that record.
+- **Same request, different messages.** Two HTTP submissions can produce different message IDs. Choose a stable key for one intended payment and [enforce uniqueness in the application transaction](src/MiniBus.Persistence.Sql/README.md#producer-idempotency).
+- **External effects.** A MiniBus rollback cannot undo a separately committed transaction, an HTTP call or a Blob write. Reuse the payment key with a provider that supports idempotency. If the result is uncertain, reconcile it before retrying or [releasing a quarantined operation](docs/recover-outbox.md).
 
 See [Scaling MiniBus on Azure](docs/scaling-on-azure.md) for hosting plans, concurrent deliveries, SQL outbox capacity and a load test plan.
 
