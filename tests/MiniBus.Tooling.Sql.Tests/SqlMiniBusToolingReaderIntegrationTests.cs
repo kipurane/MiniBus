@@ -17,6 +17,82 @@ public sealed class SqlMiniBusToolingReaderIntegrationTests :
     }
 
     [SqlServerFact]
+    public async Task ExactKeys_PagesAndTimelinesSeparateSimilarIds()
+    {
+        foreach (var collation in new[] { "Latin1_General_100_CI_AI", "Latin1_General_100_CS_AS" })
+        {
+            await using var db = await _fixture.CreateDatabaseAsync(collation);
+            string[] ids = ["Cafe", "cafe", "Café", "Cafe "];
+            // The outgoing ID index uses the column collation, so give each variant a unique prefix.
+            string OutgoingId(string suffix, string id) => suffix + Array.IndexOf(ids, id) + id;
+
+            await db.InsertInboxRawHeadersAsync("Invalid", "broken", "{");
+            foreach (var id in ids)
+            {
+                await db.InsertInboxRawHeadersAsync("Billing", "in-" + id, """{"MiniBus.CorrelationId":"other"}""", id);
+                await db.InsertInboxRawHeadersAsync("Legacy", "in-" + id,
+                    JsonSerializer.Serialize(new Dictionary<string, string> { ["MiniBus.CorrelationId"] = id }));
+                foreach (var suffix in new[] { "a", "b" })
+                {
+                    await db.InsertInboxAsync(id, suffix, "unrelated");
+                    await db.InsertOutboxAsync(id, "in-" + id, OutgoingId(suffix, id), "Send", "Invoice", id, null, null);
+                    await db.InsertSagaAsync(suffix, id, false);
+                }
+            }
+
+            var reader = db.CreateReader();
+            IMiniBusOutboxToolingReader outbox = reader;
+            IMiniBusSagaToolingReader sagas = reader;
+            Assert.Empty((await reader.ListAsync(new MiniBusToolingQueryFilter { CorrelationId = "other" })).Records);
+            foreach (var id in ids)
+            {
+                var message = new MiniBusToolingQueryFilter { MessageId = "in-" + id, Limit = 1 };
+                var correlation = new MiniBusToolingQueryFilter { CorrelationId = id, Limit = 1 };
+                foreach (var filter in new[] { message, correlation })
+                {
+                    await CheckPages("in-" + id, filter, f => reader.ListAsync(f), row => row.MessageId, row => row.EndpointName);
+                    await CheckPages("in-" + id, filter, f => outbox.ListAsync(f), row => row.IncomingMessageId, row => row.OutgoingMessageId);
+                }
+                await CheckPages(id, correlation, f => sagas.ListAsync(f), row => row.CorrelationId, row => row.DataType);
+                var endpoint = new MiniBusToolingQueryFilter { EndpointName = id, Limit = 1 };
+                await CheckPages(id, endpoint, f => reader.ListAsync(f), row => row.EndpointName, row => row.MessageId);
+                await CheckPages(id, endpoint, f => outbox.ListAsync(f), row => row.EndpointName, row => row.OutgoingMessageId);
+                var outgoingId = OutgoingId("a", id);
+                var outgoing = await outbox.ListAsync(message with { MessageId = outgoingId });
+                foreach (var neighbor in ids.Where(other => other != id))
+                {
+                    var nearMiss = outgoingId[..^id.Length] + neighbor;
+                    Assert.Empty((await outbox.ListAsync(message with { MessageId = nearMiss })).Records);
+                }
+                Assert.Equal(outgoingId, Assert.Single(outgoing.Records).OutgoingMessageId);
+                Assert.False(outgoing.IsTruncated);
+
+                foreach (var query in new[] { new MiniBusTimelineQuery { MessageId = "in-" + id }, new MiniBusTimelineQuery { CorrelationId = id } })
+                {
+                    var timeline = await reader.ReadAsync(query);
+                    Assert.Equal(6, timeline.Fragments.Count);
+                    Assert.All(timeline.Fragments, fragment => Assert.Equal(id, fragment.Details["correlationId"]));
+                }
+
+                async Task CheckPages<T>(string expected, MiniBusToolingQueryFilter filter,
+                    Func<MiniBusToolingQueryFilter, Task<MiniBusToolingQueryResult<T>>> read,
+                    Func<T, string> identity, Func<T, string> distinctKey)
+                {
+                    var first = await read(filter);
+                    Assert.NotNull(first.NextCursor);
+                    var last = await read(filter with { Cursor = first.NextCursor });
+                    Assert.Null(last.NextCursor);
+                    var one = Assert.Single(first.Records);
+                    var two = Assert.Single(last.Records);
+                    Assert.Equal(expected, identity(one));
+                    Assert.Equal(expected, identity(two));
+                    Assert.NotEqual(distinctKey(one), distinctKey(two));
+                }
+            }
+        }
+    }
+
+    [SqlServerFact]
     public async Task SagaDiagnosis_ReportsStallMessagesAndSubsequentCompletion()
     {
         await using var db = await _fixture.CreateDatabaseAsync();

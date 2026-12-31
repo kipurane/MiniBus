@@ -1435,6 +1435,71 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
     }
 
     [SqlServerFact]
+    public async Task Cleanup_RetainsDuplicatesUntilLastDispatchIsGone()
+    {
+        foreach (var retention in new TimeSpan?[] { null, TimeSpan.FromDays(7) })
+        {
+            await using var db = await _fixture.CreateDatabaseAsync(options =>
+            {
+                options.InboxRetention = TimeSpan.FromDays(1);
+                options.DispatchedOutboxRetention = retention;
+                options.CleanupBatchSize = 1;
+            });
+            async Task CommitAsync()
+            {
+                await using var session = await db.CreateSessionAsync();
+                await session.CommitAsync(db.CreateInboxMessage("repeat"),
+                    [CreateOutboxOperation(), CreateOutboxOperation()]);
+            }
+
+            Task<string?> OutgoingIdsAsync() => db.QueryScalarAsync<string>($"""
+                SELECT STRING_AGG(OutgoingMessageId, ',') WITHIN GROUP (ORDER BY OutgoingMessageId)
+                FROM {db.OutboxTableName}
+                """);
+
+            await CommitAsync();
+            var originalIds = await OutgoingIdsAsync();
+            Assert.NotNull(originalIds);
+            await db.ExecuteNonQueryAsync($"""
+                UPDATE {db.InboxTableName} SET ProcessedUtc = DATEADD(day, -10, SYSUTCDATETIME());
+                UPDATE {db.OutboxTableName} SET DispatchedUtc = DATEADD(day, -2, SYSUTCDATETIME());
+                """);
+            var store = db.CreateOutboxStore();
+            Assert.Equal(new SqlCleanupPreview(0, 0, 0, 0, 0), await store.PreviewCleanupAsync());
+            Assert.Equal(0, await store.CleanupAsync());
+            await using (var duplicate = await db.CreateSessionAsync())
+            {
+                Assert.False(await duplicate.TryBeginAsync(db.CreateInboxMessage("repeat")));
+            }
+
+            if (retention is null) continue;
+
+            await db.ExecuteNonQueryAsync($"UPDATE {db.OutboxTableName} SET DispatchedUtc = DATEADD(day, -9, SYSUTCDATETIME())");
+            await db.ExecuteNonQueryAsync($"""
+                CREATE TRIGGER [{db.SchemaName}].Interrupt ON {db.OutboxTableName} AFTER DELETE
+                AS THROW 51000, 'Interrupted cleanup', 1;
+                """);
+            Assert.Equal(51000, (await Assert.ThrowsAsync<SqlException>(() => store.CleanupAsync())).Number);
+            Assert.Equal(1, await db.CountRowsAsync(db.InboxTableName));
+            Assert.Equal(2, await db.CountRowsAsync(db.OutboxTableName));
+            await db.ExecuteNonQueryAsync($"DROP TRIGGER [{db.SchemaName}].Interrupt");
+            foreach (var remaining in new[] { 1, 0 })
+            {
+                Assert.Equal(new SqlCleanupPreview(0, 1, 0, 0, 0), await store.PreviewCleanupAsync());
+                Assert.Equal(1, await store.CleanupAsync());
+                Assert.Equal(remaining, await db.CountRowsAsync(db.OutboxTableName));
+                Assert.Equal(1, await db.CountRowsAsync(db.InboxTableName));
+            }
+
+            Assert.Equal(1, await store.CleanupAsync());
+            Assert.Equal(0, await db.CountRowsAsync(db.InboxTableName));
+            await CommitAsync();
+            Assert.Equal(2, await db.CountRowsAsync(db.OutboxTableName));
+            Assert.Equal(originalIds, await OutgoingIdsAsync());
+        }
+    }
+
+    [SqlServerFact]
     public async Task Cleanup_PreviewsOneBatchAcrossLargeHistoryAndPreservesCompletedSagas()
     {
         await using var database = await _fixture.CreateDatabaseAsync(options =>
@@ -1459,12 +1524,14 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
             FROM {database.InboxTableName};
             """);
         var store = database.CreateOutboxStore();
-        Assert.Equal(new SqlCleanupPreview(500, 500, 0, 0, 0), await store.PreviewCleanupAsync());
+        Assert.Equal(new SqlCleanupPreview(0, 500, 0, 0, 0), await store.PreviewCleanupAsync());
         Assert.Equal(100000, await database.CountRowsAsync(database.InboxTableName));
         Assert.Equal(100000, await database.CountRowsAsync(database.OutboxTableName));
+        Assert.Equal(500, await store.CleanupAsync());
+        Assert.Equal(new SqlCleanupPreview(500, 500, 0, 0, 0), await store.PreviewCleanupAsync());
         Assert.Equal(1000, await store.CleanupAsync());
         Assert.Equal(99500, await database.CountRowsAsync(database.InboxTableName));
-        Assert.Equal(99500, await database.CountRowsAsync(database.OutboxTableName));
+        Assert.Equal(99000, await database.CountRowsAsync(database.OutboxTableName));
         Assert.Equal(1, await database.QueryScalarAsync<int>(
             $"SELECT COUNT(*) FROM {database.SagaTableName} WHERE CompletedUtc IS NOT NULL"));
     }
@@ -1493,7 +1560,7 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
                 NextAttemptUtc = CASE WHEN IncomingMessageId = 'due' THEN @old END;
             """);
         var store = database.CreateOutboxStore();
-        Assert.Equal(new SqlCleanupPreview(1, 1, 1, 0, 1), await store.PreviewCleanupAsync());
+        Assert.Equal(new SqlCleanupPreview(0, 1, 1, 0, 1), await store.PreviewCleanupAsync());
         await database.ExecuteNonQueryAsync($"""
             UPDATE {database.OutboxTableName} SET DueTime = DATEADD(day, 1, SYSUTCDATETIME())
             WHERE IncomingMessageId = 'scheduled';
@@ -1541,10 +1608,11 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
             """, new SqlParameter("@MessageId", "fresh-message"));
 
         var store = database.CreateOutboxStore();
-        Assert.Equal(new SqlCleanupPreview(1, 1, 0, 0, 0), await store.PreviewCleanupAsync());
-        var deleted = await store.CleanupAsync();
-
-        Assert.Equal(2, deleted);
+        Assert.Equal(new SqlCleanupPreview(0, 1, 0, 0, 0), await store.PreviewCleanupAsync());
+        Assert.Equal(1, await store.CleanupAsync());
+        Assert.Equal(2, await database.CountRowsAsync(database.InboxTableName));
+        Assert.Equal(new SqlCleanupPreview(1, 0, 0, 0, 0), await store.PreviewCleanupAsync());
+        Assert.Equal(1, await store.CleanupAsync());
         Assert.Equal(1, await database.CountRowsAsync(database.InboxTableName));
         Assert.Equal(1, await database.CountRowsAsync(database.OutboxTableName));
         await using var replay = await database.CreateSessionAsync();

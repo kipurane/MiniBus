@@ -209,7 +209,7 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
             Parameter("@OutgoingMessageId", outgoingMessageId));
     }
 
-    public async Task ApplySchemaAsync()
+    public async Task ApplySchemaAsync(string? identityCollation = null)
     {
         var schemaDirectory = Path.Combine(AppContext.BaseDirectory, "MiniBusSqlSchema");
         if (!Directory.Exists(schemaDirectory))
@@ -222,6 +222,11 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
         {
             var script = await File.ReadAllTextAsync(scriptPath);
             script = RewriteSchemaScript(script, SchemaName);
+            if (identityCollation is not null)
+            {
+                script = script.Replace("nvarchar(200)", $"nvarchar(200) COLLATE {identityCollation}")
+                    .Replace("HeadersJson nvarchar(max)", $"HeadersJson nvarchar(max) COLLATE {identityCollation}");
+            }
 
             await ExecuteNonQueryAsync(script);
         }

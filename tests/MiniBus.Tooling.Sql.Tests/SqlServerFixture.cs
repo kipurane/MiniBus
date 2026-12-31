@@ -48,7 +48,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
         }
     }
 
-    internal async Task<SqlServerTestDatabase> CreateDatabaseAsync()
+    internal async Task<SqlServerTestDatabase> CreateDatabaseAsync(string? identityCollation = null)
     {
         if (_startupException is not null)
         {
@@ -71,7 +71,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
         var database = new SqlServerTestDatabase(
             connectionString,
             $"MiniBusToolingTest_{Guid.NewGuid():N}");
-        await database.ApplySchemaAsync();
+        await database.ApplySchemaAsync(identityCollation);
         return database;
     }
 }

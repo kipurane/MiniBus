@@ -62,8 +62,8 @@ export function Searches({ view, filters, navigate, session }: {
   function apply(form: HTMLFormElement) {
     const query = new URLSearchParams();
     new FormData(form).forEach((value, key) => {
-      const text = value.toString().trim();
-      if (text) query.set(key, key === "from" || key === "to" ? text + "Z" : text);
+      const text = key === "messageType" ? value.toString().trim() : value.toString();
+      if (text.trim()) query.set(key, key === "from" || key === "to" ? text + "Z" : text);
     });
     navigate(query.size ? view + "?" + query : view);
   }

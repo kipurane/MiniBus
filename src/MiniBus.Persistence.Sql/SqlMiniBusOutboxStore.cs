@@ -245,8 +245,9 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         AddParameter(command, "@BatchSize", _options.CleanupBatchSize);
-        AddParameter(command, "@Now", now);
 
+        // Each delete commits independently. Only a later pass can release a reservation
+        // after every matching outgoing ID has actually been removed.
         var inbox = await CountOrDeleteAsync("i", inboxCutoff, $"""
             FROM {_tableNames.Inbox} AS i
             WHERE i.ProcessedUtc < @CutoffUtc
@@ -254,8 +255,7 @@ public sealed class SqlMiniBusOutboxStore : ISqlMiniBusOutboxStore, ISqlMiniBusO
                   SELECT 1 FROM {_tableNames.Outbox} AS o
                   WHERE o.EndpointName = i.EndpointName AND o.IncomingMessageId = i.MessageId
                     AND CONVERT(varbinary(400), o.EndpointName) = i.EndpointKey
-                    AND CONVERT(varbinary(400), o.IncomingMessageId) = i.MessageKey
-                    AND (o.DispatchedUtc IS NULL OR o.DueTime > @Now))
+                    AND CONVERT(varbinary(400), o.IncomingMessageId) = i.MessageKey)
             """).ConfigureAwait(false);
         var dispatched = await CountOrDeleteAsync("o", dispatchedCutoff, $"""
             FROM {_tableNames.Outbox} AS o

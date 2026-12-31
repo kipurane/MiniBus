@@ -122,17 +122,19 @@ public sealed class SqlMiniBusToolingReader :
 
         if (!string.IsNullOrWhiteSpace(filter.MessageId))
         {
-            predicates.Add("MessageId = @MessageId");
+            predicates.Add(ExactId("MessageId", "@MessageId"));
             AddParameter(command, "@MessageId", filter.MessageId);
         }
 
         if (!string.IsNullOrWhiteSpace(filter.CorrelationId))
         {
-            predicates.Add("""
-                (CorrelationId = @CorrelationId
+            const string header = """
+                JSON_VALUE(CASE WHEN ISJSON(HeadersJson) = 1 THEN HeadersJson END, '$."MiniBus.CorrelationId"')
+                """;
+            predicates.Add($"""
+                ({ExactId("CorrelationId", "@CorrelationId")}
                  OR (NULLIF(LTRIM(RTRIM(CorrelationId)), N'') IS NULL
-                     AND ISJSON(HeadersJson) = 1
-                     AND JSON_VALUE(HeadersJson, '$."MiniBus.CorrelationId"') = @CorrelationId))
+                     AND {ExactId(header, "@CorrelationId")}))
                 """);
             AddParameter(command, "@CorrelationId", filter.CorrelationId);
         }
@@ -222,13 +224,15 @@ public sealed class SqlMiniBusToolingReader :
 
         if (!string.IsNullOrWhiteSpace(filter.MessageId))
         {
-            predicates.Add("(IncomingMessageId = @MessageId OR OutgoingMessageId = @MessageId)");
+            predicates.Add($"""
+                ({ExactId("IncomingMessageId", "@MessageId")} OR {ExactId("OutgoingMessageId", "@MessageId")})
+                """);
             AddParameter(command, "@MessageId", filter.MessageId);
         }
 
         if (!string.IsNullOrWhiteSpace(filter.CorrelationId))
         {
-            predicates.Add("CorrelationId = @CorrelationId");
+            predicates.Add(ExactId("CorrelationId", "@CorrelationId"));
             AddParameter(command, "@CorrelationId", filter.CorrelationId);
         }
 
@@ -364,7 +368,7 @@ public sealed class SqlMiniBusToolingReader :
 
         if (!string.IsNullOrWhiteSpace(filter.CorrelationId))
         {
-            predicates.Add("CorrelationId = @CorrelationId");
+            predicates.Add(ExactId("CorrelationId", "@CorrelationId"));
             AddParameter(command, "@CorrelationId", filter.CorrelationId);
         }
 
@@ -564,16 +568,18 @@ public sealed class SqlMiniBusToolingReader :
         };
     }
 
+    // Keep an indexable equality. BIN2 distinguishes case and accents, but SQL still pads spaces.
+    private static string ExactId(string expression, string parameter) => $"""
+        ({expression} = {parameter}
+         AND {expression} COLLATE Latin1_General_100_BIN2 = {parameter}
+         AND DATALENGTH({expression}) = DATALENGTH({parameter}))
+        """;
+
     private static void AddEndpoint(DbCommand command, List<string> predicates, string? endpoint)
     {
         if (string.IsNullOrWhiteSpace(endpoint)) return;
 
-        // Keep the indexable equality and exclude case and padding variants before creating a cursor.
-        predicates.Add("""
-            EndpointName = @EndpointName
-            AND EndpointName COLLATE Latin1_General_100_BIN2 = @EndpointName
-            AND DATALENGTH(EndpointName) = DATALENGTH(@EndpointName)
-            """);
+        predicates.Add(ExactId("EndpointName", "@EndpointName"));
         AddParameter(command, "@EndpointName", endpoint);
     }
 
