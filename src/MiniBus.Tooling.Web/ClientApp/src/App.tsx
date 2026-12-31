@@ -9,11 +9,12 @@ import {
 } from "./api";
 import { DeadLetterSample } from "./DeadLetterSample";
 import { useLatestRequest } from "./useLatestRequest";
+import { Catalog } from "./Catalog";
 import { Health } from "./Health";
 import { Searches, stateLabel, useSearchLocation, type ViewName } from "./Searches";
 import "./styles.css";
 
-const views: ViewName[] = ["inbox", "outbox", "sagas", "health"];
+const views: ViewName[] = ["inbox", "outbox", "sagas", "health", "catalog"];
 
 export type Session = {
   environment: string;
@@ -85,7 +86,7 @@ export function App({ session }: { session?: Session }) {
             <p className="eyebrow">Read-only operational tooling</p>
             <h1>{title}</h1>
           </div>
-          {!session?.endpoint && <form className="timeline-search" onSubmit={searchTimeline}>
+          {view !== "catalog" && !session?.endpoint && <form className="timeline-search" onSubmit={searchTimeline}>
             <select aria-label="Timeline lookup" value={lookup} onChange={event => setLookup(event.target.value)}>
               <option value="correlation">Correlation</option>
               <option value="message">Message</option>
@@ -100,20 +101,22 @@ export function App({ session }: { session?: Session }) {
           </form>}
         </header>
 
-        {error && <div className="notice">{error}</div>}
+        {view === "catalog" ? <Catalog /> : <>
+          {error && <div className="notice">{error}</div>}
 
-        {view === "health"
-          ? <Health records={(path, heading) => <RecordResults key={path} path={path} title={heading} />}
-              timeline={result => <TimelineView timeline={result} />} />
-          : <>
-              <Searches key={view + filters} view={view} filters={filters} navigate={navigate} session={session} />
-              <RecordResults key={view + "?" + filters} path={filters.size ? view + "?" + filters : view}
-                title={title} canExport={!session?.endpoint || session.role === "Administrator"} />
-            </>}
-        <div className="comparison">
-          {timeline && <TimelineView timeline={timeline} />}
-          {view !== "health" && session?.canPeek !== false && <DeadLetterSample key={correlation} correlation={correlation} />}
-        </div>
+          {view === "health"
+            ? <Health records={(path, heading) => <RecordResults key={path} path={path} title={heading} />}
+                timeline={result => <TimelineView timeline={result} />} />
+            : <>
+                <Searches key={view + filters} view={view} filters={filters} navigate={navigate} session={session} />
+                <RecordResults key={view + "?" + filters} path={filters.size ? view + "?" + filters : view}
+                  title={title} canExport={!session?.endpoint || session.role === "Administrator"} />
+              </>}
+          <div className="comparison">
+            {timeline && <TimelineView timeline={timeline} />}
+            {view !== "health" && session?.canPeek !== false && <DeadLetterSample key={correlation} correlation={correlation} />}
+          </div>
+        </>}
       </section>
     </main>
   );

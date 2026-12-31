@@ -47,6 +47,19 @@ public sealed class MiniBusToolingWebEndpointTests
             Assert.True(endpoint.GetProperty("hasConflict").GetBoolean());
             Assert.Equal(2, endpoint.GetProperty("replicaCount").GetInt32());
             Assert.Equal(2, endpoint.GetProperty("variants").GetArrayLength());
+            var original = endpoint.GetProperty("variants").GetRawText();
+            foreach (var context in new[] { "Sales", "Operations" })
+            {
+                await File.WriteAllTextAsync(path, $$"""
+                    {"version":2,"replicas":{{original}},"metadata":[
+                      {"environment":"dev","endpoint":"Producer","context":"{{context}}"}]}
+                    """);
+                var moved = await Read();
+                Assert.Equal(200, moved.Status);
+                var current = JsonSerializer.Deserialize<JsonElement>(moved.Body)[0];
+                Assert.Equal(context, current.GetProperty("metadata").GetProperty("context").GetString());
+                Assert.Equal(original, current.GetProperty("variants").GetRawText());
+            }
         }
         finally
         {

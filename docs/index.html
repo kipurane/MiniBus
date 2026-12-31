@@ -1505,7 +1505,7 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
 
     <details id="tooling" class="card">
       <summary><h3>Tooling and monitoring</h3></summary>
-      <p>Before starting workers, <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Core/README.md#export-an-endpoint-catalog">export an endpoint catalog</a> and check replica conflicts through the local <code>/api/tooling/catalog</code> API.</p>
+      <p>Before starting workers, <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Core/README.md#export-an-endpoint-catalog">export an endpoint catalog</a> and browse it by business context or as a flat list in the local <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#local-endpoint-catalog">Catalog view</a>.</p>
       <p>Start with the local, read-only Tooling Web app or run <code>minibus health</code> for a snapshot.
         Follow an order from the <a href="#tooling-inbox">Billing inbox</a> to the
         <a href="#tooling-timeline">Inventory timeline</a>. For a delayed invoice, check

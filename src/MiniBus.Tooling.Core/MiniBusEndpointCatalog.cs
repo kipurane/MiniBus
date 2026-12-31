@@ -4,15 +4,23 @@ using MiniBus.Core.Discovery;
 
 namespace MiniBus.Tooling.Core;
 
+public sealed record MiniBusEndpointMetadata(
+    string Environment, string Endpoint, string? Context = null, string? Description = null,
+    string? Owner = null, string[]? Tags = null);
+
 public sealed record MiniBusLogicalEndpoint(
     string Environment, string Endpoint, int ReplicaCount, MiniBusEndpointDeclaration[] Variants)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MiniBusEndpointMetadata? Metadata { get; init; }
+
     public bool HasConflict => Variants.Length > 1;
 }
 
 public static class MiniBusEndpointCatalog
 {
-    private sealed record Document(int Version, MiniBusEndpointDeclaration[] Replicas);
+    private sealed record Document(int Version, MiniBusEndpointDeclaration[] Replicas,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MiniBusEndpointMetadata[]? Metadata = null);
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -28,6 +36,15 @@ public static class MiniBusEndpointCatalog
         return JsonSerializer.Serialize(new Document(1, replicas.Select(Normalize).ToArray()), Json);
     }
 
+    public static string Export(IEnumerable<MiniBusEndpointDeclaration> replicas, IEnumerable<MiniBusEndpointMetadata> metadata)
+    {
+        ArgumentNullException.ThrowIfNull(replicas);
+        ArgumentNullException.ThrowIfNull(metadata);
+        var document = new Document(2, replicas.Select(Normalize).ToArray(), metadata.ToArray());
+        IndexMetadata(document);
+        return JsonSerializer.Serialize(document, Json);
+    }
+
     public static MiniBusLogicalEndpoint[] Load(string json)
     {
         Document? document;
@@ -40,14 +57,40 @@ public static class MiniBusEndpointCatalog
             throw InvalidCatalog();
         }
 
-        if (document is not { Version: 1, Replicas: not null }) throw InvalidCatalog();
-        return document.Replicas.Select(Normalize)
+        if (document is not { Replicas: not null }) throw InvalidCatalog();
+        var replicas = document.Replicas.Select(Normalize).ToArray();
+        var metadata = IndexMetadata(document);
+        return replicas
             .GroupBy(item => (item.Environment, item.Endpoint))
             .Select(group => new MiniBusLogicalEndpoint(group.Key.Environment, group.Key.Endpoint, group.Count(),
-                group.DistinctBy(item => JsonSerializer.Serialize(item, Json)).ToArray()))
+                group.DistinctBy(item => JsonSerializer.Serialize(item, Json)).ToArray())
+            {
+                Metadata = metadata.GetValueOrDefault(group.Key)
+            })
             .OrderBy(item => item.Environment, StringComparer.Ordinal)
             .ThenBy(item => item.Endpoint, StringComparer.Ordinal)
             .ToArray();
+    }
+
+    private static Dictionary<(string, string), MiniBusEndpointMetadata> IndexMetadata(Document document)
+    {
+        var index = new Dictionary<(string, string), MiniBusEndpointMetadata>();
+        if (document is { Version: 1, Metadata: null }) return index;
+        if (document is not { Version: 2, Metadata: not null }) throw InvalidCatalog();
+
+        var targets = document.Replicas.Select(item => (item.Environment, item.Endpoint)).ToHashSet();
+        foreach (var item in document.Metadata)
+        {
+            if (item is null || !targets.Contains((item.Environment, item.Endpoint))
+                || (item.Context is not null && !PublicLabel(item.Context))
+                || (item.Description is not null && !PublicLabel(item.Description))
+                || (item.Owner is not null && !PublicLabel(item.Owner))
+                || (item.Tags is not null && item.Tags.Any(tag => !PublicLabel(tag)))
+                || !index.TryAdd((item.Environment, item.Endpoint), item))
+                throw InvalidCatalog();
+        }
+
+        return index;
     }
 
     private static MiniBusEndpointDeclaration Normalize(MiniBusEndpointDeclaration item)
@@ -77,12 +120,15 @@ public static class MiniBusEndpointCatalog
     private static bool ValidDispatcher(EndpointDispatcher? dispatcher) => dispatcher switch
     {
         { Kind: "hosted", Name: null } => true,
-        { Kind: "external", Name: { } name } => Label(name, spaces: true)
-            && !name.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-            && !name.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase)
-            && !name.StartsWith("SharedAccessSignature ", StringComparison.OrdinalIgnoreCase),
+        { Kind: "external", Name: { } name } => PublicLabel(name),
         _ => false
     };
+
+    private static bool PublicLabel(string? value) =>
+        Label(value, spaces: true)
+        && !value!.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+        && !value.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase)
+        && !value.StartsWith("SharedAccessSignature ", StringComparison.OrdinalIgnoreCase);
 
     private static bool Label(string? value, bool spaces = false) =>
         value is { Length: > 0 and <= 256 } && value.Trim() == value

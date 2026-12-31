@@ -59,4 +59,54 @@ public sealed class MiniBusEndpointCatalogTests
         var json = MiniBusEndpointCatalog.Export([valid]).Replace("timer", unsafeLabel);
         Assert.DoesNotContain("private", Assert.Throws<InvalidDataException>(() => MiniBusEndpointCatalog.Load(json)).Message);
     }
+
+    [Fact]
+    public void Load_MoveOnlyChangesMetadataForTheExactLogicalEndpoint()
+    {
+        var worker = Producer with { Persistence = "InboxAndOutbox", Dispatcher = new("hosted", null) };
+        var replicas = new[] { worker, worker with { Routes = [] }, worker with { Environment = "Dev" },
+            worker with { Endpoint = "orders" } };
+        var metadata = new MiniBusEndpointMetadata("dev", "Orders", "Sales", "Handles orders", "Order team", ["priority"]);
+        var legacy = MiniBusEndpointCatalog.Export(replicas);
+        Assert.DoesNotContain("metadata", legacy);
+        var expected = MiniBusEndpointCatalog.Load(legacy);
+        Assert.All(expected, endpoint => Assert.Null(endpoint.Metadata));
+
+        foreach (var context in new[] { "Sales", "Commerce" })
+        {
+            var json = MiniBusEndpointCatalog.Export(replicas, [metadata with { Context = context }]);
+            var actual = MiniBusEndpointCatalog.Load(json);
+            var annotated = Assert.Single(actual, endpoint => endpoint.Metadata is not null);
+            Assert.Equal(("dev", "Orders"), (annotated.Environment, annotated.Endpoint));
+            Assert.True(annotated.HasConflict);
+            Assert.Equal(2, annotated.ReplicaCount);
+            Assert.Equal(context, annotated.Metadata!.Context);
+            Assert.Equal("Handles orders", annotated.Metadata.Description);
+            Assert.Equal("Order team", annotated.Metadata.Owner);
+            Assert.Equal("priority", Assert.Single(annotated.Metadata.Tags!));
+            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(expected),
+                System.Text.Json.JsonSerializer.Serialize(actual.Select(endpoint => endpoint with { Metadata = null })));
+        }
+    }
+
+    [Fact]
+    public void Catalog_RejectsAmbiguousUnknownAndUnsafeMetadata()
+    {
+        var entry = new MiniBusEndpointMetadata("dev", "Orders");
+        MiniBusEndpointMetadata[][] invalid =
+        [
+            [entry, entry], [entry with { Environment = "Dev" }], [entry with { Endpoint = "orders" }],
+            [entry with { Owner = "Bearer private" }], [entry with { Context = " " }],
+            [entry with { Description = "Password=private" }], [entry with { Tags = ["Basic private"] }],
+            [entry with { Tags = [null!] }], [null!]
+        ];
+        foreach (var items in invalid)
+        {
+            Assert.DoesNotContain("private", Assert.Throws<InvalidDataException>(() =>
+                MiniBusEndpointCatalog.Export([Producer], items)).ToString());
+            var json = System.Text.Json.JsonSerializer.Serialize(new { version = 2, replicas = new[] { Producer }, metadata = items },
+                System.Text.Json.JsonSerializerOptions.Web);
+            Assert.DoesNotContain("private", Assert.Throws<InvalidDataException>(() => MiniBusEndpointCatalog.Load(json)).ToString());
+        }
+    }
 }
