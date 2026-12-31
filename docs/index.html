@@ -1589,6 +1589,7 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
       <p>In <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md">MiniBus.Tooling.Web</a>,
         choose <strong>Correlation</strong> at the top, enter <code>order-1042</code> from the
         <a href="#tooling-inbox">Billing inbox record</a> and choose <strong>Timeline</strong>.
+        Copy the ID exactly. SQL searches distinguish case, accents and trailing spaces.
         Check whether Billing dispatched the Inventory command.
         A missing timeline source can leave the view incomplete.</p>
       <p>With <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#dead-letter-samples">broker access configured</a>,

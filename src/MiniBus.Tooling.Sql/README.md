@@ -4,6 +4,8 @@ SQL Server/Azure SQL provider for MiniBus operational tooling.
 
 This package maps the existing MiniBus SQL inbox, outbox, and saga tables into `MiniBus.Tooling.Core` read models. It supports local troubleshooting filters over endpoint, message id, correlation id, status, and time windows where the SQL state can answer those filters.
 
+List and timeline searches distinguish case, accents and trailing spaces in endpoint names, message IDs and correlation IDs. Copy the full value. SQL applies these filters before page limits, including for legacy inbox correlations stored in headers.
+
 The bounded outbox drain action wraps the existing `SqlMiniBusOutboxDispatcher` so dispatch semantics stay centralized in `MiniBus.Persistence.Sql`.
 
 ## Outbox recovery

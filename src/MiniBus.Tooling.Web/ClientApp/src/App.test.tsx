@@ -323,12 +323,12 @@ it("saves and shares filtered searches and pages without saving the cursor", asy
   const writeText = vi.fn();
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   click("outbox");
-  for (const [label, value] of [["Endpoint", "A & B"], ["Message ID", "a+b"], ["Message type", "Invoice"],
+  for (const [label, value] of [["Endpoint", "A & B"], ["Message ID", "a+b "], ["Message type", "Invoice"],
     ["From (UTC)", "2026-01-01T10:00"], ["To (UTC)", "2026-01-01T11:00"]]) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   }
   click("Apply filters");
-  const path = "outbox?from=2026-01-01T10%3A00Z&to=2026-01-01T11%3A00Z&messageId=a%2Bb&endpoint=A+%26+B&messageType=Invoice";
+  const path = "outbox?from=2026-01-01T10%3A00Z&to=2026-01-01T11%3A00Z&messageId=a%2Bb+&endpoint=A+%26+B&messageType=Invoice";
   expect(fetch).toHaveBeenLastCalledWith("/api/tooling/" + path, expect.anything());
   await act(async () => requests[2](Response.json([], { headers: { "X-MiniBus-Next-Cursor": "position" } })));
   click("Next page");
@@ -352,9 +352,9 @@ it("saves and shares filtered searches and pages without saving the cursor", asy
 
 it("looks up message timelines and warns about partial history", async () => {
   fireEvent.change(screen.getByLabelText("Timeline lookup"), { target: { value: "message" } });
-  fireEvent.change(screen.getByLabelText("Timeline message ID"), { target: { value: "m#1" } });
+  fireEvent.change(screen.getByLabelText("Timeline message ID"), { target: { value: "m#1 " } });
   click("Timeline");
-  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/timeline/message/m%231", expect.anything());
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/timeline/message/m%231%20", expect.anything());
   await respond(1, { ...timeline("result"), isTruncated: true });
   expect(screen.getByText(/Timeline truncated/)).toBeTruthy();
 });

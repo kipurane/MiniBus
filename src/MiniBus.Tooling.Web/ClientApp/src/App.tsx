@@ -36,8 +36,8 @@ export function App({ session }: { session?: Session }) {
 
   async function searchTimeline(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const query = timelineQuery.trim();
-    if (!query) {
+    const query = timelineQuery;
+    if (!query.trim()) {
       return;
     }
 
