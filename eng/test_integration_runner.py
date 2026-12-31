@@ -230,9 +230,13 @@ class IsolatedRunnerTests(unittest.TestCase):
         main = runner["main"]
         self.main = main
         self.stack = runner["isolated_stack"]
+
+        def allocate(*, services):
+            return {target: self.ports[target] for _, mappings in services.values() for target in mappings.values()}
+
         for context in (
             patch.dict(os.environ, ACCEPT_EULA="Y", MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS="10"),
-            patch.dict(main.__globals__, allocate_ports=lambda: self.ports, isolated_ready=lambda *_: True,
+            patch.dict(main.__globals__, allocate_ports=allocate, isolated_ready=lambda *_: True,
                        run_command=lambda command, env, **kw: subprocess.run(command, env=env, **kw)),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
@@ -290,6 +294,50 @@ class IsolatedRunnerTests(unittest.TestCase):
             self.assertEqual(up.kwargs["env"], down.kwargs["env"])
             for port in self.ports.values():
                 self.assertIn(str(port), up.kwargs["env"].values())
+
+    def test_sql_starts_only_mssql_and_cleans_up_on_test_failure(self):
+        tests = Mock(side_effect=RuntimeError("test failed"))
+        with patch.dict(os.environ, clear=True, ACCEPT_EULA="Y",
+                        MINIBUS_SQLSERVER_TEST_CONNECTION_STRING="external",
+                        MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING="external",
+                        MINIBUS_AZURE_STORAGE_TEST_CONNECTION_STRING="external",
+                        MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING="external"), \
+                patch.dict(self.main.__globals__, runtime_client=lambda: ["docker"], test_projects=tests,
+                           isolated_ready=runner["isolated_ready"], port_state=Mock(return_value="listening"),
+                           service_ready=Mock(return_value=True)), \
+                patch("shutil.which", return_value="installed"), patch("subprocess.run") as run:
+            runner["configure_local"]()
+            run.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, "test failed"):
+                self.main(sql=True, match="Cleanup_")
+            ready = self.main.__globals__["service_ready"]
+            self.assertEqual(ready.call_count, 1)
+            self.assertEqual(ready.call_args.args[1:3], ("mssql/server", {31433: 1433}))
+        up, down = run.call_args_list
+        self.assertEqual(up.args[0][5], "eng/compose.sql.yaml")
+        self.assertEqual(up.args[0][:6], down.args[0][:6])
+        self.assertEqual(down.args[0][-2:], ["down", "--volumes"])
+        env = tests.call_args.args[2]
+        self.assertTrue("127.0.0.1,31433" in env["MINIBUS_SQLSERVER_TEST_CONNECTION_STRING"])
+        self.assertFalse("MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING" in env)
+        self.assertFalse("MINIBUS_AZURE_STORAGE_TEST_CONNECTION_STRING" in env)
+        self.assertFalse("MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING" in env)
+
+    def test_sql_rejects_empty_unknown_and_filter_expressions_before_startup(self):
+        with patch("subprocess.run") as run:
+            for match in ("", " ", "NoSuchMiniBusTest", "Cleanup_|Name~Other"):
+                with self.subTest(match=match), self.assertRaises(SystemExit):
+                    self.main(sql=True, match=match)
+            run.assert_not_called()
+
+    def test_sql_selects_three_fixtures_without_shared_services(self):
+        tests = Mock()
+        with patch("subprocess.run"), patch.dict(self.main.__globals__, test_projects=tests):
+            self.main(sql=True)
+        self.assertEqual([suite for invocation in tests.call_args_list
+                          for suites in invocation.args[0].values() for suite in suites],
+                         ["SqlBackedReferenceSolutionAcceptanceTests", "SqlServerIntegrationTests",
+                          "SqlMiniBusToolingReaderIntegrationTests"])
 
     def test_overlapping_projects_teardown_in_their_own_scope(self):
         with patch("subprocess.run") as run:

@@ -380,16 +380,22 @@ def require_cases(project, suites, passed):
         print(f"Verified {len(expected)} tests in {suite}.", flush=True)
 
 
-def allocate_ports(extra=()):
+def allocate_ports(extra=(), *, services=SERVICES):
     # Keep every reservation until the full set is distinct.
     ports = {}
     with ExitStack() as reservations:
-        targets = [target for _, mappings in SERVICES.values() for target in mappings.values()]
+        targets = [target for _, mappings in services.values() for target in mappings.values()]
         for target in [*targets, *extra]:
             sock = reservations.enter_context(socket.socket())
             sock.bind(("127.0.0.1", 0))
             ports[target] = sock.getsockname()[1]
     return ports
+
+
+def sql_settings(ports, password):
+    sql = (f"Server=127.0.0.1,{ports[1433]};Database=master;User Id=sa;"
+           f"Password={password};TrustServerCertificate=True;Encrypt=False")
+    return {"MINIBUS_ISOLATED_SQL": sql, "MINIBUS_SQLSERVER_TEST_CONNECTION_STRING": sql}
 
 
 def isolated_settings(ports, password):
@@ -398,11 +404,8 @@ def isolated_settings(ports, password):
                "AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;")
     for service, target in (("Blob", 10000), ("Queue", 10001), ("Table", 10002)):
         storage += f"{service}Endpoint=http://127.0.0.1:{ports[target]}/devstoreaccount1;"
-    sql = (f"Server=127.0.0.1,{ports[1433]};Database=master;User Id=sa;"
-           f"Password={password};TrustServerCertificate=True;Encrypt=False")
     return {
-        "MINIBUS_ISOLATED_SQL": sql,
-        "MINIBUS_SQLSERVER_TEST_CONNECTION_STRING": sql,
+        **sql_settings(ports, password),
         "MINIBUS_AZURE_STORAGE_TEST_CONNECTION_STRING": storage,
         "MINIBUS_PORT_5300": str(ports[5300]),
         "MINIBUS_SERVICEBUS_EMULATOR_CONNECTION_STRING": (
@@ -411,9 +414,9 @@ def isolated_settings(ports, password):
     }
 
 
-def isolated_ready(project, ports):
+def isolated_ready(project, ports, services=SERVICES):
     states = {port: port_state(port) for port in ports.values()}
-    for service, (image, targets) in SERVICES.items():
+    for service, (image, targets) in services.items():
         name = service.replace("minibus-billing", project)
         mappings = {ports[target]: target for target in targets.values()}
         if not service_ready(name, image, mappings, states, container_output):
@@ -469,9 +472,10 @@ def verify_desktop_cleanup(project, baseline):
 
 
 @contextmanager
-def isolated_stack(verify_desktop=False):
+def isolated_stack(verify_desktop=False, *, sql=False):
     if os.environ.get("ACCEPT_EULA") != "Y":
-        raise SystemExit("Isolated startup requires ACCEPT_EULA=Y for SQL Server and the Service Bus emulator.")
+        terms = "SQL Server" if sql else "SQL Server and the Service Bus emulator"
+        raise SystemExit(f"Isolated startup requires ACCEPT_EULA=Y for {terms}.")
     timeout = readiness_timeout()
     if not timeout:
         raise SystemExit("Set MINIBUS_BILLING_EMULATOR_TIMEOUT_SECONDS to a positive integer.")
@@ -479,13 +483,14 @@ def isolated_stack(verify_desktop=False):
         with evidence.stage("Docker Desktop baseline", "blocked", "Check Linux engine and shared Billing"):
             baseline = desktop_billing()
     project = "minibus-test-" + uuid.uuid4().hex
-    ports = allocate_ports()
+    services = {EMULATOR + "-sql": SERVICES[EMULATOR + "-sql"]} if sql else SERVICES
+    ports = allocate_ports(services=services)
     password = "Mb1!" + secrets.token_hex(16)
     env = dict(os.environ, MINIBUS_ISOLATED_NAME=project, MSSQL_SA_PASSWORD=password)
     for target, port in ports.items():
         key = "MINIBUS_BILLING_SQL_PORT" if target == 1433 else f"MINIBUS_PORT_{target}"
         env[key] = str(port)
-    compose = [RUNTIME, "compose", "-p", project, "-f", COMPOSE]
+    compose = [RUNTIME, "compose", "-p", project, "-f", "eng/compose.sql.yaml" if sql else COMPOSE]
     print(f"Starting {project} on host ports {ports}", flush=True)
 
     def cancel(signum, frame):
@@ -495,12 +500,13 @@ def isolated_stack(verify_desktop=False):
     try:
         run_command([*compose, "up", "-d", "--pull", "missing"], env, timeout=300)
         deadline = time.monotonic() + timeout
-        while not isolated_ready(project, ports):
+        while not isolated_ready(project, ports, services):
             if time.monotonic() >= deadline:
                 raise SystemExit(f"Isolated readiness timed out for {project}.")
             time.sleep(2)
-        print("Isolated Billing stack ready.", flush=True)
-        tests = dict(os.environ, MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS="false", **isolated_settings(ports, password))
+        print("Isolated SQL Server ready." if sql else "Isolated Billing stack ready.", flush=True)
+        settings = sql_settings if sql else isolated_settings
+        tests = dict(os.environ, MINIBUS_RUN_LIVE_AZURE_SERVICEBUS_TESTS="false", **settings(ports, password))
         tests.pop("MINIBUS_AZURE_SERVICEBUS_CONNECTION_STRING", None)
         yield tests
     finally:
@@ -521,10 +527,8 @@ def isolated_stack(verify_desktop=False):
                 signal.signal(sig, handler)
 
 
-def record_results(projects, results, solution):
+def record_results(projects, results, solution, required):
     groups = {f"{Path(project).name}.{suite}.": suite for project, suites in projects.items() for suite in suites}
-    required = {suite: expected_cases(Path("tests") / project, suite, source)
-                for project, suites in projects.items() for suite, source in suites.items()}
     cases = {suite: [] for suite in groups.values()}
     if solution:
         for path in Path("tests/MiniBus.AzureServiceBus.IntegrationTests").glob("*Tests.cs"):
@@ -566,7 +570,9 @@ def record_results(projects, results, solution):
         evidence.record(suite, outcome, reason, round(seconds, 6), counts)
 
 
-def test_projects(projects, directory, env, solution):
+def test_projects(projects, directory, env, solution, selected=None):
+    required = selected or {suite: expected_cases(Path("tests") / project, suite, source)
+                            for project, suites in projects.items() for suite, source in suites.items()}
     command = ["dotnet", "test"]
     if solution:
         command.extend(["MiniBus.sln", "-m:1"])
@@ -574,6 +580,8 @@ def test_projects(projects, directory, env, solution):
     else:
         name, suites = next(iter(projects.items()))
         selection = "|".join(f"FullyQualifiedName~{suite}" for suite in suites)
+        if selected:
+            selection = "|".join(f"FullyQualifiedName={case}" for cases in selected.values() for case in sorted(cases))
         command.extend([str(Path("tests") / name), "--filter", selection])
         logger = f"trx;LogFileName={name}.trx"
 
@@ -595,12 +603,19 @@ def test_projects(projects, directory, env, solution):
                 evidence.record("TRX", "failed", "Unreadable test results")
         if evidence.path:
             try:
-                record_results(projects, results, solution)
+                record_results(projects, results, solution, required)
             except (OSError, ValueError, OverflowError):
                 if not failed:
                     raise
                 evidence.record("TRX", "failed", "Could not summarize test results")
 
+    if selected:
+        observed = {row.get("testName") for row in results}
+        expected = set().union(*selected.values())
+        if observed != expected or any(row.get("outcome") != "Passed" for row in results):
+            raise SystemExit("Selected SQL tests were missing, unexpected, skipped or failed.")
+        print(f"Verified {len(expected)} SQL tests in {name}.", flush=True)
+        return
     if not solution:
         verify_results(Path("tests") / name, suites, results)
         return
@@ -609,9 +624,44 @@ def test_projects(projects, directory, env, solution):
         require_cases(Path("tests") / name, suites, passed)
 
 
-def main(solution=False, isolated=False, verify_desktop=False):
-    for suites in SUITES.values():
-        for suite in suites:
+SQL_SUITES = {"SqlBackedReferenceSolutionAcceptanceTests", "SqlServerIntegrationTests",
+              "SqlMiniBusToolingReaderIntegrationTests"}
+
+
+def select_sql(match):
+    if match is not None and not match.strip():
+        raise SystemExit("Supply a nonempty SQL test name substring.")
+    selected = {}
+    for project, suites in SUITES.items():
+        for suite, source in suites.items():
+            if suite not in SQL_SUITES:
+                continue
+            cases = expected_cases(Path("tests") / project, suite, source)
+            if not cases:
+                raise SystemExit(f"No SQL facts discovered in {suite}")
+            if match is not None:
+                cases = {case for case in cases if match.casefold() in case.casefold()}
+            if cases:
+                selected[suite] = cases
+    if match is None and selected.keys() != SQL_SUITES:
+        raise SystemExit("Missing required SQL fixture registration.")
+    if not selected:
+        raise SystemExit("No SQL facts matched the filter.")
+    return selected
+
+
+def main(solution=False, isolated=False, verify_desktop=False, sql=False, match=None):
+    selected = None
+    if sql:
+        with evidence.stage("SQL selection", reason="No matching SQL tests"):
+            selected = select_sql(match)
+    projects = {}
+    for name, suites in SUITES.items():
+        for suite, source in suites.items():
+            if sql and suite not in selected:
+                evidence.record(suite, "excluded", "Outside SQL selection", counts=dict(passed=0, failed=0, skipped=0))
+                continue
+            projects.setdefault(name, {})[suite] = source
             evidence.record(suite, "blocked", "Prerequisites or earlier tests did not complete",
                             counts=dict(passed=0, failed=0, skipped=0))
     if not solution:
@@ -620,9 +670,10 @@ def main(solution=False, isolated=False, verify_desktop=False):
         evidence.record("LiveAzureServiceBus", "excluded", "Disabled by local runner",
                         counts=dict(passed=0, failed=0, skipped=0))
     with ExitStack() as stack:
-        with evidence.stage("Billing", "blocked", "Check runtime, license acceptance and Billing readiness"):
-            if isolated:
-                env = stack.enter_context(isolated_stack(verify_desktop))
+        label = "SQL Server" if sql else "Billing"
+        with evidence.stage(label, "blocked", f"Check runtime, license acceptance and {label} readiness"):
+            if isolated or sql:
+                env = stack.enter_context(isolated_stack(verify_desktop, sql=sql))
             else:
                 from billing_credentials import local_password
                 os.environ["MSSQL_SA_PASSWORD"] = local_password()
@@ -633,12 +684,13 @@ def main(solution=False, isolated=False, verify_desktop=False):
                         raise SystemExit("Check the Podman machine pipe for shared Testcontainers or use --isolated.")
                     env = dict(os.environ, DOCKER_HOST=host)
                 ensure_stack()
-        batches = [SUITES] if solution else [{name: suites} for name, suites in SUITES.items()]
-        for projects in batches:
-            label = "Solution" if solution else next(iter(projects))
+        batches = [projects] if solution else [{name: suites} for name, suites in projects.items()]
+        for batch in batches:
+            label = "Solution" if solution else next(iter(batch))
             with evidence.stage(label, reason="Test command failed or required cases did not pass"), \
                     temporary_workspace(prefix="minibus-integration-") as directory:
-                test_projects(projects, directory, env, solution)
+                cases = {suite: selected[suite] for suite in batch[label]} if sql else None
+                test_projects(batch, directory, env, solution, cases)
 
 
 if __name__ == "__main__":
@@ -646,10 +698,16 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--offline-filter", action="store_true", help="Print the VSTest filter without starting services")
     mode.add_argument("--preflight", action="store_true", help="Report local prerequisites without starting anything")
+    mode.add_argument("--sql", action="store_true", help="Run SQL fixtures on an isolated SQL Server")
+    parser.add_argument("--filter", help="Literal SQL test name substring")
     mode.add_argument("--solution", action="store_true", help="Run the full solution after checking local services")
     parser.add_argument("--isolated", action="store_true", help="Use a disposable local stack on free ports")
     parser.add_argument("--verify-desktop", action="store_true", help="Verify Docker Desktop isolation")
     args = parser.parse_args()
+    if args.filter is not None and not args.sql:
+        parser.error("--filter requires --sql")
+    if args.sql and (args.isolated or args.verify_desktop):
+        parser.error("--sql already runs in isolation")
     if args.verify_desktop and not args.isolated:
         parser.error("--verify-desktop requires --isolated")
     if args.isolated and (args.preflight or args.offline_filter):
@@ -665,11 +723,12 @@ if __name__ == "__main__":
         elif args.offline_filter:
             print(offline_filter())
         else:
-            with evidence.run("solution" if args.solution else "integration"):
+            with evidence.run("sql" if args.sql else "solution" if args.solution else "integration"):
                 with evidence.stage("Runtime", "blocked", "Check runtime, Compose and required commands"):
                     validate_runtime()
                     configure_local()
-                main(solution=args.solution, isolated=args.isolated, verify_desktop=args.verify_desktop)
+                main(solution=args.solution, isolated=args.isolated, verify_desktop=args.verify_desktop,
+                     sql=args.sql, match=args.filter)
     except subprocess.CalledProcessError as error:
         raise SystemExit(error.returncode) from None
     except subprocess.TimeoutExpired as error:

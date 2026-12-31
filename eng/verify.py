@@ -28,6 +28,8 @@ def parse_args(argv):
     quick = modes.add_parser("quick", help="Build and test without local services")
     quick.add_argument("part", nargs="?", choices=("solution", "dotnet", "client"))
     quick.add_argument("--check-emulator-skips", action="store_true", help="Requires an offline broker")
+    sql = modes.add_parser("sql", help="Run SQL fixtures on a disposable SQL Server")
+    sql.add_argument("--filter", help="Literal substring of a fully qualified SQL test name")
     integration = modes.add_parser("integration", help="Require SQL, Azurite and emulator tests")
     integration.add_argument("--isolated", action="store_true")
     integration.add_argument("--verify-desktop", action="store_true", help="Check Docker Desktop isolation alongside shared Billing")
@@ -163,6 +165,9 @@ def main(argv=None):
         elif mode == "quick":
             with summary.stage(mode) as path:
                 quick_checks(env, args.part, args.check_emulator_skips, path)
+        elif mode == "sql":
+            flags = [] if args.filter is None else ["--filter", args.filter]
+            stage(mode, PYTHON, "eng/run-integration.py", "--sql", *flags)
         elif mode == "integration":
             flags = ["--isolated"] if full or args.isolated else []
             if not full and args.verify_desktop:

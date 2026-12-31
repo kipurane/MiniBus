@@ -373,6 +373,7 @@ From the repository root, run `python3 eng/verify.py quick` for the solution and
 | `release` | Verify clean and incremental packages, consumers and published assets. |
 | `audit` | Run [dependency audits](#dependency-audits) for NuGet and npm. Select `audit nuget` or `audit npm` for one ecosystem. |
 | `full` | Run the preceding modes in order, using isolated integration. Stop on the first nonzero exit. |
+| `sql` | Run [focused SQL verification](#focused-sql-verification) with optional `--filter`. |
 | `browser` | [Check the packaged Web app](#packaged-browser-check) with Chrome and an already running local emulator. |
 
 Full requires all stage prerequisites, including the container runtime, Functions Core Tools and network access. If you accept the SQL Server and Service Bus emulator license terms, run `ACCEPT_EULA=Y python3 eng/verify.py full`. The isolated runners remove their own services. All modes disable live Azure even when the shell has live credentials. Use the [separate opt-in command](tests/MiniBus.AzureServiceBus.IntegrationTests/README.md) for a dedicated namespace.
@@ -388,6 +389,19 @@ python3 eng/run_logged.py "$logs/quick.log" python3 eng/verify.py quick &&
 ```
 
 Ripgrep searches the tooling client sources by default. To inspect its generated bundle explicitly, use `rg --no-ignore 'pattern' src/MiniBus.Tooling.Web/wwwroot`.
+
+### Focused SQL verification
+
+Use this for SQL persistence, tooling and SQL-backed acceptance regressions. With .NET, Podman or Docker and Compose available, run the following if you accept the SQL Server license terms.
+
+```bash
+ACCEPT_EULA=Y python3 eng/verify.py sql
+ACCEPT_EULA=Y python3 eng/verify.py sql --filter Cleanup_
+```
+
+The optional filter matches a case-insensitive literal substring of a fully qualified test name. Use a fixture name such as `SqlMiniBusToolingReaderIntegrationTests` for one suite. An empty or unmatched filter fails before starting SQL. Missing, skipped or failed selected tests fail the command.
+
+The runner starts only SQL Server on a free loopback port, ignores inherited database targets, runs matching fixtures serially and removes its Compose project. Set `MINIBUS_CONTAINER_RUNTIME=docker` to use Docker. Use [verification reports](#verification-reports) for counts, exclusions and cleanup. The broader integration and full checks still cover Azurite and broker delivery.
 
 ### Pull request checks
 

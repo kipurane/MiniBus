@@ -1,0 +1,9 @@
+# Keep project teardown scoped to SQL even on Compose providers that stop every declared service.
+services:
+  mssql:
+    extends:
+      file: ../samples/MiniBus.Samples.Billing.FunctionApp/servicebus-emulator/compose.yaml
+      service: mssql
+
+networks:
+  sb-emulator:

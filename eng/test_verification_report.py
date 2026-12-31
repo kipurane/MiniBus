@@ -6,7 +6,9 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -86,6 +88,75 @@ class VerificationReportTests(unittest.TestCase):
                 report.run("solution" if solution else "integration"):
             main(solution=solution)
 
+    @unittest.skipIf(os.name == "nt", "POSIX signals and executable scripts")
+    def test_sql_child_failure_and_cancellation_clean_up_the_same_project(self):
+        directory = self.path.parent
+        docker = directory / "docker"
+        docker.write_text("""#!/bin/sh
+case "$*" in
+    *" up "*)
+        echo "$3" > "$WORK/started"
+        if [ "$WAIT" = 1 ]; then exec sleep 30; fi
+        exit 42 ;;
+    *" down "*) echo "$3" > "$WORK/cleaned" ;;
+esac
+exit 0
+""")
+        docker.chmod(0o755)
+        for wait in ("0", "1"):
+            with self.subTest(wait=wait):
+                work = directory / wait
+                work.mkdir()
+                self.path = work / "report.json"
+                env = dict(os.environ, MINIBUS_CONTAINER_RUNTIME="docker", ACCEPT_EULA="Y",
+                           MINIBUS_VERIFICATION_REPORT=str(self.path), WORK=str(work), WAIT=wait,
+                           PATH=str(directory) + os.pathsep + os.environ["PATH"])
+                with subprocess.Popen([sys.executable, ENG / "verify.py", "sql"], env=env,
+                                      stdout=subprocess.DEVNULL) as child:
+                    if wait == "1":
+                        deadline = time.monotonic() + 10
+                        while not (work / "started").exists() and child.poll() is None and time.monotonic() < deadline:
+                            time.sleep(.02)
+                        child.terminate()
+                    self.assertEqual(child.wait(timeout=10), 143 if wait == "1" else 42)
+                project = (work / "started").read_text().strip()
+                self.assertTrue(project.startswith("minibus-test-"))
+                self.assertEqual(project, (work / "cleaned").read_text().strip())
+                self.read("failed" if wait == "1" else "blocked")
+                self.assertEqual(self.cleanup, "passed")
+
+    def test_sql_filter_checks_exact_cases_and_reports_exclusions(self):
+        main = runner["main"]
+        project = "MiniBus.Tooling.Sql.Tests"
+        suite = "SqlMiniBusToolingReaderIntegrationTests"
+        case = f"{project}.{suite}.ExactKeys_InboxCursorVisitsEachPaddedKeyOnce"
+
+        def run(command, env):
+            self.assertEqual(command[command.index("--filter") + 1], "FullyQualifiedName=" + case)
+            directory = Path(command[command.index("--results-directory") + 1])
+            row = f'<UnitTestResult testName="{case}" outcome="{outcome}"/>'
+            if outcome == "missing":
+                row = ""
+            (directory / (project + ".trx")).write_text("<TestRun>" + row + "</TestRun>")
+
+        for outcome in ("Passed", "NotExecuted", "missing", "Failed"):
+            with self.subTest(outcome=outcome), patch.dict(main.__globals__, run_command=run,
+                    isolated_stack=lambda *args, **kwargs: nullcontext({})):
+                def check():
+                    with report.run("sql"):
+                        main(sql=True, match="inboxcursorvisitseach")
+                if outcome == "Passed":
+                    check()
+                    self.read("passed")
+                else:
+                    with self.assertRaises(SystemExit):
+                        check()
+                    self.read("failed")
+                self.assertEqual(self.suites[suite]["counts"]["skipped"], int(outcome == "NotExecuted"))
+                for excluded in ("ServiceBusEmulatorBillingWorkflowTests", "SqlServerIntegrationTests",
+                                 "AzureStoragePayloadStoreIntegrationTests", "LiveAzureServiceBus"):
+                    self.assertEqual(self.suites[excluded]["outcome"], "excluded")
+
     def test_solution_counts_and_timing(self):
         self.run_tests("Passed", solution=True)
         self.read("passed")
@@ -117,7 +188,7 @@ class VerificationReportTests(unittest.TestCase):
         failure = subprocess.CalledProcessError(42, "SECRET")
         for cleanup_error in (None, OSError("SECRET")):
             with patch.dict(os.environ, ACCEPT_EULA="Y"), \
-                    patch.dict(main.__globals__, allocate_ports=lambda: {}, run_command=Mock(side_effect=failure)), \
+                    patch.dict(main.__globals__, allocate_ports=lambda **kw: {}, run_command=Mock(side_effect=failure)), \
                     patch("subprocess.run", side_effect=cleanup_error), \
                     self.assertRaises(subprocess.CalledProcessError) as caught, report.run("integration"):
                 main(isolated=True)
