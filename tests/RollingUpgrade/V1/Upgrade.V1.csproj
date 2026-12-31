@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <AssemblyVersion>1.0.0.0</AssemblyVersion>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../State/Upgrade.State.csproj" />
+        <ProjectReference Include="../../../src/MiniBus.Persistence.Sql/MiniBus.Persistence.Sql.csproj" />
+    </ItemGroup>
+</Project>
