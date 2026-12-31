@@ -304,11 +304,14 @@ it("opens quarantine and processing retry examples independently", async () => {
 
 it("labels the shared environment and hides unavailable views", () => {
   cleanup();
+  history.replaceState(null, "", "/#catalog");
   const session = { environment: "Production", endpoint: "Billing", role: "Viewer", canPeek: false };
   const { rerender } = render(<App session={session} />);
   expect(screen.getByText("Production")).toBeTruthy();
   expect(screen.getByText("Billing · Viewer")).toBeTruthy();
   expect(screen.queryByText("health")).toBeNull();
+  expect(screen.queryByText("catalog")).toBeNull();
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/inbox", { signal: expect.any(AbortSignal) });
   expect(screen.queryByText("sagas")).toBeNull();
   expect(screen.queryByText("Timeline")).toBeNull();
   expect(screen.queryByText("Peek")).toBeNull();
@@ -357,4 +360,52 @@ it("looks up message timelines and warns about partial history", async () => {
   expect(fetch).toHaveBeenLastCalledWith("/api/tooling/timeline/message/m%231%20", expect.anything());
   await respond(1, { ...timeline("result"), isTruncated: true });
   expect(screen.getByText(/Timeline truncated/)).toBeTruthy();
+});
+
+it("groups declared endpoints and switches to the same flat snapshot", async () => {
+  click("catalog");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/catalog", { signal: expect.any(AbortSignal) });
+  await respond(1, [
+    { environment: "dev", endpoint: "Billing", replicaCount: 2, hasConflict: true,
+      metadata: { context: "Sales", owner: "Payments", description: "Issues invoices", tags: ["critical"] } },
+    { environment: "prod", endpoint: "Billing", replicaCount: 1 },
+    { environment: "dev", endpoint: "Orders", replicaCount: 1, metadata: { context: "Sales" } }
+  ]);
+  const sales = within(screen.getByRole("region", { name: "Context Sales" }));
+  for (const text of ["Billing", "Orders", "dev", "Owner · Payments", "Issues invoices", "critical", "Conflicting declarations"]) {
+    expect(sales.getAllByText(text).length).toBeGreaterThan(0);
+  }
+  expect(within(screen.getByRole("region", { name: "Ungrouped" })).getByText("prod")).toBeTruthy();
+  click("Flat list");
+  expect(screen.queryByRole("heading", { name: "Sales" })).toBeNull();
+  expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  expect(screen.getAllByText("Billing")).toHaveLength(2);
+  expect(screen.getAllByText("Sales")).toHaveLength(2);
+  expect(screen.getByText("Ungrouped (no context)")).toBeTruthy();
+  click("By context");
+  expect(screen.getByRole("heading", { name: "Sales" })).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("distinguishes an empty catalog from a failed read", async () => {
+  click("catalog");
+  await respond(1, []);
+  expect(screen.getByText("No endpoints declared.")).toBeTruthy();
+  click("inbox");
+  click("catalog");
+  await respond(3, {}, 503);
+  expect(screen.getByRole("alert").textContent).toContain("Catalog unavailable");
+});
+
+it("distinguishes a context named Ungrouped from a missing context", async () => {
+  click("catalog");
+  await respond(1, [
+    { environment: "dev", endpoint: "Orders", replicaCount: 1, metadata: { context: "Ungrouped" } },
+    { environment: "dev", endpoint: "Billing", replicaCount: 1 }
+  ]);
+  expect(screen.getByRole("heading", { name: "Ungrouped" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Ungrouped (no context)" })).toBeTruthy();
+  click("Flat list");
+  expect(screen.getByText("Ungrouped")).toBeTruthy();
+  expect(screen.getByText("Ungrouped (no context)")).toBeTruthy();
 });

@@ -10,6 +10,8 @@ Switching lists clears the rows and selected detail immediately. Inbox rows dist
 
 Set `MiniBus__Tooling__CatalogFile` to an absolute path to an [exported catalog](../MiniBus.Tooling.Core/README.md#export-an-endpoint-catalog). With local access enabled, GET `/api/tooling/catalog` reads that file on each request without SQL, Service Bus or telemetry. Each logical endpoint includes a replica count, declaration variants and a conflict flag. An unset path returns 404. An unreadable or invalid file returns 503. Shared access returns 403 even for administrators.
 
+Open **Catalog** locally or append `#catalog` to the dashboard URL. **By context** groups endpoints across environments and puts endpoints without a context under **Ungrouped (no context)**. **Flat list** shows the same snapshot in environment and endpoint order. Both show [business metadata](../MiniBus.Tooling.Core/README.md#add-business-context) when supplied. Reload after replacing the file. Replica counts come from declarations and do not measure running workers.
+
 ## Search and page through records
 
 Choose a list and apply filters before saving, copying a link or exporting. Times are inclusive UTC bounds on inbox processing, outbox creation or saga update. Endpoint matching is exact. Message ID matches either incoming or outgoing outbox IDs. Message type applies to the stored outbox type. Use the timeline selector for a local message or correlation lookup. Truncated timelines show only the most recent fragments.

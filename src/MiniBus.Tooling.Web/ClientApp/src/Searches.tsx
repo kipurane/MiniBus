@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import type { Session } from "./App";
 
 export type ListView = "inbox" | "outbox" | "sagas";
-export type ViewName = ListView | "health";
+export type ViewName = ListView | "health" | "catalog";
 
 export function readSearch(fragment: string, session?: Session) {
   const [name, query] = fragment.split("?");
-  const view: ViewName = name === "outbox" || (!session?.endpoint && (name === "sagas" || name === "health"))
+  const view: ViewName = name === "outbox" || (!session?.endpoint && (name === "sagas" || name === "health" || name === "catalog"))
     ? name : "inbox";
   const allowed = ["from", "to", "correlationId"];
   if (view !== "sagas") allowed.push("messageId", "endpoint");
