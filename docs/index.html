@@ -708,6 +708,24 @@
         Separate business transactions and external calls stay outside the default MiniBus transaction.
         Delivery remains at least once, so consumers must tolerate duplicates.</p>
 
+      <h3 id="idempotency">Can a payment command run twice?</h3>
+      <p>Yes. A dispatcher can send a command, crash before recording success and send it again.
+        <strong>At-least-once delivery with effectively-once business processing</strong> is the design goal. Even if the command arrives twice,
+        the customer should see one charge. Design each step so repeating it leaves the same business result.</p>
+      <ol>
+        <li><strong>Identify the payment.</strong> Give each intended payment a stable ID. A retried HTTP request
+          can create a new message ID. Enforce a unique payment key in the same SQL transaction as the enqueue.
+          Give a second installment its own key.</li>
+        <li><strong>Protect the receiver.</strong> The SQL inbox skips a previously committed logical message ID
+          at the same endpoint. Commit handler SQL writes with the inbox and retain its records through the
+          longest retry and manual recovery window.</li>
+        <li><strong>Protect the charge.</strong> Rolling back SQL cannot undo a provider call. Pass the same payment
+          key on every attempt if the provider supports it. After a timeout, check the provider’s records
+          before attempting another charge.</li>
+      </ol>
+      <p>Test by submitting the request twice and redelivering the command. Verify one charge in the payment ledger.
+        See the <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md#producer-idempotency">SQL producer example</a>.</p>
+
       <h3>How the pieces fit together</h3>
       <div class="grid-3">
         <div class="mini-card">
@@ -1590,7 +1608,8 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
       </figure>
       <p>After the retry time, clear the recovery filter and search by message ID to see the new state.
         <strong>Retry due</strong> means the dispatcher can pick up the operation. <strong>Quarantined</strong> means automatic retries have stopped.
-        Inspect the failure code and follow the <a href="https://github.com/kipurane/MiniBus/blob/main/docs/recover-outbox.md">outbox recovery guide</a>
+        Before requeueing, check each receiver’s inbox and business records for <a href="#idempotency">prior effects</a>.
+        Missing history leaves delivery uncertain. Inspect the failure code and follow the <a href="https://github.com/kipurane/MiniBus/blob/main/docs/recover-outbox.md">outbox recovery guide</a>
         before intervening.</p>
 
       <h3 id="tooling-sagas">Is the invoice saga still waiting?</h3>

@@ -2,6 +2,8 @@
 
 Use this procedure only after fixing the cause, such as a missing route or unavailable broker. It releases one existing row to its normal dispatcher. A running worker can send immediately. Requeueing cannot undo a send.
 
+[Effectively-once processing](../README.md#designing-for-duplicate-delivery) depends on each receiver. Requeueing preserves the outgoing ID, but an expired inbox record can let a handler run again. For a payment, check the original payment key against the provider’s ledger and confirm its idempotency window still covers the retry. If the charge is uncertain, reconcile it with the payment owner before confirming.
+
 ## Install once as DBA
 
 Apply migrations through 005 first. Review [recover-outbox.sql](recover-outbox.sql) and run it in the target database with a client that understands `GO`. Adapt the MiniBus schema and Outbox table references for custom deployments. Schedule table maintenance for the added rowversion column. If the table already has a rowversion, reuse its name in the procedure and omit the ALTER. Keep the tables and procedure under the same owner.

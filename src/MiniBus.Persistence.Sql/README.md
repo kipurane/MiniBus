@@ -106,6 +106,14 @@ Run a polling dispatcher that includes the producing endpoint. The writer never 
 
 A timeout after broker acceptance can cause another delivery with the same outgoing ID. Make consumers idempotent. A repeated HTTP request or worker execution creates a fresh ID. Protect the business write with an application idempotency key and check that key before repeating a transaction whose commit outcome is unknown.
 
+### Producer idempotency
+
+For [effectively-once business processing](../../README.md#designing-for-duplicate-delivery), decide which requests represent the same operation. For example, assign a payment ID before the first request and reuse it across retries. A second installment needs its own payment ID.
+
+Enforce a unique constraint on `(TenantId, PaymentId)` in an application table. In the same transaction, insert the payment intent, enqueue the command and store the returned outgoing ID. If another request wins the race, roll back the losing transaction and read the committed intent. Return its existing ID only if the details match. Reject a different amount or currency under the same key. After an uncertain commit, look up the intent before trying again.
+
+Keep the key through the longest supported replay window. Test concurrent submissions and a lost commit response. Verify one payment intent and one outgoing operation, then redeliver the command and verify one charge at the provider.
+
 ## Handler SQL commands
 
 `AddMiniBusSqlPersistence` registers `ISqlMiniBusCommandFactory` in the processing attempt scope. Inject it into a scoped or transient handler or repository. With the inbox enabled, each command uses the same open connection and transaction as the inbox reservation, saga work and any captured outbox operations.
