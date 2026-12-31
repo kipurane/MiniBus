@@ -167,6 +167,18 @@ class VerificationTests(unittest.TestCase):
         ])
         self.assertNotIn(verify.REPORT, self.stage.call_args.args[1])
 
+    def test_sql_forwards_only_focused_selection(self):
+        verify.main(["sql"])
+        verify.main(["sql", "--filter", "Cleanup_"])
+        self.assertEqual([c.args[0] for c in self.stage.call_args_list], [
+            (verify.PYTHON, "eng/run-integration.py", "--sql"),
+            (verify.PYTHON, "eng/run-integration.py", "--sql", "--filter", "Cleanup_"),
+        ])
+        for flags in (["sql", "--solution"], ["integration", "--filter", "Cleanup_"]):
+            with self.assertRaises(SystemExit):
+                verify.main(flags)
+        self.assertEqual(self.stage.call_count, 2)
+
     def test_desktop_requires_isolation_and_forwards_flag(self):
         with self.assertRaises(SystemExit):
             verify.main(["integration", "--verify-desktop"])
