@@ -50,6 +50,7 @@ public sealed class SharedToolingTests
     [InlineData("inbox", "Viewer.Other", "")]
     [InlineData("inbox", "Operator", "")]
     [InlineData("inbox", "Viewer.Billing", "", false)]
+    [InlineData("quarantine-risk", "Administrator.Billing", "?operationId=11111111-1111-1111-1111-111111111111")]
     [InlineData("catalog", "Administrator.Billing", "")]
     [InlineData("health", "Administrator.Billing", "")]
     [InlineData("sagas", "Administrator.Billing", "")]

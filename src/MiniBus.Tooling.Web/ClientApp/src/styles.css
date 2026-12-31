@@ -442,3 +442,31 @@ pre {
   .catalog li { grid-template-columns: 1fr; gap: 6px; }
   .catalog li div:empty { display: none; }
 }
+
+.risk {
+  border-top: 1px solid #d9e0e7;
+  margin: 18px 0;
+  overflow-wrap: anywhere;
+}
+
+.risk p {
+  background: #fff6df;
+  border-left: 4px solid #c37c08;
+  color: #683d04;
+  padding: 12px;
+}
+
+.risk h4 {
+  margin-bottom: 0;
+}
+
+.risk small {
+  color: #526074;
+}
+
+@media (max-width: 760px) {
+  .risk .recovery {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}
