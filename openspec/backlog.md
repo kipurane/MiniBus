@@ -129,6 +129,12 @@ Exercise incident scenarios across these changes. Stop a dispatcher, interrupt S
 
 - [x] [Demonstrate order processing and single-message recovery](changes/add-interactive-showcase/proposal.md). The [presenter walkthrough](../samples/MiniBus.Samples.Showcase/README.md) and [verification evidence](changes/add-interactive-showcase/tasks.md#verification) cover both orders, the Inventory outage and recovery. Track [additional scenarios](#interactive-showcase-follow-ups) separately.
 
+Keep the five-minute script unchanged. Offer these optional steps in Technical details, update the presenter guide and extend the [browser verification](../samples/MiniBus.Samples.Showcase/README.md#verify-the-browser-workflow) for each. Keep credentials server-side and verify the original walkthrough still works without optional diagnostics.
+
+- [ ] **P1 · Inspect a failed reservation in Tooling Web.** Open the selected order’s correlation timeline and configure [read-only dead-letter inspection](../src/MiniBus.Tooling.Web/README.md#dead-letter-samples) for the isolated Inventory queue. Verify the failed order matches and the first order does not. Repeated peeks must leave the message available for presenter recovery. Show one reservation after recovery even if the peek is unavailable.
+- [ ] **P1 · Let the payment deadline expire.** [Billing now handles timeouts](changes/consume-billing-timeouts/tasks.md#verification). Offer a short deadline for an opt-in showcase run while retaining the seven-day default. Show when the timeout is scheduled and when Billing records payment expiry and completes the matching saga. Verify another invoice stays active and the existing reservation remains unchanged.
+- [ ] **P2 · Explain the order route.** Export the session’s Showcase, Billing and Inventory declarations to the [local endpoint catalog](../src/MiniBus.Tooling.Web/README.md#local-endpoint-catalog). Use the [UI-01 through UI-05 milestone](#visual-operations-and-system-understanding) for navigation. Show who dispatches the Showcase outbox and where the Inventory command goes. With telemetry disconnected, keep declared routes visible and use order records to confirm actual processing.
+
 ### Development and verification improvements
 
 #### Synthetic workloads
@@ -362,7 +368,6 @@ Extend the [interactive showcase](changes/add-interactive-showcase/proposal.md) 
 - [ ] **Pause and resume the outbox dispatcher.** Place an order while dispatch is paused. Show the committed Billing work and pending SQL outbox operations, then resume dispatch and watch Inventory reserve the item without resubmitting the order.
 - [ ] **Deliver the same order twice.** Deliver the same logical message to Billing twice. Show the inbox suppressing the second delivery and verify that invoice, receipt command and reservation counts stay unchanged.
 - [ ] **Recover during automatic retries.** Make Inventory fail a fixed number of attempts and recover before retries run out. Show one reservation, no dead letter and no operator intervention.
-- [ ] **Let the payment deadline expire.** Once [Billing consumes timeouts](#local-deployment-work), shorten the seven-day timeout for the showcase session. Follow the scheduled timeout to the matching invoice and show the payment saga marking the invoice as timed out and completing.
 - [ ] **Restart services mid-order.** Restart the sample hosts after Billing commits and before dispatch. Show the same order resuming from persisted state with one reservation and no repeat Billing work.
 - [ ] **Investigate several failed reservations.** Allow multiple outstanding orders, group their dead letters by failure reason and recover only the previewed queue head. Show which orders still need attention. Demonstrate bounded group recovery once [UI-25 and UI-26](#visual-operations-and-system-understanding) are in place.
 
