@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -49,6 +50,7 @@ public sealed class SharedToolingTests
     [InlineData("inbox", "Viewer.Other", "")]
     [InlineData("inbox", "Operator", "")]
     [InlineData("inbox", "Viewer.Billing", "", false)]
+    [InlineData("catalog", "Administrator.Billing", "")]
     [InlineData("health", "Administrator.Billing", "")]
     [InlineData("sagas", "Administrator.Billing", "")]
     [InlineData("timeline/message/{messageId}", "Administrator.Billing", "")]
@@ -142,6 +144,7 @@ public sealed class SharedToolingTests
         string role = "Viewer.Billing", string query = "", bool https = true, bool register = true, string? topic = null)
     {
         var builder = WebApplication.CreateBuilder();
+        if (path == "catalog") ((IConfigurationBuilder)builder.Configuration).Add(new RejectCatalogRead());
         var shared = builder.Configuration.GetSection("MiniBus:Tooling:Shared");
         shared["Endpoint"] = "Billing";
         shared["Environment"] = "Production";
@@ -174,6 +177,17 @@ public sealed class SharedToolingTests
         return (http.Response.StatusCode, System.Text.Encoding.UTF8.GetString(stream.ToArray()),
             http.Response.Headers["X-MiniBus-Next-Cursor"].ToString(),
             http.Response.Headers["X-MiniBus-Truncated"].ToString());
+    }
+
+    private sealed class RejectCatalogRead : ConfigurationProvider, IConfigurationSource
+    {
+        public IConfigurationProvider Build(IConfigurationBuilder builder) => this;
+
+        public override bool TryGet(string key, out string? value)
+        {
+            Assert.False(key.Equals("MiniBus:Tooling:CatalogFile", StringComparison.OrdinalIgnoreCase));
+            return base.TryGet(key, out value);
+        }
     }
 
     private sealed class Probe : IMiniBusToolingAudit, IMiniBusInboxToolingReader, IMiniBusOutboxToolingReader,

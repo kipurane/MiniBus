@@ -12,6 +12,50 @@ namespace MiniBus.Tooling.Web.Tests;
 public sealed class MiniBusToolingWebEndpointTests
 {
     [Fact]
+    public async Task Catalog_ReadsLocalDeclarationsAndHandlesUnavailableFiles()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration["MiniBus:Tooling:AllowLocalAccess"] = "true";
+        builder.Configuration["MiniBus:Tooling:Sql:ConnectionString"] = "";
+        builder.Configuration["MiniBus:Tooling:ServiceBus:ConnectionString"] = "";
+        builder.Services.AddMiniBusToolingWeb(builder.Configuration);
+        await using var app = builder.Build();
+        app.MapMiniBusToolingWebApi();
+        const string key = "MiniBus:Tooling:CatalogFile";
+        Task<(int Status, string Body)> Read() => LocalToolingRequest.GetAsync(app, "", path: "/api/tooling/catalog");
+        app.Configuration[key] = "";
+        Assert.Equal(404, (await Read()).Status);
+        var path = Path.GetTempFileName();
+        try
+        {
+            app.Configuration[key] = path;
+            await File.WriteAllTextAsync(path, "private data");
+            var unavailable = await Read();
+            Assert.Equal(503, unavailable.Status);
+            Assert.DoesNotContain("private", unavailable.Body);
+            Assert.DoesNotContain(path, unavailable.Body);
+            await File.WriteAllTextAsync(path, """
+                {"version":1,"replicas":[{"environment":"dev","endpoint":"Producer","persistence":"Disabled",
+                 "dispatcher":null,"inputs":[],"handlers":[],"routes":[]},
+                 {"environment":"dev","endpoint":"Producer","persistence":"InboxOnly",
+                 "dispatcher":null,"inputs":[],"handlers":[],"routes":[]}]}
+                """);
+            var result = await Read();
+            Assert.Equal(200, result.Status);
+            var endpoint = JsonSerializer.Deserialize<JsonElement>(result.Body)[0];
+            Assert.Equal("Producer", endpoint.GetProperty("endpoint").GetString());
+            Assert.True(endpoint.GetProperty("hasConflict").GetBoolean());
+            Assert.Equal(2, endpoint.GetProperty("replicaCount").GetInt32());
+            Assert.Equal(2, endpoint.GetProperty("variants").GetArrayLength());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+        Assert.Equal(503, (await Read()).Status);
+    }
+
+    [Fact]
     public async Task ApiSurface_RejectsAnonymousRequestsOnEveryRouteByDefault()
     {
         var builder = WebApplication.CreateBuilder();
@@ -22,7 +66,7 @@ public sealed class MiniBusToolingWebEndpointTests
         app.MapMiniBusToolingWebApi();
         var routes = ((IEndpointRouteBuilder)app).DataSources
             .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>().ToArray();
-        Assert.Equal(14, routes.Length);
+        Assert.Equal(15, routes.Length);
 
         foreach (var route in routes)
         {

@@ -11,6 +11,23 @@ public sealed class AzureServiceBusTransportRoutes
 
     private readonly HashSet<string> _sessionDestinations = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Configured mappings, including the effective destination of explicit schedule mappings.</summary>
+    public IEnumerable<(Type Contract, string Operation, string Destination, bool RequiresSession)> DescribeRoutes()
+    {
+        foreach (var (operation, routes) in new[]
+        {
+            ("send", _commandQueues), ("publish", _eventTopics),
+            ("schedule", _scheduledDestinations), ("retry", _delayedRetryQueues)
+        })
+        {
+            foreach (var (contract, mapped) in routes)
+            {
+                var destination = operation == "schedule" ? GetScheduledDestination(contract) : mapped;
+                yield return (contract, operation, destination, _sessionDestinations.Contains(destination));
+            }
+        }
+    }
+
     public void RequireSession(string destination)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(destination);

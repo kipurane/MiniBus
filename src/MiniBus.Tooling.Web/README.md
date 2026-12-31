@@ -6,6 +6,10 @@ Read-only browser tooling for local MiniBus operational troubleshooting.
 
 Switching lists clears the rows and selected detail immediately. Inbox rows distinguish endpoints even when the message ID is the same. The timeline follows the latest submitted message or correlation ID independently of list navigation. Submitting a new search clears the previous result. Navigation cancels the previous list request. A new search cancels the previous timeline request. Editing the destination or limit, submitting a different correlation ID or repeating a peek cancels the previous peek.
 
+## Local endpoint catalog
+
+Set `MiniBus__Tooling__CatalogFile` to an absolute path to an [exported catalog](../MiniBus.Tooling.Core/README.md#export-an-endpoint-catalog). With local access enabled, GET `/api/tooling/catalog` reads that file on each request without SQL, Service Bus or telemetry. Each logical endpoint includes a replica count, declaration variants and a conflict flag. An unset path returns 404. An unreadable or invalid file returns 503. Shared access returns 403 even for administrators.
+
 ## Search and page through records
 
 Choose a list and apply filters before saving, copying a link or exporting. Times are inclusive UTC bounds on inbox processing, outbox creation or saga update. Endpoint matching is exact. Message ID matches either incoming or outgoing outbox IDs. Message type applies to the stored outbox type. Use the timeline selector for a local message or correlation lookup. Truncated timelines show only the most recent fragments.

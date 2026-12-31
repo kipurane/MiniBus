@@ -37,6 +37,23 @@ public static class MiniBusToolingWebEndpoints
         api.MapGet("/export/outbox", ExportOutboxAsync)
             .WithMetadata(new SharedRead("ExportOutbox", ToolingRole.Administrator));
 
+        // No SharedRead metadata until authorization covers every endpoint and edge.
+        api.MapGet("/catalog", async (IConfiguration configuration, CancellationToken token) =>
+        {
+            var path = configuration["MiniBus:Tooling:CatalogFile"];
+            if (string.IsNullOrWhiteSpace(path)) return Results.NotFound();
+            try
+            {
+                var json = await File.ReadAllTextAsync(path, token).ConfigureAwait(false);
+                return Results.Ok(MiniBusEndpointCatalog.Load(json));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                or InvalidDataException or ArgumentException or NotSupportedException)
+            {
+                return Results.Problem("Endpoint catalog unavailable.", statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
+
         api.MapGet("/health", (HttpContext http, IConfiguration configuration, CancellationToken token) =>
             MiniBusHealth.ReadAsync(
                 async ct => http.RequestServices.GetService<SqlMiniBusToolingReader>() is { } sql
