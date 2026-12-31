@@ -12,4 +12,8 @@
         <PackageTags>minibus;tooling;operations;diagnostics;messaging</PackageTags>
     </PropertyGroup>
 
+    <ItemGroup>
+        <ProjectReference Include="../MiniBus.Core/MiniBus.Core.csproj" />
+    </ItemGroup>
+
 </Project>
