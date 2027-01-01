@@ -6,7 +6,7 @@ The goal is to hide repetitive messaging infrastructure concerns while keeping b
 
 **Before deploying**, read the [architecture review and comparison with NServiceBus and MassTransit](docs/architecture-review.md). Check [SQL identity constraints](src/MiniBus.Persistence.Sql/README.md#identity-constraints) before choosing endpoint names and message IDs. The backlog separates [architecture follow-ups](openspec/backlog.md#architecture-review-follow-ups) from [earlier reliability fixes](openspec/backlog.md#production-reliability). Review [permanent failures and retry limits](src/MiniBus.AzureFunctions/README.md#permanent-failures-and-retry-limits) and [sensitive data settings](src/MiniBus.AzureFunctions/README.md#sensitive-data) before upgrading.
 
-[Set up MiniBus on Windows with PowerShell](#windows-setup-in-powershell)
+[Set up MiniBus on Windows with PowerShell](#windows-setup-in-powershell) · [Message terminology](GLOSSARY.md#message-terminology)
 
 ## Try the interactive showcase
 

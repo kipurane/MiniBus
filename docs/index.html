@@ -573,6 +573,40 @@
 
     <section id="guide" aria-labelledby="guide-title">
       <h2 id="guide-title">Developer guide</h2>
+    <details id="terminology" class="card">
+      <summary><h3>Message terminology</h3></summary>
+      <h4>Who handles a message?</h4>
+      <div class="matrix-row"><strong>Producer</strong><span>Code that creates a message. For example, a checkout API sends a command to submit an order.</span></div>
+      <div class="matrix-row"><strong>Contract</strong><span>The message type and fields the sender and receiver agree on, such as a SubmitOrder command with an OrderId and a Total.</span></div>
+      <div class="matrix-row"><strong>Endpoint</strong><span>A named participant such as Billing. Several workers can share that name and the same SQL inbox.</span></div>
+      <div class="matrix-row"><strong>Worker</strong><span>A running instance of the application that processes incoming messages or sends pending outbox messages.</span></div>
+      <div class="matrix-row"><strong>Handler</strong><span>The code that runs for a message, such as the method that creates an invoice when an order arrives.</span></div>
+      <div class="matrix-row"><strong>Saga</strong><span>A workflow that remembers progress across messages. An invoice saga might wait for payment or a timeout.</span></div>
+      <h4>Which ID should I use?</h4>
+      <div class="matrix-row"><strong>Business ID (main ID)</strong><span>Identifies the business record. Use order-781 to find the order across checkout, billing and later refunds. Your application chooses this key.</span></div>
+      <div class="matrix-row"><strong>Correlation ID</strong><span>Groups messages from one conversation. Search the timeline for checkout-42 to follow the order submission and the resulting invoice. A later refund can have a different correlation ID.</span></div>
+      <div class="matrix-row"><strong>Message ID</strong><span>Identifies one logical message. Look up submit-781 in Billing’s inbox to check the order submission. The resulting invoice message has its own ID, invoice-001.</span></div>
+      <div class="matrix-row"><strong>Saga correlation ID</strong><span>The key a saga uses to find its saved state. It can be order-781 even when the message correlation ID is checkout-42.</span></div>
+      <h4>How messages move and survive restarts</h4>
+      <div class="matrix-row"><strong>Broker</strong><span>The service that holds and delivers messages. Here, Azure Service Bus keeps messages available while a receiver is offline.</span></div>
+      <div class="matrix-row"><strong>Transport layer</strong><span>The MiniBus code that talks to the broker. It maps headers, sends messages and schedules delivery.</span></div>
+      <div class="matrix-row"><strong>Persistence layer</strong><span>The code that saves and loads durable state, such as inbox records, outgoing messages and saga progress in SQL.</span></div>
+      <div class="matrix-row"><strong>Claim-check</strong><span>A reference to a payload stored separately, for example in Blob Storage. The receiver needs access to the blob to read the message body.</span></div>
+      <div class="matrix-row"><strong>Settlement</strong><span>The receiver tells the broker what to do with a delivery. Completing removes it, abandoning allows redelivery and dead-lettering sets it aside.</span></div>
+      <div class="matrix-row"><strong>At-least-once delivery</strong><span>The same message can arrive more than once, for example if a worker saves an invoice but crashes before completing the delivery.</span></div>
+      <div class="matrix-row"><strong>Idempotency</strong><span>Repeating an operation has the same business effect as doing it once. For example, a payment provider can use a stable payment key to prevent a second charge.</span></div>
+      <h4>Processing and dispatch status</h4>
+      <div class="matrix-row"><strong>SQL inbox</strong><span>Records which incoming messages an endpoint has processed. While the record remains, MiniBus skips the handler if the same message ID arrives again.</span></div>
+      <div class="matrix-row"><strong>SQL outbox</strong><span>Stores outgoing messages so a background worker (the dispatcher) can send them even if the application restarts.</span></div>
+      <div class="matrix-row"><strong>Active backlog</strong><span>Counts outbox operations still waiting for dispatch or in progress. A falling count can mean successful sends or new quarantines.</span></div>
+      <div class="matrix-row"><strong>Claim age</strong><span>Time since a dispatcher reserved an outbox row for sending. A day-old message can have a claim age of only seconds.</span></div>
+      <div class="matrix-row"><strong>Expired claim</strong><span>The reservation has timed out. Another dispatcher can try the send even if the first one reached the broker. If this happens often, check worker health and send times.</span></div>
+      <div class="matrix-row"><strong>Retry scheduled</strong><span>A send failed. The dispatcher can try again automatically at or after the listed time.</span></div>
+      <div class="matrix-row"><strong>Quarantined</strong><span>A send failed at or beyond the attempt limit (10 by default). The row stays in SQL and automatic retries stop. Fix the cause and check whether an earlier send took effect before <a href="https://github.com/kipurane/MiniBus/blob/main/docs/recover-outbox.md">requeueing the operation</a>.</span></div>
+      <div class="matrix-row"><strong>Dispatched</strong><span>The dispatcher recorded a successful send. Check the receiving endpoint’s inbox to see whether it processed the message.</span></div>
+      <div class="matrix-row"><strong>Dead-lettered</strong><span>Azure Service Bus moved the message to a dead-letter queue (DLQ). Normal delivery stops. Check the reason and fix the cause before resubmitting.</span></div>
+    </details>
+
     <details id="mental-model" class="card">
       <summary><h3>Why use MiniBus with Azure Service Bus?</h3></summary>
       <p>
@@ -1555,6 +1589,7 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
       </figure>
 
       <h3>Check endpoint health</h3>
+      <p>See <a href="#terminology">message terminology</a> for what each status means and when to intervene.</p>
       <p>Open <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#operational-health">Health</a>
         and choose <strong>Refresh</strong>. Check the observation time for each source before comparing SQL dispatch,
         Service Bus queues and processing failures. An unavailable count means the value is unknown.
