@@ -243,7 +243,10 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
         var outboxLiteral = EscapeSqlStringLiteral(outboxIdentifier);
         var sagaLiteral = EscapeSqlStringLiteral(sagaIdentifier);
 
+        var keysIdentifier = $"{schemaIdentifier}.[ProducerKeys]";
         return script
+            .Replace("N'MiniBus.ProducerKeys'", $"N'{EscapeSqlStringLiteral(keysIdentifier)}'", StringComparison.Ordinal)
+            .Replace("MiniBus.ProducerKeys", keysIdentifier, StringComparison.Ordinal)
             .Replace("CREATE SCHEMA MiniBus", $"CREATE SCHEMA {schemaIdentifier}", StringComparison.Ordinal)
             .Replace("N'MiniBus.Inbox'", $"N'{inboxLiteral}'", StringComparison.Ordinal)
             .Replace("N'MiniBus.Outbox'", $"N'{outboxLiteral}'", StringComparison.Ordinal)
@@ -264,6 +267,7 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
         var dropSchemaStatement = EscapeSqlStringLiteral($"DROP SCHEMA {schemaIdentifier}");
 
         await ExecuteNonQueryAsync($"""
+            DROP TABLE IF EXISTS {schemaIdentifier}.[ProducerKeys];
             IF OBJECT_ID(N'{outboxLiteral}', N'U') IS NOT NULL
                 DROP TABLE {schemaIdentifier}.[Outbox];
 
