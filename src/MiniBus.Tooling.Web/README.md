@@ -12,6 +12,28 @@ Set `MiniBus__Tooling__CatalogFile` to an absolute path to an [exported catalog]
 
 Open **Catalog** locally or append `#catalog` to the dashboard URL. **By context** groups endpoints across environments and puts endpoints without a context under **Ungrouped (no context)**. **Flat list** shows the same snapshot in environment and endpoint order. Both show [business metadata](../MiniBus.Tooling.Core/README.md#add-business-context) when supplied. Reload after replacing the file. Replica counts come from declarations and do not measure running workers.
 
+Search by a literal substring of an endpoint or owner name, ignoring case. While activity loads, **No observation** includes pending rows. The filter stays selected when the snapshot arrives and keeps only endpoints without a matching sample. Combine **Context**, **Tag** and **Health** to narrow the results. **Clear filters** restores every declaration in the current layout.
+
+### Directory activity
+
+Optionally set `MiniBus__Tooling__ActivityFile` to an absolute path to a trusted JSON snapshot from your monitoring system. Replace it atomically and reload the catalog. The local-only GET `/api/tooling/catalog/activity` returns 404 when unset and 503 for invalid or unreadable files. Either way the directory remains usable.
+
+```json
+{
+  "startUtc": "2026-01-02T03:00:00Z",
+  "endUtc": "2026-01-02T03:05:00Z",
+  "endpoints": [
+    { "environment": "dev", "endpoint": "Billing", "attempts": 28, "failures": 1, "isTruncated": false },
+    { "environment": "dev", "endpoint": "Inventory", "attempts": 0, "failures": 0, "isTruncated": false }
+  ]
+}
+```
+
+Supply one completed UTC interval with both timestamps ending in `Z` and at most one row per exact environment and endpoint. Aggregate processing attempts across replicas, counting each retry attempt separately. Failures are a subset of attempts. Mark partial coverage with `isTruncated`. Omit unobserved endpoints. The separate Health view's processing export lacks environment and attempt totals.
+
+**Failures** means at least one failure was observed, even in a truncated sample. Otherwise a truncated sample is **Incomplete**. Complete samples show **Inactive** for zero attempts and **No failures** for positive attempts without failures. **No observation** means no matching evidence. Check the displayed interval before drawing conclusions. These counts establish neither current availability nor business effects.
+
+
 ## Search and page through records
 
 Choose a list and apply filters before saving, copying a link or exporting. Times are inclusive UTC bounds on inbox processing, outbox creation or saga update. Endpoint matching is exact. Message ID matches either incoming or outgoing outbox IDs. Message type applies to the stored outbox type. Use the timeline selector for a local message or correlation lookup. Truncated timelines show only the most recent fragments.

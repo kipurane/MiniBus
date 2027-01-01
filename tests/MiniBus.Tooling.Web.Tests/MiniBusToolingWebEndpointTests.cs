@@ -11,6 +11,99 @@ namespace MiniBus.Tooling.Web.Tests;
 
 public sealed class MiniBusToolingWebEndpointTests
 {
+    [Theory]
+    [InlineData("ΟΣΑ+1/dev.test_a-b", true)]
+    [InlineData("dev team", false)]
+    [InlineData("dev=", false)]
+    [InlineData("x", true, 256)]
+    [InlineData("x", false, 257)]
+    public async Task CatalogActivity_MatchesCatalogIdentifierRules(string value, bool valid, int length = 0)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration["MiniBus:Tooling:AllowLocalAccess"] = "true";
+        builder.Services.AddMiniBusToolingWeb(builder.Configuration);
+        await using var app = builder.Build();
+        app.MapMiniBusToolingWebApi();
+        var path = Path.GetTempFileName();
+        try
+        {
+            app.Configuration["MiniBus:Tooling:ActivityFile"] = path;
+            var name = value.PadRight(length, 'x');
+            foreach (var (environment, endpoint) in new[] { (name, "Billing"), ("dev", name) })
+            {
+                var catalog = $$"""
+                    {"version":1,"replicas":[{"environment":"{{environment}}","endpoint":"{{endpoint}}","persistence":"Disabled",
+                     "dispatcher":null,"inputs":[],"handlers":[],"routes":[]}]}
+                    """;
+                if (valid)
+                    Assert.Single(MiniBusEndpointCatalog.Load(catalog));
+                else
+                    Assert.Throws<InvalidDataException>(() => MiniBusEndpointCatalog.Load(catalog));
+
+                await File.WriteAllTextAsync(path, $$"""
+                    {"startUtc":"2026-01-01T10:00:00Z","endUtc":"2026-01-01T11:00:00Z",
+                     "endpoints":[{"environment":"{{environment}}","endpoint":"{{endpoint}}","attempts":0,"failures":0,"isTruncated":false}]}
+                    """);
+                var result = await LocalToolingRequest.GetAsync(app, "", path: "/api/tooling/catalog/activity");
+                Assert.Equal(valid ? 200 : 503, result.Status);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task CatalogActivity_RequiresCompleteWindowAndUniqueScopedCounts()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration["MiniBus:Tooling:AllowLocalAccess"] = "true";
+        builder.Services.AddMiniBusToolingWeb(builder.Configuration);
+        await using var app = builder.Build();
+        app.MapMiniBusToolingWebApi();
+        const string key = "MiniBus:Tooling:ActivityFile";
+        Task<(int Status, string Body)> Read() => LocalToolingRequest.GetAsync(app, "", path: "/api/tooling/catalog/activity");
+        app.Configuration[key] = "";
+        Assert.Equal(404, (await Read()).Status);
+        var path = Path.GetTempFileName();
+        try
+        {
+            app.Configuration[key] = path;
+            const string sample = """
+                {"environment":"dev","endpoint":"Billing","attempts":2,"failures":1,"isTruncated":false}
+                """;
+            var json = $$"""
+                {"startUtc":"2026-01-01T10:00:00Z","endUtc":"2026-01-01T11:00:00Z",
+                 "endpoints":[{{sample}},{{sample.Replace("dev", "prod")}}]}
+                """;
+            await File.WriteAllTextAsync(path, json);
+            var result = await Read();
+            Assert.Equal(200, result.Status);
+            var rows = JsonSerializer.Deserialize<JsonElement>(result.Body).GetProperty("endpoints");
+            Assert.Equal(2, rows.GetArrayLength());
+            Assert.Equal(1, rows[0].GetProperty("failures").GetInt32());
+            Assert.False(rows[1].GetProperty("isTruncated").GetBoolean());
+
+            foreach (var invalid in new[] { "private", json.Replace("prod", "dev"), json.Replace("11:00", "09:00"),
+                json.Replace("00Z", "00"), json.Replace("dev", "secret=value"),
+                json.Replace("2026", "9999"), json.Replace("attempts", "missing"), json.Replace("isTruncated", "missing"),
+                json.Replace(":2,", ":0,"), json.Replace(":1,", ":-1,") })
+            {
+                await File.WriteAllTextAsync(path, invalid);
+                var error = await Read();
+                Assert.Equal(503, error.Status);
+                Assert.DoesNotContain("private", error.Body);
+                Assert.DoesNotContain(path, error.Body);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+        Assert.Equal(503, (await Read()).Status);
+    }
+
     [Fact]
     public async Task Catalog_ReadsLocalDeclarationsAndHandlesUnavailableFiles()
     {
@@ -79,7 +172,7 @@ public sealed class MiniBusToolingWebEndpointTests
         app.MapMiniBusToolingWebApi();
         var routes = ((IEndpointRouteBuilder)app).DataSources
             .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>().ToArray();
-        Assert.Equal(16, routes.Length);
+        Assert.Equal(17, routes.Length);
 
         foreach (var route in routes)
         {

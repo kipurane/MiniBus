@@ -1576,11 +1576,15 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         and <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#local-endpoint-catalog">configure local Tooling Web</a>.
         Open <strong>Catalog</strong> in the sidebar. Both layouts show the endpoint's environment and declared replica count,
         plus its owner, description and tags when supplied.</p>
+      <p>Search by endpoint or owner and combine context, tag and health filters. With an optional
+        <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#directory-activity">activity file</a>,
+        check attempts and failures for the displayed interval. Inactive means a complete measurement recorded zero attempts.
+        Endpoints without observations stay visible.</p>
       <p>Choose <strong>By context</strong> to see which endpoints support the same business area.
         Endpoints without a context appear under <strong>Ungrouped (no context)</strong>.</p>
       <figure>
         <a href="images/tooling-catalog-grouped.png">
-          <img src="images/tooling-catalog-grouped.png" width="1140" height="770" loading="lazy"
+          <img src="images/tooling-catalog-grouped.png" width="1140" height="790" loading="lazy"
             alt="Catalog grouped by business context. Inventory is in Fulfillment, Billing and Checkout are in Sales, and Notifications has no context.">
         </a>
         <figcaption>Billing and Checkout share the Sales context. Notifications appears in the ungrouped section.</figcaption>

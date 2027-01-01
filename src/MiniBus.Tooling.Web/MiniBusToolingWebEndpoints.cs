@@ -39,6 +39,7 @@ public static class MiniBusToolingWebEndpoints
 
         // No SharedRead metadata until authorization covers every endpoint and edge.
         api.MapGet("/quarantine-risk", QuarantineRisk.ReadAsync);
+        api.MapGet("/catalog/activity", CatalogActivity.ReadAsync);
         api.MapGet("/catalog", async (IConfiguration configuration, CancellationToken token) =>
         {
             var path = configuration["MiniBus:Tooling:CatalogFile"];

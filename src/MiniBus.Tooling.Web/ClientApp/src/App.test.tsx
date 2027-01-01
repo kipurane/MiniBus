@@ -380,11 +380,11 @@ it("groups declared endpoints and switches to the same flat snapshot", async () 
   expect(screen.queryByRole("heading", { name: "Sales" })).toBeNull();
   expect(screen.getAllByRole("listitem")).toHaveLength(3);
   expect(screen.getAllByText("Billing")).toHaveLength(2);
-  expect(screen.getAllByText("Sales")).toHaveLength(2);
-  expect(screen.getByText("Ungrouped (no context)")).toBeTruthy();
+  expect(within(screen.getByRole("list")).getAllByText("Sales")).toHaveLength(2);
+  expect(within(screen.getByRole("list")).getByText("Ungrouped (no context)")).toBeTruthy();
   click("By context");
   expect(screen.getByRole("heading", { name: "Sales" })).toBeTruthy();
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledTimes(3);
 });
 
 it("distinguishes an empty catalog from a failed read", async () => {
@@ -406,8 +406,8 @@ it("distinguishes a context named Ungrouped from a missing context", async () =>
   expect(screen.getByRole("heading", { name: "Ungrouped" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Ungrouped (no context)" })).toBeTruthy();
   click("Flat list");
-  expect(screen.getByText("Ungrouped")).toBeTruthy();
-  expect(screen.getByText("Ungrouped (no context)")).toBeTruthy();
+  expect(within(screen.getByRole("list")).getByText("Ungrouped")).toBeTruthy();
+  expect(within(screen.getByRole("list")).getByText("Ungrouped (no context)")).toBeTruthy();
 });
 
 it("separates duplicate evidence and drops stale quarantine previews", async () => {
@@ -438,4 +438,121 @@ it("separates duplicate evidence and drops stale quarantine previews", async () 
   click("out-one");
   await respond(5, {}, 404);
   expect(screen.getByText(/still quarantined/)).toBeTruthy();
+});
+
+it("filters the same directory across layouts and scopes activity to exact pairs", async () => {
+  click("catalog");
+  const metadata = { context: "Sales", owner: "Payments", tags: ["critical", "orders"] };
+  const entry = { environment: "dev", endpoint: "Billing", replicaCount: 1, metadata };
+  await respond(1, [entry, { ...entry, environment: "prod" }, { ...entry, endpoint: "billing" },
+    { ...entry, endpoint: "Inventory", metadata: undefined }, { ...entry, endpoint: "Shipping" },
+    { ...entry, endpoint: "Ledger", metadata: { ...metadata, context: "Finance" } },
+    { ...entry, endpoint: "Refunds", metadata: { ...metadata, tags: ["critical"] } }]);
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/catalog/activity", { signal: expect.any(AbortSignal) });
+  expect(screen.getAllByRole("listitem")).toHaveLength(7);
+  const sample = { environment: "dev", endpoint: "Billing", attempts: 4, failures: 1, isTruncated: false };
+  await respond(2, { startUtc: "2026-02-01T04:00:00Z", endUtc: "2026-02-01T05:00:00Z", endpoints: [
+    sample, { ...sample, environment: "prod", attempts: 0, failures: 0 },
+    { ...sample, endpoint: "Inventory", attempts: 0, failures: 0, isTruncated: true },
+    { ...sample, endpoint: "Shipping", failures: 0 }, { ...sample, endpoint: "Other" }
+  ] });
+  expect(screen.getByText(/Activity file.*04:00.*05:00/)).toBeTruthy();
+  const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const result = () => screen.getByRole("listitem").textContent;
+  change("Endpoint or owner", " PAYm ");
+  expect(screen.getAllByRole("listitem")).toHaveLength(6);
+  change("Context", "Sales");
+  expect(screen.getAllByRole("listitem")).toHaveLength(5);
+  expect(screen.queryByText("Ledger")).toBeNull();
+  change("Tag", "orders");
+  expect(screen.getAllByRole("listitem")).toHaveLength(4);
+  expect(screen.queryByText("Refunds")).toBeNull();
+  change("Health", "Failures");
+  expect(result()).toContain("4 attempts · 1 failed");
+  click("Flat list");
+  for (const [label, value] of [["Endpoint or owner", " PAYm "], ["Context", "Sales"], ["Tag", "orders"], ["Health", "Failures"]]) {
+    expect(screen.getByLabelText(label)).toHaveProperty("value", value);
+  }
+  expect(result()).toContain("dev");
+  change("Health", "Inactive");
+  expect(result()).toContain("prod");
+  expect(result()).toContain("0 attempts");
+  change("Health", "No observation");
+  expect(result()).toContain("billing");
+  expect(result()).not.toContain("attempts");
+  change("Health", "No failures");
+  expect(result()).toContain("Shipping");
+  change("Endpoint or owner", "bill");
+  expect(screen.getByText("No endpoints match these filters.")).toBeTruthy();
+  click("Clear filters");
+  expect(screen.getAllByRole("listitem")).toHaveLength(7);
+  change("Context", "Ungrouped (no context)");
+  expect(result()).toContain("Incomplete");
+  expect(result()).toContain("Truncated");
+  change("Tag", "critical");
+  expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  click("Clear filters");
+  change("Endpoint or owner", "ILL");
+  expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it.each([404, 503])("keeps declarations searchable when activity returns %i", async status => {
+  click("catalog");
+  await respond(1, [{ environment: "dev", endpoint: "Billing", replicaCount: 1 }]);
+  await respond(2, { detail: "private" }, status);
+  expect(screen.getByText("Activity unavailable")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Endpoint or owner"), { target: { value: "unknown" } });
+  expect(screen.queryByRole("listitem")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Endpoint or owner"), { target: { value: "bill" } });
+  expect(screen.getByRole("listitem").textContent).toContain("No observation");
+  expect(screen.queryByText(/private|Inactive/)).toBeNull();
+});
+
+it("matches literal Unicode substrings in owner and endpoint names", async () => {
+  click("catalog");
+  await respond(1, [
+    { environment: "dev", endpoint: "Orders", replicaCount: 1, metadata: { owner: "ΑΠΟΣΤΟΛΕΣ" } },
+    { environment: "dev", endpoint: "ΟΣΑ+1", replicaCount: 1 }
+  ]);
+  const search = (value: string) => fireEvent.change(screen.getByLabelText("Endpoint or owner"), { target: { value } });
+  search("ΑΠΟΣ");
+  expect(screen.getByRole("listitem").textContent).toContain("Orders");
+  search("ος");
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  search("α+1");
+  expect(screen.getByRole("listitem").textContent).toContain("ΟΣΑ+1");
+  search(".*");
+  expect(screen.queryByRole("listitem")).toBeNull();
+});
+
+it("keeps search and the unknown filter usable as pending activity arrives", async () => {
+  click("catalog");
+  await respond(1, ["Billing", "Orders"].map(endpoint => ({ environment: "dev", endpoint, replicaCount: 1 })));
+  expect(screen.getAllByText("Pending")).toHaveLength(2);
+  expect(screen.queryByText("Inactive")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Endpoint or owner"), { target: { value: "bill" } });
+  expect(screen.getByRole("listitem").textContent).toContain("Billing");
+  const health = screen.getByLabelText("Health");
+  expect(within(health).getByRole("option", { name: "No observation" })).toBeTruthy();
+  fireEvent.change(health, { target: { value: "No observation" } });
+  expect(screen.getByRole("listitem").textContent).toContain("Pending");
+  await respond(2, { startUtc: "2026-02-01T04:00:00Z", endUtc: "2026-02-01T05:00:00Z",
+    endpoints: ["Billing", "Orders"].map(endpoint => ({ environment: "dev", endpoint, attempts: 0, failures: 0, isTruncated: false })) });
+  expect(health).toHaveProperty("value", "No observation");
+  expect(screen.getByText("No endpoints match these filters.")).toBeTruthy();
+  click("Clear filters");
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+});
+
+it("shows precise UTC bounds and retains failed truncated samples under Failures", async () => {
+  click("catalog");
+  await respond(1, [{ environment: "dev", endpoint: "Billing", replicaCount: 1 }]);
+  await respond(2, { startUtc: "2026-02-01T04:00:00.0010001Z", endUtc: "2026-02-01T04:00:00.0019999Z",
+    endpoints: [{ environment: "dev", endpoint: "Billing", attempts: 3, failures: 2, isTruncated: true }] });
+  fireEvent.change(screen.getByLabelText("Health"), { target: { value: "Failures" } });
+  const result = within(screen.getByRole("listitem"));
+  expect(result.getByText("Failures")).toBeTruthy();
+  expect(result.getByText("3 attempts · 2 failed · Truncated")).toBeTruthy();
+  expect(screen.getByText(/2026-02-01T04:00:00\.0010001Z to 2026-02-01T04:00:00\.0019999Z/)).toBeTruthy();
 });
