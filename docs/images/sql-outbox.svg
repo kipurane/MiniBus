@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 288" font-family="system-ui, sans-serif" font-size="17" text-anchor="middle" fill="#e8edf7">
+  <title>An order and its billing command commit together before dispatch</title>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path fill="#7dd3fc" d="M0 0 6 3 0 6Z"/></marker>
+  </defs>
+  <rect width="460" height="288" rx="16" fill="#101931"/>
+  <rect x="20" y="18" width="420" height="110" rx="12" fill="#132f35" stroke="#65c7ad"/>
+  <text x="230" y="48" font-weight="650" fill="#a7f3d0">One SQL transaction</text>
+  <rect x="36" y="64" width="156" height="46" rx="7" fill="#21504d"/>
+  <rect x="220" y="64" width="204" height="46" rx="7" fill="#21504d"/>
+  <text x="114" y="93">Order #781</text><text x="206" y="93">+</text><text x="322" y="93">CreateInvoice in outbox</text>
+  <path d="M322 128V152H111V204" fill="none" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="275" y="185" fill="#7dd3fc">Read after commit</text>
+  <g fill="#203452" stroke="#426289">
+    <rect x="20" y="206" width="182" height="60" rx="10"/><rect x="258" y="206" width="182" height="60" rx="10"/>
+  </g>
+  <path d="M202 236H256" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="111" y="242">Dispatcher</text><text x="349" y="242">Service Bus</text>
+</svg>

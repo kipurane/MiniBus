@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 288" font-family="system-ui, sans-serif" font-size="17" text-anchor="middle" fill="#e8edf7">
+  <title>A payment saga decides whether to ship or release stock based on the saved payment state</title>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path fill="#7dd3fc" d="M0 0 6 3 0 6Z"/></marker>
+  </defs>
+  <rect width="460" height="288" rx="16" fill="#101931"/>
+  <rect x="96" y="22" width="268" height="74" rx="10" fill="#203452" stroke="#426289"/>
+  <text x="230" y="53" font-weight="650">Awaiting payment</text>
+  <text x="230" y="78" fill="#7dd3fc" font-size="15">Invoice #781 · saved in SQL</text>
+  <g fill="none" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M230 96V120H114V149"/><path d="M230 120H346V149"/>
+    <path d="M114 180V207"/><path d="M346 180V207"/>
+  </g>
+  <text x="114" y="171">Paid on time</text>
+  <text x="346" y="171">Overdue and unpaid</text>
+  <rect x="18" y="209" width="192" height="56" rx="10" fill="#163a3c" stroke="#65c7ad"/>
+  <rect x="250" y="209" width="192" height="56" rx="10" fill="#3c332c" stroke="#d4ae62"/>
+  <text x="114" y="243" fill="#a7f3d0">Prepare shipment</text>
+  <text x="346" y="243" fill="#fde68a">Release stock</text>
+</svg>

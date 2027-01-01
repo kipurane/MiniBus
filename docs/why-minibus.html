@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Why MiniBus? Synchronous checkout vs. durable messaging</title>
+  <meta name="description" content="Follow an order through an inventory outage. Compare synchronous calls with MiniBus, Azure Service Bus and SQL, from checkout to recovery." />
+  <link rel="stylesheet" href="site.css" />
+  <style>
+    .shell { max-width: 1080px; }
+    .brand { color: inherit; }
+    .intro { padding: clamp(32px, 5vw, 64px) 0; }
+    .lead { max-width: 68ch; }
+    .pair, .example { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
+    .example { align-items: center; grid-template-columns: minmax(0, 1fr) 44%; }
+    section, footer { padding: 38px 0; border-top: 1px solid var(--line); }
+    section:first-of-type { padding-top: 0; border: 0; }
+    h2 { line-height: 1.18; }
+    h3 { margin-top: 0; }
+    p strong, li strong { color: var(--text); }
+    p:last-child { margin-bottom: 0; }
+    ol { color: var(--muted); padding-left: 1.4em; }
+    li { padding-left: .4em; margin: 10px 0; }
+    li::marker { color: var(--accent-2); font-weight: 700; }
+    figure { margin: 0; }
+    img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+    figcaption { margin-top: 14px; color: var(--muted); }
+    .comparison { --baseline: "Synchronous checkout"; }
+    @media (max-width: 840px) {
+      .pair, .example { grid-template-columns: 1fr; gap: 24px; }
+      figure { width: min(100%, 540px); margin: auto; }
+      section { padding: 28px 0; }
+      .actions { gap: 12px 20px; }
+    }
+    @media print {
+      figure, .example { break-inside: avoid; }
+      figcaption, li, p strong, li strong { color: #111; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="masthead">
+      <a class="brand" href="index.html">MiniBus <small>.NET preview</small></a>
+      <a href="index.html">← MiniBus home</a>
+    </header>
+    <div class="intro">
+      <h1>One order, <span>two architectures</span></h1>
+      <p class="lead">Billing saves the invoice. Then Inventory goes offline. With MiniBus, the store can keep the order, show the customer what’s pending and retry just the reservation.</p>
+      <nav class="actions" aria-label="On this page">
+        <a href="#comparison">Compare the approaches ↓</a>
+        <a href="#recovery">Recover an order ↓</a>
+        <a href="#decision">When to use MiniBus ↓</a>
+      </nav>
+    </div>
+
+    <section class="pair" aria-label="Checkout during an Inventory outage">
+      <figure>
+        <h2>Synchronous checkout</h2>
+        <img src="images/synchronous-checkout.svg" width="480" height="338" alt="The customer waits while checkout calls Billing and then Inventory. The stock request times out after Billing has saved an invoice." />
+        <figcaption>One request runs all the steps in sequence. If Billing commits separately, checkout can report failure even though an invoice exists. A second submission could create a second invoice.</figcaption>
+      </figure>
+      <figure>
+        <h2>Checkout with MiniBus</h2>
+        <img src="images/queued-checkout.svg" width="480" height="338" alt="Checkout saves the order and billing command together, then acknowledges the order. Billing requests a reservation through Service Bus while Inventory is offline." />
+        <figcaption>Checkout can tell the customer “Order received” as soon as SQL commits. Billing can finish and queue a reservation. The customer sees “Awaiting stock” until Inventory confirms it.</figcaption>
+      </figure>
+    </section>
+
+    <section id="comparison">
+      <h2>What changes for the business?</h2>
+      <p>These examples compare a single application using direct calls with independently running workers using Azure Service Bus and the MiniBus SQL inbox and outbox. You can also use durable messaging inside a modular monolith.</p>
+      <table class="comparison" aria-label="Synchronous checkout compared with MiniBus">
+        <thead><tr><th scope="col">Concern</th><th scope="col">Synchronous checkout</th><th scope="col">With MiniBus</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Customer response</th><td>The customer waits for every required step and can get a final answer immediately.</td><td>Checkout can acknowledge the order early. The customer needs a way to check progress.</td></tr>
+          <tr><th scope="row">Availability</th><td>A slow dependency can tie up the whole request.</td><td>Independent consumers keep working while messages wait for an offline receiver.</td></tr>
+          <tr><th scope="row">Consistency</th><td>One database transaction can commit or roll back all local changes.</td><td>Each endpoint commits locally. Business records can disagree temporarily as messages travel.</td></tr>
+          <tr><th scope="row">Crash recovery</th><td>The application must record which steps remain or reconstruct them later.</td><td>A dispatcher resumes pending sends. A durable saga remembers workflow progress.</td></tr>
+          <tr><th scope="row">Traffic peaks</th><td>The request path needs enough capacity to handle the peak or reject excess work.</td><td>Queues absorb short bursts. Workers can scale separately as the backlog grows.</td></tr>
+          <tr><th scope="row">New features</th><td>A new step often changes the checkout code and its deployment.</td><td>A new subscriber can use an existing event and deploy independently if the contract fits.</td></tr>
+          <tr><th scope="row">Operations</th><td>One call stack is easier to debug. Partial failures may need custom repair scripts.</td><td>Operators can trace and recover individual messages. They also need to monitor queues, dispatchers and retries.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="example" id="durability">
+      <div>
+        <h2>What survives a crash?</h2>
+        <p>Suppose checkout saves order #781 and crashes before asking Billing to create an invoice. Without a record of that request, a restart alone cannot tell Billing what to do.</p>
+        <p>With the <strong>SQL outbox</strong>, checkout saves the order and the command in the same transaction. Both commit or both roll back. After a crash, a dispatcher can send any pending command.</p>
+        <p>If the broker accepted the command just before the dispatcher crashed, it could arrive twice. The <strong>SQL inbox</strong> lets Billing skip a completed message ID while it retains the record. Enlist invoice writes in that same receiving transaction.</p>
+        <p><a href="index.html#operations">See how to configure SQL persistence →</a></p>
+      </div>
+      <figure>
+        <img src="images/sql-outbox.svg" width="460" height="288" loading="lazy" alt="A single SQL transaction saves order 781 and a CreateInvoice outbox entry. A dispatcher reads the committed entry and sends it to Service Bus." />
+        <figcaption>Checkout can acknowledge the SQL commit before the broker is available. Dispatch and processing happen separately.</figcaption>
+      </figure>
+    </section>
+
+    <section id="recovery">
+      <h2>Recover the reservation without repeating Billing</h2>
+      <div class="pair">
+        <div>
+          <p>When Inventory is offline, its queue holds the pending command within the configured retention period. Once a worker comes back, it can pick up the command.</p>
+          <p>A running worker that keeps failing needs a different recovery path. In the <a href="index.html#showcase">interactive showcase</a>, Inventory fails on the first attempt and three immediate retries. Service Bus sets that command aside in the dead-letter queue. Restarting Inventory alone leaves it there.</p>
+        </div>
+        <div>
+          <h3>How an operator resolves the failure</h3>
+          <ol>
+            <li><strong>Find the order.</strong> Follow its correlation ID in the <a href="index.html#tooling-timeline">read-only timeline</a>. Check the invoice, the outgoing request and the missing reservation.</li>
+            <li><strong>Fix the cause.</strong> Restore Inventory and check whether an earlier attempt already reserved the stock.</li>
+            <li><strong>Recover one command.</strong> Use the authorized recovery action in the showcase. Verify one reservation and one invoice after processing.</li>
+          </ol>
+        </div>
+      </div>
+      <p><strong>Retries have limits.</strong> A second checkout submission may have a new message ID. Use a stable business key to guard against duplicate orders. For external effects such as payments, reuse a provider-supported idempotency key and <a href="index.html#idempotency">reconcile uncertain outcomes</a> before retrying.</p>
+    </section>
+
+    <section class="example" id="scaling">
+      <div>
+        <h2>Can checkout handle a sale?</h2>
+        <p>Imagine 1,000 orders arriving every second for one minute. Workers finish 100 per second. If checkout and the queue can accept the peak, <strong>54,000 orders</strong> will be waiting after that minute.</p>
+        <p>When arrivals fall back to 20 per second, the workers clear 80 pending orders per second. It takes <strong>11 minutes and 15 seconds</strong> to catch up. Customers can place orders during the sale, but fulfillment takes longer.</p>
+        <p>If PDF generation is the slow step, add PDF workers independently of Billing. Watch the age of pending work and the capacity of shared databases. A queue buys time during bursts. Sustained overload still needs more capacity or limits on new work.</p>
+        <p><a href="index.html#scaling">Plan worker and database capacity →</a></p>
+      </div>
+      <figure>
+        <img src="images/order-backlog.svg" width="460" height="288" loading="lazy" alt="The backlog rises from zero to 54,000 in one minute, then falls to zero 12 minutes and 15 seconds after the sale starts." />
+        <figcaption>Illustrative rates assuming constant processing capacity. See the <a href="index.html#performance">measured MiniBus results</a> for a separate local benchmark.</figcaption>
+      </figure>
+    </section>
+
+    <section class="example" id="events">
+      <div>
+        <h2>Add loyalty points without changing checkout</h2>
+        <p>With direct calls, checkout might have to call a loyalty service, wait for a result and handle its failures. Now a loyalty outage can delay an order.</p>
+        <p>Suppose checkout already publishes an <strong>OrderPlaced</strong> event with an order ID, customer ID and eligible total. A new loyalty subscriber can use its own subscription, award points once per order and catch up after an outage. Existing subscribers continue at their own pace.</p>
+        <p>Teams can release the new feature independently. They still need to agree on what the event means and keep it compatible with older consumers.</p>
+      </div>
+      <figure>
+        <img src="images/order-subscribers.svg" width="460" height="288" loading="lazy" alt="A Service Bus topic delivers a copy of OrderPlaced to each subscription for Notifications, Analytics and the new Loyalty consumer." />
+        <figcaption>Publish an event when several subscribers may care about a fact. Send a command when one endpoint owns the task.</figcaption>
+      </figure>
+    </section>
+
+    <section class="example" id="workflow">
+      <div>
+        <h2>Wait seven days for payment</h2>
+        <p>Once stock is reserved, a store might hold it for a week. A <strong>saga</strong> remembers the invoice, reservation and payment status in SQL across messages and worker restarts. A scheduled message tells the saga when to check the deadline.</p>
+        <p>If payment arrived on time, the store can prepare the shipment. If the invoice is still unpaid at the deadline, it can release the stock. The timeout handler checks the saved state before acting.</p>
+        <p>The application owns decisions such as how to handle a late payment or refund a charge when stock runs out. MiniBus supplies the messaging and persistence to carry those decisions across steps.</p>
+        <p><a href="index.html#sagas">Explore the invoice saga and timeout code →</a></p>
+      </div>
+      <figure>
+        <img src="images/payment-saga.svg" width="460" height="288" loading="lazy" alt="A saga loads the saved invoice state. Timely payment leads to shipment and an unpaid deadline leads to stock release." />
+        <figcaption>An example store policy. Each message resumes the workflow without keeping a request open for a week.</figcaption>
+      </figure>
+    </section>
+
+    <section id="framework">
+      <h2>What does MiniBus add to Service Bus?</h2>
+      <p>Azure Service Bus stores and delivers messages. MiniBus gives .NET teams a common way to route those messages, invoke typed handlers, schedule retries and coordinate SQL writes with outgoing work. The CLI and web UI help operators inspect inbox records, pending sends and saga state.</p>
+      <p>Business handlers stay independent of Azure Functions triggers. Developers can <a href="index.html#handlers">test handlers without Azure</a> and use integration tests for broker delivery and transaction boundaries. The application team still owns the queues, subscriptions, schema deployment and dispatcher capacity.</p>
+      <p><a href="index.html#comparison">Compare the Service Bus SDK and MiniBus feature by feature →</a></p>
+    </section>
+
+    <section id="decision">
+      <h2>When is messaging worth the extra work?</h2>
+      <div class="pair">
+        <div>
+          <h3>Keep the request synchronous</h3>
+          <p>For a small internal application, a single transaction may cover every business rule. If checkout must guarantee stock before accepting an order, keep that decision in the request. Direct calls are simpler to run and debug.</p>
+        </div>
+        <div>
+          <h3>Use MiniBus for work that can finish later</h3>
+          <p>Consider it for orders, invoicing, document generation or integrations where losing a step is costly. The benefits grow when dependencies fail independently, demand is uneven or a workflow spans days.</p>
+        </div>
+      </div>
+      <p><strong>Start with one boundary.</strong> You could reserve stock synchronously and save a receipt command in the same transaction. A mail outage can then delay the receipt while checkout stays available. Before expanding, decide who monitors failures, how long customers can wait and which actions are safe to repeat.</p>
+    </section>
+    <footer class="actions">
+      <a class="primary" href="index.html#showcase">Try the outage and recovery</a>
+      <a href="index.html#guide">Developer guide</a>
+      <a href="https://github.com/kipurane/MiniBus/blob/main/docs/architecture-review.md">Production readiness review ↗</a>
+    </footer>
+  </main>
+</body>
+</html>

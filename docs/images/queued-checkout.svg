@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 338" font-family="system-ui, sans-serif" font-size="16" text-anchor="middle" fill="#e8edf7">
+  <title>Checkout acknowledges a saved order while Inventory is offline</title>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path fill="#7dd3fc" d="M0 0 6 3 0 6Z"/></marker>
+  </defs>
+  <rect width="480" height="338" rx="16" fill="#101931"/>
+  <path d="M64 53V301M181 53V301M298 53V301M415 53V301" stroke="#455374" stroke-dasharray="4 5"/>
+  <g fill="#203452" stroke="#426289">
+    <rect x="11" y="16" width="106" height="38" rx="8"/>
+    <rect x="128" y="16" width="106" height="38" rx="8"/>
+    <rect x="245" y="16" width="106" height="38" rx="8"/>
+    <rect x="362" y="16" width="106" height="38" rx="8"/>
+  </g>
+  <g font-weight="650">
+    <text x="64" y="41">Customer</text><text x="181" y="41">Checkout</text>
+    <text x="298" y="41">Service Bus</text><text x="415" y="41">Billing</text>
+  </g>
+  <g stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M64 96H181"/><path d="M181 137H64" stroke-dasharray="5 3"/><path d="M181 178H298"/><path d="M298 219H415"/><path d="M415 260H298"/>
+  </g>
+  <text x="122" y="86">Order</text>
+  <rect x="191" y="91" width="259" height="36" rx="8" fill="#163a3c"/>
+  <text x="320" y="115" fill="#a7f3d0">SQL saves order + command</text>
+  <text x="122" y="127" fill="#a7f3d0">Accepted</text>
+  <text x="240" y="168">Dispatch</text>
+  <text x="357" y="209">Invoice</text>
+  <text x="357" y="250">Reserve</text>
+  <rect x="20" y="284" width="440" height="38" rx="8" fill="#163a3c"/>
+  <text x="240" y="309" font-weight="650" fill="#a7f3d0">Reservation queued until Inventory returns</text>
+</svg>
