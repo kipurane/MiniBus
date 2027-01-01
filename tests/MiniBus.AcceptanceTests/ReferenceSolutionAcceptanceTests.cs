@@ -1247,6 +1247,7 @@ public sealed class SqlBackedReferenceSolutionAcceptanceTests :
                 IF OBJECT_ID(N'{SchemaName}.Inbox', N'U') IS NOT NULL
                     DROP TABLE {InboxTableName};
 
+                DROP TABLE IF EXISTS [{SchemaName}].ProducerKeys;
                 DROP TABLE IF EXISTS [{SchemaName}].InventoryReservations;
                 DROP TABLE IF EXISTS [{SchemaName}].Invoices;
 

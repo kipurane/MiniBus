@@ -37,7 +37,7 @@ Review and retain that inventory in a protected location outside the repository.
 
 ## Initialize SQL
 
-As the Entra administrator, allow only the operator's current public IP temporarily through the SQL firewall. Connect to `<prefix>.database.windows.net` with encryption and Entra authentication. Select MiniBus for Billing or MiniBusBenchmark for HostedDelivery. Run each [schema file](../src/MiniBus.Persistence.Sql/Schema) in ascending filename order from 001 through 006, stopping on error. For the benchmark also run [receipts.sql](../eng/HostedDelivery/receipts.sql) once. Remove temporary firewall access after setup. Allow the driver's specific address for the duration of a benchmark.
+As the Entra administrator, allow only the operator's current public IP temporarily through the SQL firewall. Connect to `<prefix>.database.windows.net` with encryption and Entra authentication. Select MiniBus for Billing or MiniBusBenchmark for HostedDelivery. Run each [schema file](../src/MiniBus.Persistence.Sql/Schema) in ascending filename order from 001 through 007, stopping on error. For the benchmark also run [receipts.sql](../eng/HostedDelivery/receipts.sql) once. Remove temporary firewall access after setup. Allow the driver's specific address for the duration of a benchmark.
 
 Create contained users from Entra in that database, substituting actual app names and verifying object IDs. For Billing run
 

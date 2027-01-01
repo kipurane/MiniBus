@@ -28,6 +28,7 @@ NuGet restores the scripts with build action `None`. Apply every script from the
 004-outbox-correlation-id.sql
 005-outbox-retries.sql
 006-exact-keys.sql
+007-producer-keys.sql
 ```
 
 MiniBus ships explicit scripts instead of applying migrations at runtime. The scripts target the default `MiniBus` schema and table names. If an application configures custom SQL schema or table names, adapt the scripts through the application's normal database deployment process.
@@ -77,7 +78,7 @@ Set the switches on `options.Persistence` in `AddMiniBusAzureFunctions`. Setting
 
 Migration 006 indexes the UTF-16 bytes of endpoint and logical message ID for the inbox, and of data type and correlation ID for sagas. Case, accents and trailing spaces matter regardless of database collation. For example, `Order-ABC`, `order-abc` and `Order-ABC ` are three deliveries. Reuse the exact original spelling for retries and saga lookups. [Scoped dispatch](#sharing-an-outbox-across-endpoints) also matches endpoint names exactly. Keep endpoint names, inbox IDs and saga correlation IDs within 200 UTF-16 code units each.
 
-Handler outbox IDs use endpoint, logical ID, sequence, operation kind and stored message type. Pipe-free fields retain the previous ID. If any field contains `|`, the writer encodes the fields as a JSON array and prefixes the digest with `v2-`. For example, `Billing` with ID `EU|123` and `Billing|EU` with ID `123` now produce distinct IDs. The producer writer below still generates a fresh ID per call.
+Handler outbox IDs use endpoint, logical ID, sequence, operation kind and stored message type. Pipe-free fields retain the previous ID. If any field contains `|`, the writer encodes the fields as a JSON array and prefixes the digest with `v2-`. For example, `Billing` with ID `EU|123` and `Billing|EU` with ID `123` now produce distinct IDs. Unkeyed producer calls generate fresh IDs. [Keyed retries](#producer-idempotency) reuse the original ID.
 
 Pending rows keep their stored IDs through upgrade and replay. Reprocessing an old pipe-containing input after deleting or expiring its inbox entry can generate a different outgoing ID. Retain the inbox through the retry window and reconcile previous sends and business effects before reprocessing. Broker duplicate detection cannot match two different IDs.
 
@@ -102,17 +103,33 @@ await transaction.CommitAsync(cancellationToken);
 
 Start with an open connection. Await each enqueue before the next. Use `Send` for commands or `Schedule` with a due time for scheduled delivery. Supply fresh headers without retry, exception or claim-check metadata. The configured serializer handles message identities and claim-check. Roll back or dispose the uncommitted transaction on failure. Blob writes can survive SQL rollback.
 
-Run a polling dispatcher that includes the producing endpoint. The writer never wakes the dispatcher or sends directly. Each call generates a new `producer:<guid>` ID, also stored in `IncomingMessageId` as a source marker for tooling. The existing schema needs no upgrade.
+Run a polling dispatcher that includes the producing endpoint. The writer never wakes the dispatcher or sends directly. Each unkeyed call generates a new `producer:<guid>` ID, also stored in `IncomingMessageId` as a source marker for tooling. Unkeyed writes do not require script 007.
 
-A timeout after broker acceptance can cause another delivery with the same outgoing ID. Make consumers idempotent. A repeated HTTP request or worker execution creates a fresh ID. Protect the business write with an application idempotency key and check that key before repeating a transaction whose commit outcome is unknown.
+A timeout after broker acceptance can cause another delivery with the same outgoing ID. Make consumers idempotent. With `EnqueueAsync`, a repeated HTTP request or worker execution creates a fresh ID. Protect the business write with an application idempotency key and check that key before repeating a transaction whose commit outcome is unknown.
 
 ### Producer idempotency
 
 For [effectively-once business processing](../../README.md#designing-for-duplicate-delivery), decide which requests represent the same operation. For example, assign a payment ID before the first request and reuse it across retries. A second installment needs its own payment ID.
 
-Enforce a unique constraint on `(TenantId, PaymentId)` in an application table. In the same transaction, insert the payment intent, enqueue the command and store the returned outgoing ID. If another request wins the race, roll back the losing transaction and read the committed intent. Return its existing ID only if the details match. Reject a different amount or currency under the same key. After an uncertain commit, look up the intent before trying again.
+Apply `007-producer-keys.sql` in the outbox schema. Grant the writer SELECT, INSERT and DELETE on `ProducerKeys`. To retry the order example above, construct the operation first and use this transaction in place of the unkeyed one.
 
-Keep the key through the longest supported replay window. Test concurrent submissions and a lost commit response. Verify one payment intent and one outgoing operation, then redeliver the command and verify one charge at the provider.
+```csharp
+var key = new SqlProducerKey("place-order", order.Id.ToString(), TimeSpan.FromDays(7));
+await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+var result = await writer.EnqueueOnceAsync(transaction, "OrdersApi", operation, key, cancellationToken);
+if (!result.IsDuplicate)
+{
+    await SaveOrderAsync(connection, transaction, order, cancellationToken);
+}
+await transaction.CommitAsync(cancellationToken);
+return result.OutgoingMessageId;
+```
+
+Retry an uncertain commit on a new transaction with the same configured outbox, endpoint, operation name and key. Use well-formed Unicode and stable spelling including case, accents and spaces. Include tenant identity where necessary. A matching request returns the original ID even after outbox cleanup. A change to serialized bytes, effective headers (including contract and correlation), kind or scheduled instant throws `InvalidOperationException`. Header order and the replaced message ID are ignored. Use stable serialization across deployments. Roll back on failure. Competing transactions may wait, so keep transactions short and retry deadlocks from the beginning.
+
+Choose a lifetime covering the full retry window plus transaction time. SQL starts it at insertion, rounded up to whole seconds (1 through 2,147,483,647). Retries do not extend it. After expiry the same key can create a fresh operation even if the old row remains pending. For unused expired keys, periodically run `DELETE TOP (1000) FROM MiniBus.ProducerKeys WHERE ExpiresUtc <= SYSUTCDATETIME()` in the appropriate schema until caught up.
+
+Keep a unique business constraint such as `(TenantId, PaymentId)` for longer-lived guarantees and validate details outside the message. Protect provider calls separately. Test concurrent submissions and a lost commit response, then redeliver the command and verify one charge at the provider.
 
 ## Handler SQL commands
 
@@ -250,7 +267,7 @@ Lease expiry lets another worker reclaim an operation. Until that happens the cu
 
 If you call `ISqlMiniBusOutboxStore` directly, pass the `Id` and `AttemptCount` returned together by `ClaimPendingAsync` to `TryMarkDispatchedAsync(id, attemptCount, cancellationToken)` or `TryMarkFailedAsync(id, attemptCount, exception, cancellationToken)`. Both return `false` when the claim is gone. Stop processing that result. Never look up a newer attempt number to retry the write. Custom stores must check ownership and update state atomically.
 
-Stop old workers before deploying this change. Older versions can still write by ID alone. Apply all scripts through 006 for the current package. Preserve the attempt count during manual recovery.
+Stop old workers before deploying this change. Older versions can still write by ID alone. Apply all scripts through 007 for the current package. Preserve the attempt count during manual recovery.
 
 The dispatcher counts only confirmed updates as successful. A rejected transport result counts once toward the failed batch total and sets `minibus.sql_outbox.dispatch_outcome` to `claim_lost` on the individual operation count and duration. Check the batch duration and lease settings if this happens repeatedly. The broker may already have accepted the send.
 

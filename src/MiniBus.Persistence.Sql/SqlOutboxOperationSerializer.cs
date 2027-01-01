@@ -30,6 +30,9 @@ public sealed class SqlOutboxOperationSerializer
 
     internal MiniBusOutboxOperation Capture(MiniBusOutboxOperation operation) => _transformer.Capture(operation);
 
+    internal MiniBusOutboxOperation Capture(MiniBusOutboxOperation operation, out MiniBusOutgoingMessage frozen) =>
+        _transformer.Capture(operation, out frozen);
+
     public SerializedOutboxOperation Serialize(MiniBusOutboxOperation operation)
     {
         ArgumentNullException.ThrowIfNull(operation);

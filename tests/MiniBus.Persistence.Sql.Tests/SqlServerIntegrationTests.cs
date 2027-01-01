@@ -700,6 +700,192 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
     }
 
     [SqlServerFact]
+    public async Task Producer_ConcurrentRetryWaitsForCommitAndReturnsOriginalId()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await db.CreateBusinessTableAsync();
+        await using var first = db.CreateConnection();
+        await using var second = db.CreateConnection();
+        await first.OpenAsync();
+        await second.OpenAsync();
+        await using var winner = await first.BeginTransactionAsync();
+        await using var retry = await second.BeginTransactionAsync();
+        var operation = CreateOutboxOperation();
+        var key = new SqlProducerKey("pay", "p1", TimeSpan.FromDays(1));
+        var result = await db.CreateWriter().EnqueueOnceAsync(winner, "Api", operation, key);
+        Assert.False(result.IsDuplicate);
+        await db.InsertBusinessRecordAsync(first, winner, 1);
+        var pending = db.CreateWriter().EnqueueOnceAsync(retry, "Api", operation, key);
+        Assert.False(pending.IsCompleted);
+        await winner.CommitAsync();
+        Assert.Equal(new SqlProducerEnqueueResult(result.OutgoingMessageId, true), await pending);
+        await retry.CommitAsync();
+        Assert.Equal(1, await db.CountRowsAsync(db.BusinessTableName));
+        Assert.Equal(1, await db.CountRowsAsync(db.OutboxTableName));
+        Assert.Equal(result.OutgoingMessageId, Assert.Single(await db.CreateOutboxStore().ClaimPendingAsync(10)).OutgoingMessageId);
+    }
+
+    [SqlServerFact]
+    public async Task Producer_RollbackReleasesKeyAndExpiryAllowsFreshRequest()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync();
+        var writer = db.CreateWriter();
+        var key = new SqlProducerKey("pay", "p1", TimeSpan.FromHours(1));
+        var table = $"[{db.SchemaName}].ProducerKeys";
+        await using var first = await connection.BeginTransactionAsync();
+        await writer.EnqueueOnceAsync(first, "Api", CreateOutboxOperation(), key);
+        await first.RollbackAsync();
+        Assert.Equal(0, await db.CountRowsAsync(table));
+        Assert.Equal(0, await db.CountRowsAsync(db.OutboxTableName));
+
+        await using var next = await connection.BeginTransactionAsync();
+        var original = await writer.EnqueueOnceAsync(next, "Api", CreateOutboxOperation(), key);
+        Assert.False(original.IsDuplicate);
+        await next.CommitAsync();
+        Assert.Equal(1, await db.QueryScalarAsync<int>($"SELECT COUNT(*) FROM {table} WHERE DATEDIFF(minute, SYSUTCDATETIME(), ExpiresUtc) BETWEEN 59 AND 60"));
+        await db.ExecuteNonQueryAsync($"UPDATE {table} SET ExpiresUtc = SYSUTCDATETIME()");
+        await using var expired = await connection.BeginTransactionAsync();
+        var fresh = await writer.EnqueueOnceAsync(expired, "Api", CreateOutboxOperation(), key);
+        Assert.False(fresh.IsDuplicate);
+        Assert.NotEqual(original.OutgoingMessageId, fresh.OutgoingMessageId);
+        await expired.CommitAsync();
+        Assert.Equal(1, await db.CountRowsAsync(table));
+        Assert.Equal(2, await db.CountRowsAsync(db.OutboxTableName));
+    }
+
+    [SqlServerFact]
+    public async Task Producer_ValidatesKeysAndSeparatesExactScopes()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync();
+        await using var tx = await connection.BeginTransactionAsync();
+        var writer = db.CreateWriter();
+        var op = CreateOutboxOperation();
+        var key = new SqlProducerKey("pay", "p1", TimeSpan.FromDays(1));
+        foreach (var invalid in new[]
+        {
+            key with { Operation = " " },
+            key with { Key = "" },
+            key with { Key = "p\uD800" },
+            key with { Retention = TimeSpan.Zero }
+        })
+        {
+            await Assert.ThrowsAnyAsync<ArgumentException>(() => writer.EnqueueOnceAsync(tx, "Api", op, invalid));
+        }
+
+        var ids = new HashSet<string>();
+        foreach (var (endpoint, scope) in new[] { ("Api", key), ("api", key), ("Api", key with { Operation = "páy" }), ("Api", key with { Key = "p1 " }) })
+        {
+            var result = await writer.EnqueueOnceAsync(tx, endpoint, op, scope);
+            Assert.False(result.IsDuplicate);
+            Assert.True(ids.Add(result.OutgoingMessageId));
+        }
+        await tx.CommitAsync();
+        Assert.Equal(4, await db.CountRowsAsync(db.OutboxTableName));
+    }
+
+    [SqlServerFact]
+    public async Task Producer_OutboxesSharingOneKeyTableHaveIndependentIds()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        var otherTable = $"[{db.SchemaName}].OtherOutbox";
+        await db.ExecuteNonQueryAsync($"""
+            SELECT TOP (0) Id, OutgoingMessageId, EndpointName, IncomingMessageId, OperationKind,
+                MessageType, Body, HeadersJson, CorrelationId, DueTime, CreatedUtc
+            INTO {otherTable} FROM {db.OutboxTableName};
+            """);
+        var other = new SqlMiniBusOutboxWriter(
+            new MiniBusSqlPersistenceOptions { SchemaName = db.SchemaName, OutboxTableName = "OtherOutbox" },
+            new SqlOutboxOperationSerializer(new JsonMessageSerializer()));
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync();
+        await using var tx = await connection.BeginTransactionAsync();
+        var op = CreateOutboxOperation();
+        var key = new SqlProducerKey("pay", "p1", TimeSpan.FromDays(1));
+        var first = await db.CreateWriter().EnqueueOnceAsync(tx, "Api", op, key);
+        var second = await other.EnqueueOnceAsync(tx, "Api", op, key);
+        Assert.NotEqual(first.OutgoingMessageId, second.OutgoingMessageId);
+        Assert.Equal(first with { IsDuplicate = true }, await db.CreateWriter().EnqueueOnceAsync(tx, "Api", op, key));
+        Assert.Equal(second with { IsDuplicate = true }, await other.EnqueueOnceAsync(tx, "Api", op, key));
+        await tx.CommitAsync();
+        Assert.Equal(1, await db.CountRowsAsync(db.OutboxTableName));
+        Assert.Equal(1, await db.CountRowsAsync(otherTable));
+    }
+
+    [SqlServerFact]
+    public async Task Producer_LostCommitResponseAfterCleanupReusesIdWithoutAnotherUpload()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        var payloads = new SqlPersistenceTests.RecordingClaimCheckPayloadStore();
+        SqlMiniBusOutboxWriter Writer() => new(
+            new MiniBusSqlPersistenceOptions { SchemaName = db.SchemaName },
+            new SqlOutboxOperationSerializer(new JsonMessageSerializer(),
+                new MiniBusClaimCheckOptions { Enabled = true, PayloadThresholdBytes = 1 }, payloads));
+        var key = new SqlProducerKey("pay", "p1", TimeSpan.FromDays(1));
+        var op = CreateOutboxOperation();
+        var command = (TestCommand)op.Message;
+        await using (var connection = db.CreateConnection())
+        {
+            await connection.OpenAsync();
+            await using var tx = await connection.BeginTransactionAsync();
+            await Writer().EnqueueOnceAsync(tx, "Api", op, key);
+            await tx.CommitAsync();
+        }
+
+        Assert.Single(payloads.Writes);
+        var original = Assert.Single(await db.CreateOutboxStore().ClaimPendingAsync(10));
+        await db.ExecuteNonQueryAsync($"DELETE FROM {db.OutboxTableName}");
+        await using var retry = db.CreateConnection();
+        await retry.OpenAsync();
+        await using var transaction = await retry.BeginTransactionAsync();
+        var headers = op.Headers.Reverse().ToDictionary();
+        headers[MiniBusHeaderNames.MessageId] = "ignored";
+        var repeated = op with { Message = new TestCommand(command.Id), Headers = headers };
+        var result = await Writer().EnqueueOnceAsync(transaction, "Api", repeated, key with { Retention = TimeSpan.FromHours(2) });
+        Assert.Equal(new SqlProducerEnqueueResult(original.OutgoingMessageId, true), result);
+        await transaction.CommitAsync();
+        Assert.Single(payloads.Writes);
+        Assert.Equal(0, await db.CountRowsAsync(db.OutboxTableName));
+    }
+
+    [SqlServerFact]
+    public async Task Producer_ConflictingRequestsLeaveOriginalAndTransactionIntact()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync();
+        await using var tx = await connection.BeginTransactionAsync();
+        var key = new SqlProducerKey("pay", "p1", TimeSpan.FromDays(1));
+        var writer = db.CreateWriter();
+        var op = CreateOutboxOperation();
+        var original = await writer.EnqueueOnceAsync(tx, "Api", op, key);
+        var changed = new Dictionary<string, string>(op.Headers) { [MiniBusHeaderNames.CorrelationId] = "changed" };
+        foreach (var conflict in new[]
+        {
+            CreateOutboxOperation(),
+            op with { Headers = changed },
+            op with { Kind = MiniBusOutboxOperationKind.Publish },
+            op with { MessageType = typeof(OtherCommand), Message = new OtherCommand(((TestCommand)op.Message).Id) }
+        })
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => writer.EnqueueOnceAsync(tx, "Api", conflict, key));
+        }
+        Assert.Equal(original with { IsDuplicate = true }, await writer.EnqueueOnceAsync(tx, "Api", op, key));
+        var scheduled = op with { Kind = MiniBusOutboxOperationKind.Schedule, DueTime = DateTimeOffset.UtcNow };
+        var later = key with { Operation = "schedule" };
+        await writer.EnqueueOnceAsync(tx, "Api", scheduled, later);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => writer.EnqueueOnceAsync(tx, "Api",
+            scheduled with { DueTime = scheduled.DueTime.Value.AddSeconds(1) }, later));
+        await tx.CommitAsync();
+        Assert.Equal(2, await db.CountRowsAsync(db.OutboxTableName));
+    }
+
+    private sealed record OtherCommand(Guid Id) : ICommand;
+
+    [SqlServerFact]
     public async Task Producer_CommitPersistsBusinessDataAndDistinctOperationsWithoutInbox()
     {
         await using var database = await _fixture.CreateDatabaseAsync();
@@ -2562,6 +2748,8 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         {
             await ExecuteNonQueryAsync($"""
                 DROP PROCEDURE IF EXISTS [{SchemaName}].RecoverOutbox;
+                DROP TABLE IF EXISTS [{SchemaName}].OtherOutbox;
+                DROP TABLE IF EXISTS [{SchemaName}].ProducerKeys;
                 DROP TABLE IF EXISTS [{SchemaName}].OutboxRecovery;
 
                 IF OBJECT_ID(N'{SchemaName}.BusinessData', N'U') IS NOT NULL

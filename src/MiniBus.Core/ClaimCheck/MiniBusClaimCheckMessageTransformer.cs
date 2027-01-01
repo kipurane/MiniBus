@@ -31,12 +31,15 @@ public sealed class MiniBusClaimCheckMessageTransformer
     private sealed record Snapshot(Type MessageType, MiniBusOutgoingMessage Payload);
 
     /// <summary>Freeze a handler operation for later transformation without writing to the payload store.</summary>
-    public MiniBusOutboxOperation Capture(MiniBusOutboxOperation operation)
+    public MiniBusOutboxOperation Capture(MiniBusOutboxOperation operation) => Capture(operation, out _);
+
+    /// <summary>Also expose the frozen inline payload for comparisons before external storage.</summary>
+    public MiniBusOutboxOperation Capture(MiniBusOutboxOperation operation, out MiniBusOutgoingMessage frozen)
     {
         ArgumentNullException.ThrowIfNull(operation);
         var payload = PrepareInline(operation.Message, operation.MessageType, operation.Headers);
         // A custom serializer may return a view over a reusable buffer.
-        var frozen = payload with { Body = new BinaryData(payload.Body.ToArray()) };
+        frozen = payload with { Body = new BinaryData(payload.Body.ToArray()) };
         return operation with { Message = new Snapshot(operation.MessageType, frozen) };
     }
 

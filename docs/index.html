@@ -1494,7 +1494,7 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         </div>
         <div class="mini-card">
           <h3>SQL schema</h3>
-          <p>MiniBus ships explicit SQL scripts. Stop processors, writers and dispatchers before upgrading. Apply all scripts in filename order through <code>006-exact-keys.sql</code> before starting the new version.</p>
+          <p>MiniBus ships explicit SQL scripts. Stop processors, writers and dispatchers before upgrading. Apply all scripts in filename order through <code>007-producer-keys.sql</code> before starting the new version.</p>
         </div>
         <div class="mini-card">
           <h3>Claim-check</h3>
@@ -1535,8 +1535,7 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         <div class="mini-card">
           <h3>Inside an HTTP request or worker</h3>
           <p>Pass the application's SQL transaction to <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md#http-requests-and-workers"><code>SqlMiniBusOutboxWriter.EnqueueAsync</code></a>.
-            Commit the business write and outgoing operation together. No inbox row is created. Deduplicate repeated requests
-            in the application and run a polling dispatcher for the producing endpoint.</p>
+            Commit the business write and outgoing operation together. No inbox row is created. Use <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Persistence.Sql/README.md#producer-idempotency"><code>EnqueueOnceAsync</code></a> with a stable business key to reuse the outgoing ID during the retry window. Protect business writes separately and run a polling dispatcher for the producing endpoint.</p>
         </div>
       </div>
 

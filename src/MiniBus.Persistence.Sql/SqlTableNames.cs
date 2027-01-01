@@ -6,12 +6,15 @@ internal sealed class SqlTableNames
     {
         Inbox = Format(options.SchemaName, options.InboxTableName);
         Outbox = Format(options.SchemaName, options.OutboxTableName);
+        ProducerKeys = Format(options.SchemaName, "ProducerKeys");
         Sagas = Format(options.SchemaName, options.SagaTableName);
     }
 
     public string Inbox { get; }
 
     public string Outbox { get; }
+
+    public string ProducerKeys { get; }
 
     public string Sagas { get; }
 

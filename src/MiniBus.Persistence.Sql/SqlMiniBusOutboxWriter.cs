@@ -30,6 +30,30 @@ public sealed class SqlMiniBusOutboxWriter
         MiniBusOutboxOperation operation,
         CancellationToken cancellationToken = default)
     {
+        var result = await EnqueueCoreAsync(transaction, endpointName, operation, null, cancellationToken)
+            .ConfigureAwait(false);
+        return result.OutgoingMessageId;
+    }
+
+    /// <summary>Return the original ID on a matching retry. Conflicting reuse throws InvalidOperationException.</summary>
+    public Task<SqlProducerEnqueueResult> EnqueueOnceAsync(
+        DbTransaction transaction,
+        string endpointName,
+        MiniBusOutboxOperation operation,
+        SqlProducerKey key,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return EnqueueCoreAsync(transaction, endpointName, operation, key, cancellationToken);
+    }
+
+    private async Task<SqlProducerEnqueueResult> EnqueueCoreAsync(
+        DbTransaction transaction,
+        string endpointName,
+        MiniBusOutboxOperation operation,
+        SqlProducerKey? key,
+        CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(transaction);
         ArgumentException.ThrowIfNullOrWhiteSpace(endpointName);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(endpointName.Length, 200, nameof(endpointName));
@@ -53,12 +77,26 @@ public sealed class SqlMiniBusOutboxWriter
 
         var id = $"producer:{Guid.NewGuid():N}";
         var headers = MiniBusMessageHeaders.WithMessageId(operation.Headers, id);
-        var serialized = await _serializer.SerializeAsync(operation with { Headers = headers }, cancellationToken)
+        operation = operation with { Headers = headers };
+        SqlProducerReservation? reservation = null;
+        if (key is not null)
+        {
+            operation = _serializer.Capture(operation, out var frozen);
+            reservation = SqlProducerReservation.Create(_tableNames.Outbox, endpointName, key, operation, frozen);
+            var existing = await reservation.LockAndCheckAsync(connection, transaction, _tableNames.ProducerKeys, cancellationToken)
+                .ConfigureAwait(false);
+            if (existing is not null)
+            {
+                return new(existing, IsDuplicate: true);
+            }
+        }
+
+        var serialized = await _serializer.SerializeAsync(operation, cancellationToken)
             .ConfigureAwait(false);
         // IncomingMessageId is required by the existing schema. This marker has no inbox counterpart.
-        await InsertAsync(connection, transaction, _tableNames, endpointName, id, id, serialized, cancellationToken)
+        await InsertAsync(connection, transaction, _tableNames, endpointName, id, id, serialized, cancellationToken, reservation)
             .ConfigureAwait(false);
-        return id;
+        return new(id, IsDuplicate: false);
     }
 
     internal static async Task InsertAsync(
@@ -69,13 +107,27 @@ public sealed class SqlMiniBusOutboxWriter
         string sourceId,
         string outgoingMessageId,
         SerializedOutboxOperation serialized,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        SqlProducerReservation? reservation = null)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
+        var output = string.Empty;
+        if (reservation is not null)
+        {
+            output = $"""
+                OUTPUT @ScopeHash, @RequestHash, @OutgoingMessageId, DATEADD(second, @Seconds, SYSUTCDATETIME())
+                INTO {tableNames.ProducerKeys} (ScopeHash, RequestHash, OutgoingMessageId, ExpiresUtc)
+                """;
+            AddParameter(command, "@ScopeHash", reservation.ScopeHash);
+            AddParameter(command, "@RequestHash", reservation.RequestHash);
+            AddParameter(command, "@Seconds", reservation.Seconds);
+        }
+
         command.CommandText = $"""
             INSERT INTO {tableNames.Outbox}
                 (Id, OutgoingMessageId, EndpointName, IncomingMessageId, OperationKind, MessageType, Body, HeadersJson, CorrelationId, DueTime, CreatedUtc)
+            {output}
             VALUES
                 (@Id, @OutgoingMessageId, @EndpointName, @IncomingMessageId, @OperationKind, @MessageType, @Body, @HeadersJson, @CorrelationId, @DueTime, @CreatedUtc);
             """;
