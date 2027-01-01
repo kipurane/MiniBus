@@ -118,9 +118,19 @@ public sealed class DoctorTests
             await File.WriteAllTextAsync(config, Manifest);
             await Observe(0);
             var partial = await Run(2);
-            Assert.Equal(["sql", "broker", "claimCheck"], partial.Where(c => c.Status == "unavailable").Select(c => c.Check));
+            Assert.Equal(["sql", "endpoints[0].inbox", "broker", "queues[0].duplicateDetection",
+                "subscriptions[0].topic.duplicateDetection", "claimCheck"], partial.Where(c => c.Status == "unavailable").Select(c => c.Check));
             Assert.Equal(["deployment", "dispatchers", "retry", "retention.inbox", "retention.failedOutbox", "retention.payload", "telemetry"],
                 partial.Where(c => c.Status == "pass").Select(c => c.Check));
+
+            // Schedule and two retry delays need 50 seconds before any positive recovery window.
+            var missingReplay = Manifest.Replace("\"replaySeconds\":100,", "");
+            await File.WriteAllTextAsync(config, missingReplay.Replace("150", "51"));
+            var incomplete = await Run(2);
+            Assert.Equal("unavailable", incomplete.Single(c => c.Check == "retention.inbox").Status);
+            Assert.Equal("unavailable", incomplete.Single(c => c.Check == "retention.payload").Status);
+            await File.WriteAllTextAsync(config, missingReplay.Replace("150", "50"));
+            Assert.Equal("fail", (await Run(1)).Single(c => c.Check == "retention.payload").Status);
 
             var sessions = Manifest.Replace("\"queues\":", "\"sessionQueues\":[\"orders\"], \"queues\":")
                 .Replace("\"sqlRules\":", "\"requiresSession\":true, \"sqlRules\":");
@@ -141,7 +151,8 @@ public sealed class DoctorTests
             settings[MiniBusBrokerCli.ManagementSetting] = "private";
             settings["MINIBUS_TOOLING_STORAGE_CONNECTION_STRING"] = "private";
             var failures = await Run(1);
-            Assert.All(failures.Skip(1), c => Assert.Equal("fail", c.Status));
+            Assert.All(failures.Skip(1), c => Assert.Equal(c.Check.EndsWith(".duplicateDetection")
+                || c.Check == "endpoints[0].inbox" ? "unavailable" : "fail", c.Status));
             Assert.Contains(failures, c => c.Check == "dispatchers");
             await File.WriteAllTextAsync(config, "private");
             Assert.Contains(await Run(1), c => c.Check == "deployment" && c.Status == "fail");
@@ -183,7 +194,7 @@ public sealed class DoctorTests
         var deployment = JsonSerializer.Deserialize<Deployment>(Manifest, JsonSerializerOptions.Web)!;
         var broker = new Broker();
         var result = await MiniBusDoctor.InspectBrokerAsync(deployment, () => broker, default);
-        Assert.Equal(["blocked", "fail", "unavailable", "pass"], result.Select(c => c.Status));
+        Assert.Equal(["blocked", "unavailable", "fail", "unavailable", "unavailable", "pass"], result.Select(c => c.Status));
         Assert.DoesNotContain("private", JsonSerializer.Serialize(result));
 
         broker.ExtraRule = true;
@@ -213,14 +224,95 @@ public sealed class DoctorTests
         Assert.Equal(status, checks.Single(c => c.Check == "subscriptions[0]").Status);
     }
 
-    private sealed class SessionBroker(bool enabled) : Broker
+    [Theory]
+    [InlineData(101, 100, "pass", 2)]
+    [InlineData(100, 100, "pass", 2)]
+    [InlineData(99, 100, "fail", 1)]
+    [InlineData(null, 100, "unavailable", 2)]
+    [InlineData(100, null, "unavailable", 2)]
+    public async Task Doctor_SeparatesInboxUseFromRetention(int? retention, int? replay, string expected, int exit)
+    {
+        var config = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(config, JsonSerializer.Serialize(new
+            {
+                endpoints = new[] { "Billing", "billing", "Inventory" },
+                dispatchers = new { worker = new[] { "Billing", "billing", "Inventory" } },
+                inboxEnabled = new Dictionary<string, bool> { ["Billing"] = true, ["billing"] = false },
+                inboxRetentionSeconds = retention, replaySeconds = replay,
+                maxAttempts = 2, initialRetrySeconds = 1, scheduleSeconds = 0,
+                failedOutboxRetentionSeconds = (int?)null, payloadRetentionSeconds = 0,
+                queues = new[] { "orders" }, subscriptions = Array.Empty<object>(), claimCheckContainer = (string?)null
+            }));
+            async Task<string> Run(string format)
+            {
+                var output = new StringWriter();
+                Assert.Equal(exit, await MiniBusToolingCliProgram.RunAsync(["doctor", "--format", format],
+                    output, TextWriter.Null, getSetting: key => key == "MINIBUS_TOOLING_DEPLOYMENT_FILE" ? config : null));
+                return output.ToString();
+            }
+
+            var checks = JsonSerializer.Deserialize<DeploymentCheck[]>(await Run("json"), JsonSerializerOptions.Web)!;
+            Assert.Equal(["pass", "warning", "unavailable"], checks.Where(c => c.Check.EndsWith(".inbox")
+                && c.Check.StartsWith("endpoints")).Select(c => c.Status));
+            Assert.Equal(expected, checks.Single(c => c.Check == "retention.inbox").Status);
+            var table = await Run("table");
+            Assert.Contains("Inbox disabled", table);
+            Assert.Contains("endpoints[2].inbox", table);
+        }
+        finally
+        {
+            File.Delete(config);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, "pass", "warning")]
+    [InlineData(false, "warning", "pass")]
+    public async Task Doctor_ReportsQueueAndTopicDetectionIndependently(bool queue, string queueStatus, string topicStatus)
+    {
+        var deployment = JsonSerializer.Deserialize<Deployment>(Manifest, JsonSerializerOptions.Web)!;
+        var broker = new SessionBroker(enabled: true, queueDetection: queue, topicDetection: !queue);
+        var checks = await MiniBusDoctor.InspectBrokerAsync(deployment, () => broker, default);
+        Assert.Equal("fail", checks.Single(c => c.Check == "queues[0]").Status);
+        Assert.Equal(queueStatus, checks.Single(c => c.Check == "queues[0].duplicateDetection").Status);
+        Assert.Equal(topicStatus, checks.Single(c => c.Check == "subscriptions[0].topic.duplicateDetection").Status);
+        Assert.Contains(queue ? "00:10:00" : "00:05:00",
+            checks.Single(c => c.Check.EndsWith(".duplicateDetection") && c.Status == "pass").Detail);
+        Assert.Contains("disabled", checks.Single(c => c.Status == "warning").Detail);
+    }
+
+    [Theory]
+    [InlineData("table")]
+    [InlineData("json")]
+    public async Task Doctor_BrokerWarningAloneReturnsTwo(string format)
+    {
+        var deployment = JsonSerializer.Deserialize<Deployment>(Manifest, JsonSerializerOptions.Web)!;
+        var broker = new SessionBroker(enabled: false, queueDetection: false, topicDetection: true);
+        var checks = await MiniBusDoctor.InspectBrokerAsync(deployment, () => broker, default);
+        Assert.Equal("warning", Assert.Single(checks, c => c.Status != "pass").Status);
+        var output = new StringWriter();
+        Assert.Equal(2, await MiniBusDoctor.WriteReportAsync(checks, format, output, default));
+        Assert.Contains("queues[0].duplicateDetection", output.ToString());
+        Assert.Contains("warning", output.ToString());
+        Assert.Contains("subscriptions[0].topic.duplicateDetection", output.ToString());
+        Assert.Contains("Redelivery is still possible", output.ToString());
+    }
+
+    private sealed class SessionBroker(bool enabled, bool queueDetection = false, bool topicDetection = false) : Broker
     {
         public override Task<Response<QueueProperties>> GetQueueAsync(string name, CancellationToken cancellationToken = default) =>
             Task.FromResult(Response.FromValue(ServiceBusModelFactory.QueueProperties(name,
-                status: EntityStatus.Active, requiresSession: enabled, lockDuration: TimeSpan.FromSeconds(30), maxSizeInMegabytes: 1024,
+                requiresDuplicateDetection: queueDetection, status: EntityStatus.Active, requiresSession: enabled,
+                lockDuration: TimeSpan.FromSeconds(30), maxSizeInMegabytes: 1024,
                 defaultMessageTimeToLive: TimeSpan.FromDays(1), autoDeleteOnIdle: TimeSpan.FromHours(1),
                 duplicateDetectionHistoryTimeWindow: TimeSpan.FromMinutes(10), maxDeliveryCount: 10,
                 userMetadata: "", forwardTo: null, forwardDeadLetteredMessagesTo: null), null!));
+
+        public override Task<Response<TopicProperties>> GetTopicAsync(string name, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Response.FromValue(ServiceBusModelFactory.TopicProperties(name, 1024, topicDetection,
+                TimeSpan.FromDays(1), TimeSpan.FromHours(1), TimeSpan.FromMinutes(5), true, EntityStatus.Active, false), null!));
 
         public override Task<Response<SubscriptionProperties>> GetSubscriptionAsync(string topicName, string subscriptionName,
             CancellationToken cancellationToken = default) =>

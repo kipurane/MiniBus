@@ -97,13 +97,14 @@ Run `minibus health --format json`, check the telemetry row in `minibus doctor` 
 
 ## Deployment doctor
 
-Run `minibus doctor` or `minibus doctor --format json --schema MiniBus` before enabling traffic. The command only reads metadata, pending endpoint names and local files. It never creates containers, receives messages, starts dispatchers or changes grants. Exit 0 means all requested checks passed. Exit 1 means a failure or invalid usage. Exit 2 means incomplete evidence without a confirmed failure. Each JSON row contains `check`, `status` and `detail`. A `blocked` check indicates denied access. An `unavailable` check lacks a prerequisite or provider support.
+Run `minibus doctor` or `minibus doctor --format json --schema MiniBus` before enabling traffic. The command only reads metadata, pending endpoint names and local files. It never creates containers, receives messages, starts dispatchers or changes grants. Exit 0 means all requested checks passed. Exit 1 means a failure or invalid usage. Exit 2 means a warning or incomplete evidence without a confirmed failure. A `warning` means a protection layer is known to be disabled. Each JSON row contains `check`, `status` and `detail`. A `blocked` check indicates denied access. An `unavailable` check lacks a prerequisite or provider support.
 
 Set `MINIBUS_TOOLING_DEPLOYMENT_FILE` to a trusted local JSON export from the deployed host configuration and intended routing plan. Refresh it on every rollout. Include all fields, keep credentials out of the file and supply connection settings through the environment. For example, a deployment with one logical dispatcher and a filtered subscription could use
 
 ```json
 {
   "endpoints": ["Billing"],
+  "inboxEnabled": { "Billing": true },
   "dispatchers": { "billing-worker": ["Billing"] },
   "maxAttempts": 10,
   "initialRetrySeconds": 30,
@@ -120,9 +121,12 @@ Set `MINIBUS_TOOLING_DEPLOYMENT_FILE` to a trusted local JSON export from the de
 }
 ```
 
+- Set `inboxEnabled` by exact endpoint name from the effective host configuration. A retained logical message ID suppresses repeat processing only at that endpoint. A disabled inbox can let handlers run again. A missing map, missing entry or null value means unknown. A passing retention check alone says nothing about inbox use.
+- Set `replaySeconds` to the longest interval from first processing through the last retry and manual recovery. For example, allow 86400 seconds for six hours of retries followed by eighteen hours for operator recovery. Use the shortest effective inbox retention across these endpoints. Short retention fails. Missing retention or replay evidence is unavailable. Older manifests without inbox declarations now yield exit 2 unless another check fails. Remove `inboxEnabled` before using older CLI versions.
+- Check `queues[i].duplicateDetection` and `subscriptions[i].topic.duplicateDetection`. Service Bus filters repeated sends with the same broker deduplication key during the reported history window. Delivery can still repeat after lock loss. A new transport ID can bypass that filter. If metadata is unavailable, inspect the broker or resource row for the cause. Neither layer protects external charges on its own. Use a stable business key and reconcile ambiguous results before replay.
 - List every session-enabled queue in both `queues` and `sessionQueues`, including retry and timeout queues. Set `"requiresSession": true` on each session-enabled subscription. Omitted settings mean ordinary listeners. Doctor checks each entity against its declared mode.
 - List every SQL outbox endpoint exactly once across logical dispatcher groups. Combine replicas of the same worker. Doctor checks assignments, not worker liveness. Compare the [health report](#operational-health) for dispatch progress.
-- Use effective whole seconds. Set a positive replay window covering redelivery and manual replay. Keep inbox entries at least that long. Doctor flags any failed-outbox threshold because it cannot verify that every cleanup job has upgraded to preview-only failure retention. Payload retention must cover maximum scheduled delay, the sum of SQL retry delays (doubling up to 64 times the initial delay) and replay. Add margin for outages and processing time. Use `null` for the container and 0 for payload retention when claim-check is off.
+- Use effective whole seconds. Doctor flags any failed-outbox threshold because it cannot verify that every cleanup job has upgraded to preview-only failure retention. Payload retention must cover maximum scheduled delay, the sum of SQL retry delays (doubling up to 64 times the initial delay) and replay. Add margin for outages and processing time. Use `null` for the container and 0 for payload retention when claim-check is off.
 - `MINIBUS_TOOLING_SQL_CONNECTION_STRING` needs schema or database VIEW DEFINITION and SELECT on Inbox, Outbox and Sagas. Doctor checks column names through script 006, enabled unfiltered key sequences and uniqueness. It does not compare types, included columns or defaults. It counts undeclared endpoints with undispatched rows including quarantine. This can scan the outbox.
 - `MINIBUS_TOOLING_SERVICEBUS_MANAGEMENT_CONNECTION_STRING` uses the management access above. Declare at least one queue or subscription. Doctor checks active entities and exact named SQL expressions, including unexpected default rules. Array positions start at zero. Correlation filters are unsupported and fail comparison. Rule actions and unrelated entities are outside the comparison.
 - `MINIBUS_TOOLING_STORAGE_CONNECTION_STRING` needs permission to read claim-check container properties when enabled. This verifies the diagnostic identity's metadata access only. Verify application send, receive and payload read/write rights separately.
