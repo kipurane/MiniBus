@@ -78,9 +78,10 @@ export function Catalog() {
     const sample = samples.get(identity(entry));
     return { ...entry, sample, status: healthOf(sample) };
   });
-  const query = search.trim().toLowerCase();
+  // Unicode case folding keeps substring matches independent of surrounding letters.
+  const query = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
   const matches = rows.filter(row =>
-    (row.endpoint.toLowerCase().includes(query) || row.metadata?.owner?.toLowerCase().includes(query))
+    (query.test(row.endpoint) || query.test(row.metadata?.owner ?? ""))
     && (!context || (row.metadata?.context ?? ungrouped) === context)
     && (!tag || row.metadata?.tags?.includes(tag))
     && (!health || row.status === health));
@@ -95,15 +96,15 @@ export function Catalog() {
   return <div className="catalog">
     <div className="filters">
       <label>Endpoint or owner
-        <input type="search" value={search} onChange={event => setSearch(event.target.value)} />
+        <input type="search" maxLength={256} value={search} onChange={event => setSearch(event.target.value)} />
       </label>
       <Filter label="Context" options={entries.map(row => row.metadata?.context ?? ungrouped)} value={context} change={setContext} />
       <Filter label="Tag" options={entries.flatMap(row => row.metadata?.tags ?? [])} value={tag} change={setTag} />
-      <Filter label="Health" options={activity === undefined ? [] : rows.map(row => row.status)} value={health} change={setHealth} />
+      <Filter label="Health" options={["No observation", ...rows.map(row => row.status)]} value={health} change={setHealth} />
       <button onClick={() => { setSearch(""); setContext(""); setTag(""); setHealth(""); }}>Clear filters</button>
     </div>
     <div className="catalog-window">
-      {activity ? <>Processing attempts · Activity file · {new Date(activity.startUtc).toISOString()} to {new Date(activity.endUtc).toISOString()}</>
+      {activity ? <>Processing attempts · Activity file · {activity.startUtc} to {activity.endUtc}</>
         : activity === null ? "Activity unavailable" : "Loading activity…"}
     </div>
     <div className="catalog-controls">

@@ -12,7 +12,7 @@ Set `MiniBus__Tooling__CatalogFile` to an absolute path to an [exported catalog]
 
 Open **Catalog** locally or append `#catalog` to the dashboard URL. **By context** groups endpoints across environments and puts endpoints without a context under **Ungrouped (no context)**. **Flat list** shows the same snapshot in environment and endpoint order. Both show [business metadata](../MiniBus.Tooling.Core/README.md#add-business-context) when supplied. Reload after replacing the file. Replica counts come from declarations and do not measure running workers.
 
-Search by part of an endpoint or owner name, ignoring case. Combine **Context**, **Tag** and **Health** to narrow the results. **Clear filters** restores every declaration in the current layout.
+Search by a literal substring of an endpoint or owner name, ignoring case. While activity loads, **No observation** includes pending rows. The filter stays selected when the snapshot arrives and keeps only endpoints without a matching sample. Combine **Context**, **Tag** and **Health** to narrow the results. **Clear filters** restores every declaration in the current layout.
 
 ### Directory activity
 

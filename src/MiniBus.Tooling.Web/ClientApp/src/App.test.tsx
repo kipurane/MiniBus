@@ -508,3 +508,51 @@ it.each([404, 503])("keeps declarations searchable when activity returns %i", as
   expect(screen.getByRole("listitem").textContent).toContain("No observation");
   expect(screen.queryByText(/private|Inactive/)).toBeNull();
 });
+
+it("matches literal Unicode substrings in owner and endpoint names", async () => {
+  click("catalog");
+  await respond(1, [
+    { environment: "dev", endpoint: "Orders", replicaCount: 1, metadata: { owner: "ΑΠΟΣΤΟΛΕΣ" } },
+    { environment: "dev", endpoint: "ΟΣΑ+1", replicaCount: 1 }
+  ]);
+  const search = (value: string) => fireEvent.change(screen.getByLabelText("Endpoint or owner"), { target: { value } });
+  search("ΑΠΟΣ");
+  expect(screen.getByRole("listitem").textContent).toContain("Orders");
+  search("ος");
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  search("α+1");
+  expect(screen.getByRole("listitem").textContent).toContain("ΟΣΑ+1");
+  search(".*");
+  expect(screen.queryByRole("listitem")).toBeNull();
+});
+
+it("keeps search and the unknown filter usable as pending activity arrives", async () => {
+  click("catalog");
+  await respond(1, ["Billing", "Orders"].map(endpoint => ({ environment: "dev", endpoint, replicaCount: 1 })));
+  expect(screen.getAllByText("Pending")).toHaveLength(2);
+  expect(screen.queryByText("Inactive")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Endpoint or owner"), { target: { value: "bill" } });
+  expect(screen.getByRole("listitem").textContent).toContain("Billing");
+  const health = screen.getByLabelText("Health");
+  expect(within(health).getByRole("option", { name: "No observation" })).toBeTruthy();
+  fireEvent.change(health, { target: { value: "No observation" } });
+  expect(screen.getByRole("listitem").textContent).toContain("Pending");
+  await respond(2, { startUtc: "2026-02-01T04:00:00Z", endUtc: "2026-02-01T05:00:00Z",
+    endpoints: ["Billing", "Orders"].map(endpoint => ({ environment: "dev", endpoint, attempts: 0, failures: 0, isTruncated: false })) });
+  expect(health).toHaveProperty("value", "No observation");
+  expect(screen.getByText("No endpoints match these filters.")).toBeTruthy();
+  click("Clear filters");
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+});
+
+it("shows precise UTC bounds and retains failed truncated samples under Failures", async () => {
+  click("catalog");
+  await respond(1, [{ environment: "dev", endpoint: "Billing", replicaCount: 1 }]);
+  await respond(2, { startUtc: "2026-02-01T04:00:00.0010001Z", endUtc: "2026-02-01T04:00:00.0019999Z",
+    endpoints: [{ environment: "dev", endpoint: "Billing", attempts: 3, failures: 2, isTruncated: true }] });
+  fireEvent.change(screen.getByLabelText("Health"), { target: { value: "Failures" } });
+  const result = within(screen.getByRole("listitem"));
+  expect(result.getByText("Failures")).toBeTruthy();
+  expect(result.getByText("3 attempts · 2 failed · Truncated")).toBeTruthy();
+  expect(screen.getByText(/2026-02-01T04:00:00\.0010001Z to 2026-02-01T04:00:00\.0019999Z/)).toBeTruthy();
+});

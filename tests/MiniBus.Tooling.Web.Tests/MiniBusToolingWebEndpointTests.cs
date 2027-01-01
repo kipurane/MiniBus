@@ -11,6 +11,49 @@ namespace MiniBus.Tooling.Web.Tests;
 
 public sealed class MiniBusToolingWebEndpointTests
 {
+    [Theory]
+    [InlineData("ΟΣΑ+1/dev.test_a-b", true)]
+    [InlineData("dev team", false)]
+    [InlineData("dev=", false)]
+    [InlineData("x", true, 256)]
+    [InlineData("x", false, 257)]
+    public async Task CatalogActivity_MatchesCatalogIdentifierRules(string value, bool valid, int length = 0)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration["MiniBus:Tooling:AllowLocalAccess"] = "true";
+        builder.Services.AddMiniBusToolingWeb(builder.Configuration);
+        await using var app = builder.Build();
+        app.MapMiniBusToolingWebApi();
+        var path = Path.GetTempFileName();
+        try
+        {
+            app.Configuration["MiniBus:Tooling:ActivityFile"] = path;
+            var name = value.PadRight(length, 'x');
+            foreach (var (environment, endpoint) in new[] { (name, "Billing"), ("dev", name) })
+            {
+                var catalog = $$"""
+                    {"version":1,"replicas":[{"environment":"{{environment}}","endpoint":"{{endpoint}}","persistence":"Disabled",
+                     "dispatcher":null,"inputs":[],"handlers":[],"routes":[]}]}
+                    """;
+                if (valid)
+                    Assert.Single(MiniBusEndpointCatalog.Load(catalog));
+                else
+                    Assert.Throws<InvalidDataException>(() => MiniBusEndpointCatalog.Load(catalog));
+
+                await File.WriteAllTextAsync(path, $$"""
+                    {"startUtc":"2026-01-01T10:00:00Z","endUtc":"2026-01-01T11:00:00Z",
+                     "endpoints":[{"environment":"{{environment}}","endpoint":"{{endpoint}}","attempts":0,"failures":0,"isTruncated":false}]}
+                    """);
+                var result = await LocalToolingRequest.GetAsync(app, "", path: "/api/tooling/catalog/activity");
+                Assert.Equal(valid ? 200 : 503, result.Status);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public async Task CatalogActivity_RequiresCompleteWindowAndUniqueScopedCounts()
     {
