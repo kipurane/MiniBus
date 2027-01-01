@@ -101,7 +101,7 @@ var outgoingId = await writer.EnqueueAsync(transaction, "OrdersApi", operation, 
 await transaction.CommitAsync(cancellationToken);
 ```
 
-Start with an open connection. Await each enqueue before the next. Use `Send` for commands or `Schedule` with a due time for scheduled delivery. Supply fresh headers without retry, exception or claim-check metadata. The configured serializer handles message identities and claim-check. Roll back or dispose the uncommitted transaction on failure. Blob writes can survive SQL rollback.
+Start with an open connection. Await each enqueue before the next. Use `Send` for commands or `Schedule` with a due time for scheduled delivery. Supply the original message instance. Both writer methods reject captured handler snapshots because their frozen headers would override the new outgoing ID. Supply fresh headers without retry, exception or claim-check metadata. The configured serializer handles message identities and claim-check. Roll back or dispose the uncommitted transaction on failure. Blob writes can survive SQL rollback.
 
 Run a polling dispatcher that includes the producing endpoint. The writer never wakes the dispatcher or sends directly. Each unkeyed call generates a new `producer:<guid>` ID, also stored in `IncomingMessageId` as a source marker for tooling. Unkeyed writes do not require script 007.
 
@@ -125,7 +125,7 @@ await transaction.CommitAsync(cancellationToken);
 return result.OutgoingMessageId;
 ```
 
-Retry an uncertain commit on a new transaction with the same configured outbox, endpoint, operation name and key. Use well-formed Unicode and stable spelling including case, accents and spaces. Include tenant identity where necessary. A matching request returns the original ID even after outbox cleanup. A change to serialized bytes, effective headers (including contract and correlation), kind or scheduled instant throws `InvalidOperationException`. Header order and the replaced message ID are ignored. Use stable serialization across deployments. Roll back on failure. Competing transactions may wait, so keep transactions short and retry deadlocks from the beginning.
+Retry an uncertain commit on a new transaction with the same outbox table, endpoint, operation name and key. The writer resolves the schema and table names through the SQL catalog on each keyed call. Alternate spellings that SQL resolves to the same table share a key. Keep the table and schema names unchanged during the retry window. For endpoint, operation and key, use well-formed Unicode and stable spelling including case, accents and spaces. Include tenant identity where necessary. A matching request returns the original ID even after outbox cleanup. A change to serialized bytes, effective headers (including contract and correlation), kind or scheduled instant throws `InvalidOperationException`. Header order and the replaced message ID are ignored. Use stable serialization across deployments. Roll back on failure. Competing transactions may wait, so keep transactions short and retry deadlocks from the beginning.
 
 Choose a lifetime covering the full retry window plus transaction time. SQL starts it at insertion, rounded up to whole seconds (1 through 2,147,483,647). Retries do not extend it. After expiry the same key can create a fresh operation even if the old row remains pending. For unused expired keys, periodically run `DELETE TOP (1000) FROM MiniBus.ProducerKeys WHERE ExpiresUtc <= SYSUTCDATETIME()` in the appropriate schema until caught up.
 

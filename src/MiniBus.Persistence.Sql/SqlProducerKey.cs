@@ -14,7 +14,7 @@ public sealed record SqlProducerKey(string Operation, string Key, TimeSpan Reten
 /// <summary>Only a new enqueue needs the associated business write.</summary>
 public sealed record SqlProducerEnqueueResult(string OutgoingMessageId, bool IsDuplicate);
 
-internal sealed record SqlProducerReservation(byte[] ScopeHash, byte[] RequestHash, int Seconds)
+internal sealed record SqlProducerReservation(byte[] ScopeHash, byte[] RequestHash, int RetentionSeconds)
 {
     internal static SqlProducerReservation Create(
         string outbox, string endpoint, SqlProducerKey key, MiniBusOutboxOperation operation, MiniBusOutgoingMessage frozen)
@@ -75,13 +75,19 @@ internal sealed record SqlProducerReservation(byte[] ScopeHash, byte[] RequestHa
             IF @expiry <= SYSUTCDATETIME()
                 DELETE FROM {table} WHERE ScopeHash = @ScopeHash;
             ELSE IF @existing IS NOT NULL
-                SELECT CASE WHEN @request = @RequestHash THEN @existing ELSE N'' END;
+                SELECT @existing, CAST(IIF(@request = @RequestHash, 1, 0) AS bit) AS MatchesRequest;
             """;
         AddParameter(command, "@ScopeHash", ScopeHash);
         AddParameter(command, "@RequestHash", RequestHash);
-        var existing = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return existing is ""
-            ? throw new InvalidOperationException("The producer key already identifies a different outgoing operation.")
-            : (string?)existing;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+        if (!reader.GetBoolean(1))
+        {
+            throw new InvalidOperationException("The producer key already identifies a different outgoing operation.");
+        }
+        return reader.GetString(0);
     }
 }

@@ -70,6 +70,12 @@ public sealed class SqlMiniBusOutboxWriter
             throw new ArgumentException("Specify send, publish or schedule with a due time only for schedule.", nameof(operation));
         }
 
+        // Handler snapshots already contain headers and would ignore the producer's new identity.
+        if (!operation.MessageType.IsInstanceOfType(operation.Message))
+        {
+            throw new ArgumentException("Supply the original message instance for the declared producer contract.", nameof(operation));
+        }
+
         if (operation.Headers.Keys.Any(MiniBusMessageHeaders.IsRecoveryOrClaimCheckHeader))
         {
             throw new ArgumentException("Producer headers cannot include delivery or claim-check metadata.", nameof(operation));
@@ -82,7 +88,8 @@ public sealed class SqlMiniBusOutboxWriter
         if (key is not null)
         {
             operation = _serializer.Capture(operation, out var frozen);
-            reservation = SqlProducerReservation.Create(_tableNames.Outbox, endpointName, key, operation, frozen);
+            var outbox = await ResolveOutboxAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+            reservation = SqlProducerReservation.Create(outbox, endpointName, key, operation, frozen);
             var existing = await reservation.LockAndCheckAsync(connection, transaction, _tableNames.ProducerKeys, cancellationToken)
                 .ConfigureAwait(false);
             if (existing is not null)
@@ -97,6 +104,22 @@ public sealed class SqlMiniBusOutboxWriter
         await InsertAsync(connection, transaction, _tableNames, endpointName, id, id, serialized, cancellationToken, reservation)
             .ConfigureAwait(false);
         return new(id, IsDuplicate: false);
+    }
+
+    private async Task<string> ResolveOutboxAsync(
+        DbConnection connection, DbTransaction transaction, CancellationToken cancellationToken)
+    {
+        // Let the database resolve case and accent equivalence. Preserve the quoted name format
+        // used by existing keys when the configured spelling already matches the catalog.
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            DECLARE @objectId int = OBJECT_ID(@Outbox, N'U');
+            SELECT QUOTENAME(OBJECT_SCHEMA_NAME(@objectId)) + N'.' + QUOTENAME(OBJECT_NAME(@objectId));
+            """;
+        AddParameter(command, "@Outbox", _tableNames.Outbox);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string
+            ?? throw new InvalidOperationException("Cannot resolve the configured SQL outbox table for keyed enqueue.");
     }
 
     internal static async Task InsertAsync(
@@ -116,12 +139,12 @@ public sealed class SqlMiniBusOutboxWriter
         if (reservation is not null)
         {
             output = $"""
-                OUTPUT @ScopeHash, @RequestHash, @OutgoingMessageId, DATEADD(second, @Seconds, SYSUTCDATETIME())
+                OUTPUT @ScopeHash, @RequestHash, @OutgoingMessageId, DATEADD(second, @RetentionSeconds, SYSUTCDATETIME())
                 INTO {tableNames.ProducerKeys} (ScopeHash, RequestHash, OutgoingMessageId, ExpiresUtc)
                 """;
             AddParameter(command, "@ScopeHash", reservation.ScopeHash);
             AddParameter(command, "@RequestHash", reservation.RequestHash);
-            AddParameter(command, "@Seconds", reservation.Seconds);
+            AddParameter(command, "@RetentionSeconds", reservation.RetentionSeconds);
         }
 
         command.CommandText = $"""

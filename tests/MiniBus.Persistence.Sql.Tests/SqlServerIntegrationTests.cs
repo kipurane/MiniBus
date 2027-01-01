@@ -700,6 +700,125 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
     }
 
     [SqlServerFact]
+    public async Task Producer_EquivalentSqlNamesAndEmptyHeadersReuseOriginalId()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        var key = new SqlProducerKey("pay", "p1", TimeSpan.FromDays(1));
+        var id = Guid.NewGuid();
+        MiniBusOutboxOperation Request() => new(MiniBusOutboxOperationKind.Send,
+            new TestCommand(id), typeof(TestCommand), new Dictionary<string, string>(), null);
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync();
+        await using var first = await connection.BeginTransactionAsync();
+        var original = await db.CreateWriter().EnqueueOnceAsync(first, "Api", Request(), key);
+        await first.CommitAsync();
+
+        foreach (var (schema, table) in new[]
+        {
+            (db.SchemaName, "Outbox"),
+            (db.SchemaName, "outbox"),
+            (db.SchemaName.ToUpperInvariant(), "Outbox")
+        })
+        {
+            // Case-sensitive catalogs may resolve the alternate spelling to a different object.
+            if (await db.QueryScalarAsync<int>($"SELECT IIF(OBJECT_ID(N'[{schema}].[{table}]') = OBJECT_ID(N'{db.OutboxTableName}'), 1, 0)") == 0)
+            {
+                continue;
+            }
+
+            var writer = new SqlMiniBusOutboxWriter(
+                new MiniBusSqlPersistenceOptions { SchemaName = schema, OutboxTableName = table },
+                new SqlOutboxOperationSerializer(new JsonMessageSerializer()));
+            await using var retry = await connection.BeginTransactionAsync();
+            Assert.Equal(original with { IsDuplicate = true }, await writer.EnqueueOnceAsync(retry, "Api", Request(), key));
+            await retry.CommitAsync();
+        }
+        var row = Assert.Single(await db.CreateOutboxStore().ClaimPendingAsync(10));
+        Assert.Equal(original.OutgoingMessageId, row.Headers[MiniBusHeaderNames.MessageId]);
+        Assert.DoesNotContain(MiniBusHeaderNames.CorrelationId, row.Headers.Keys);
+        Assert.DoesNotContain(MiniBusHeaderNames.CausationId, row.Headers.Keys);
+    }
+
+    [SqlServerFact]
+    public async Task Producer_RejectsCapturedOperationsBeforeWriting()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        var transformer = new MiniBusClaimCheckMessageTransformer(new JsonMessageSerializer());
+        var captured = transformer.Capture(CreateOutboxOperation()) with { Headers = new Dictionary<string, string>() };
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync();
+        await using var tx = await connection.BeginTransactionAsync();
+        var key = new SqlProducerKey("pay", "p1", TimeSpan.FromDays(1));
+        await Assert.ThrowsAsync<ArgumentException>(() => db.CreateWriter().EnqueueOnceAsync(tx, "Api", captured, key));
+        await Assert.ThrowsAsync<ArgumentException>(() => db.CreateWriter().EnqueueAsync(tx, "Api", captured));
+        await tx.CommitAsync();
+        Assert.Equal(0, await db.CountRowsAsync(db.OutboxTableName));
+        Assert.Equal(0, await db.CountRowsAsync($"[{db.SchemaName}].ProducerKeys"));
+    }
+
+    [SqlServerFact]
+    public async Task Producer_LocksMissingKeyBeforeUploading()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await using var first = db.CreateConnection();
+        await using var second = db.CreateConnection();
+        await first.OpenAsync();
+        await second.OpenAsync();
+        await using var timeout = new SqlCommand("SET LOCK_TIMEOUT 500", second);
+        await timeout.ExecuteNonQueryAsync();
+        var gate = new GatedPayloadStore();
+        var writer = new SqlMiniBusOutboxWriter(
+            new MiniBusSqlPersistenceOptions { SchemaName = db.SchemaName },
+            new SqlOutboxOperationSerializer(new JsonMessageSerializer(),
+                new MiniBusClaimCheckOptions { Enabled = true, PayloadThresholdBytes = 1 }, gate));
+        var op = CreateOutboxOperation();
+        var key = new SqlProducerKey("pay", "p1", TimeSpan.FromDays(1));
+        await using var winner = await first.BeginTransactionAsync();
+        var pending = writer.EnqueueOnceAsync(winner, "Api", op, key);
+        try
+        {
+            await gate.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await using var contender = await second.BeginTransactionAsync();
+            var blocked = await Assert.ThrowsAsync<SqlException>(() =>
+                writer.EnqueueOnceAsync(contender, "Api", op, key));
+            Assert.Equal(1222, blocked.Number);
+            await contender.RollbackAsync();
+        }
+        finally
+        {
+            gate.Release.TrySetResult();
+            await pending;
+        }
+        await winner.CommitAsync();
+        await using var retry = await second.BeginTransactionAsync();
+        Assert.Equal((await pending) with { IsDuplicate = true }, await writer.EnqueueOnceAsync(retry, "Api", op, key));
+        await retry.CommitAsync();
+        Assert.Single(gate.Store.Writes);
+        Assert.Equal(1, await db.CountRowsAsync(db.OutboxTableName));
+    }
+
+    private sealed class GatedPayloadStore : IMiniBusClaimCheckPayloadStore
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public SqlPersistenceTests.RecordingClaimCheckPayloadStore Store { get; } = new();
+
+        public async Task<MiniBusClaimCheckPayloadReference> WriteAsync(BinaryData payload,
+            MiniBusClaimCheckPayloadWriteOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            if (!Started.TrySetResult())
+            {
+                throw new InvalidOperationException("Competing producer attempted a second upload.");
+            }
+            await Release.Task.WaitAsync(cancellationToken);
+            return await Store.WriteAsync(payload, options, cancellationToken);
+        }
+
+        public Task<BinaryData> ReadAsync(MiniBusClaimCheckPayloadReference reference, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+    }
+
+    [SqlServerFact]
     public async Task Producer_ConcurrentRetryWaitsForCommitAndReturnsOriginalId()
     {
         await using var db = await _fixture.CreateDatabaseAsync();
@@ -741,7 +860,8 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         Assert.Equal(0, await db.CountRowsAsync(db.OutboxTableName));
 
         await using var next = await connection.BeginTransactionAsync();
-        var original = await writer.EnqueueOnceAsync(next, "Api", CreateOutboxOperation(), key);
+        var operation = CreateOutboxOperation();
+        var original = await writer.EnqueueOnceAsync(next, "Api", operation, key);
         Assert.False(original.IsDuplicate);
         await next.CommitAsync();
         Assert.Equal(1, await db.QueryScalarAsync<int>($"SELECT COUNT(*) FROM {table} WHERE DATEDIFF(minute, SYSUTCDATETIME(), ExpiresUtc) BETWEEN 59 AND 60"));
@@ -752,7 +872,11 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         Assert.NotEqual(original.OutgoingMessageId, fresh.OutgoingMessageId);
         await expired.CommitAsync();
         Assert.Equal(1, await db.CountRowsAsync(table));
-        Assert.Equal(2, await db.CountRowsAsync(db.OutboxTableName));
+        var rows = await db.CreateOutboxStore().ClaimPendingAsync(10);
+        Assert.Equal(2, rows.Count);
+        var retained = Assert.Single(rows, row => row.OutgoingMessageId == original.OutgoingMessageId);
+        Assert.Equal(operation.Message, JsonSerializer.Deserialize<TestCommand>(retained.Body.ToArray()));
+        Assert.Contains(rows, row => row.OutgoingMessageId == fresh.OutgoingMessageId);
     }
 
     [SqlServerFact]
@@ -776,14 +900,18 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
             await Assert.ThrowsAnyAsync<ArgumentException>(() => writer.EnqueueOnceAsync(tx, "Api", op, invalid));
         }
 
+        await tx.CommitAsync();
+        Assert.Equal(0, await db.CountRowsAsync(db.OutboxTableName));
+        Assert.Equal(0, await db.CountRowsAsync($"[{db.SchemaName}].ProducerKeys"));
+        await using var valid = await connection.BeginTransactionAsync();
         var ids = new HashSet<string>();
         foreach (var (endpoint, scope) in new[] { ("Api", key), ("api", key), ("Api", key with { Operation = "páy" }), ("Api", key with { Key = "p1 " }) })
         {
-            var result = await writer.EnqueueOnceAsync(tx, endpoint, op, scope);
+            var result = await writer.EnqueueOnceAsync(valid, endpoint, op, scope);
             Assert.False(result.IsDuplicate);
             Assert.True(ids.Add(result.OutgoingMessageId));
         }
-        await tx.CommitAsync();
+        await valid.CommitAsync();
         Assert.Equal(4, await db.CountRowsAsync(db.OutboxTableName));
     }
 
@@ -841,6 +969,10 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         await using var retry = db.CreateConnection();
         await retry.OpenAsync();
         await using var transaction = await retry.BeginTransactionAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Writer().EnqueueOnceAsync(transaction, "Api", CreateOutboxOperation(), key));
+        Assert.Single(payloads.Writes);
+        Assert.Equal(0, await db.CountRowsAsync(db.OutboxTableName));
         var headers = op.Headers.Reverse().ToDictionary();
         headers[MiniBusHeaderNames.MessageId] = "ignored";
         var repeated = op with { Message = new TestCommand(command.Id), Headers = headers };
@@ -876,9 +1008,10 @@ public sealed class SqlServerIntegrationTests : IClassFixture<SqlServerIntegrati
         Assert.Equal(original with { IsDuplicate = true }, await writer.EnqueueOnceAsync(tx, "Api", op, key));
         var scheduled = op with { Kind = MiniBusOutboxOperationKind.Schedule, DueTime = DateTimeOffset.UtcNow };
         var later = key with { Operation = "schedule" };
-        await writer.EnqueueOnceAsync(tx, "Api", scheduled, later);
+        var scheduleResult = await writer.EnqueueOnceAsync(tx, "Api", scheduled, later);
         await Assert.ThrowsAsync<InvalidOperationException>(() => writer.EnqueueOnceAsync(tx, "Api",
             scheduled with { DueTime = scheduled.DueTime.Value.AddSeconds(1) }, later));
+        Assert.Equal(scheduleResult with { IsDuplicate = true }, await writer.EnqueueOnceAsync(tx, "Api", scheduled, later));
         await tx.CommitAsync();
         Assert.Equal(2, await db.CountRowsAsync(db.OutboxTableName));
     }

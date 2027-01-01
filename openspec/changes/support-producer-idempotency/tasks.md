@@ -12,6 +12,19 @@
 
 ## Verification
 
+### PR 100 review fixes
+
+`ACCEPT_EULA=Y python3 eng/verify.py sql --filter Producer_` first reproduced both defects on 1726509 (11 passed, two failed). After fixes all 13 selected cases passed in 30.3 seconds, zero failed or skipped. Both isolated runs cleaned up. Other fixtures were excluded by the filter.
+
+- 1.1 `Producer_EquivalentSqlNamesAndEmptyHeadersReuseOriginalId` exercises independently built messages without correlation or causation. It checks SQL-resolved schema and table variants when they identify the same object. The original implementation returned a fresh ID for the table case variant. `ResolveOutboxAsync` now uses catalog spelling. The separate-outbox test still returns independent IDs. `Producer_RejectsCapturedOperationsBeforeWriting` originally accepted a handler snapshot. Both writer methods now reject it and leave both tables empty.
+- 1.1 `Producer_LocksMissingKeyBeforeUploading` pauses the first upload before either row exists. A second connection receives SQL lock timeout 1222 without starting another upload. After commit, retry returns the original ID with one upload and one outbox row. The expiry test checks the old ID and payload alongside the new ID. Invalid keys leave both tables empty before valid requests start.
+- 1.2 The cleanup test now rejects a changed body with one upload and zero outbox rows before matching the original retry. The schedule conflict test retries the original schedule to verify its ID is intact. The query returns an explicit match flag and uses a named retention interval.
+- 1.3 The SQL guide describes catalog resolution, stable table names and original message inputs. Independent spec and standards reviewers rechecked the fixes without outstanding findings.
+- 2.1 `python3 eng/verify.py quick` passed 866 .NET, 96 runner and 20 client tests, zero failures or skips, plus the client build. Quick excludes the infrastructure fixtures and live Azure. `python3 eng/verify.py release` passed in 52.3 seconds including cleanup. `python3 eng/verify-sql-package.py` verified all seven scripts and built consumers on SDKs 10 and 11.
+- 2.1 `ACCEPT_EULA=Y ./eng/test-integration.sh --isolated --solution` passed in 158.9 seconds including successful cleanup. 994 passed, zero failed, 17 live Azure cases skipped. All 128 required cases passed (67 SQL Server, 23 SQL tooling, 15 SQL acceptance, 13 emulator, 10 Azurite). Totals overlap earlier selections. Hosted results and human coverage assessment remain pending.
+
+### Initial implementation at 1726509
+
 `ACCEPT_EULA=Y python3 eng/verify.py sql --filter Producer_` passed all 10 selected SQL Server tests after review in 27.7 seconds with no failures or skips. Other fixtures were excluded. Isolated SQL cleanup passed. The initial nine-test run preceded the additional outbox case.
 
 - 1.1 Migration 007 and `SqlMiniBusOutboxWriter.EnqueueOnceAsync` use transaction-held locks and a single INSERT with OUTPUT INTO. In `SqlServerIntegrationTests`, `Producer_ConcurrentRetryWaitsForCommitAndReturnsOriginalId` checks two connections, one business write, one dispatchable row and a duplicate response. `Producer_RollbackReleasesKeyAndExpiryAllowsFreshRequest` checks both tables after rollback, the SQL lifetime and replacement with the old outbox row retained. `Producer_ValidatesKeysAndSeparatesExactScopes` exercises blank, malformed and zero-lifetime inputs and exact endpoint, operation and key differences. `Producer_OutboxesSharingOneKeyTableHaveIndependentIds` checks two table names and retries. Existing `Producer_CommitPersistsBusinessDataAndDistinctOperationsWithoutInbox` covers unkeyed calls.

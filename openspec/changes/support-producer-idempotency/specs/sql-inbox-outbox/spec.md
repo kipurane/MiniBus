@@ -26,3 +26,15 @@ The SQL writer SHALL optionally deduplicate an enqueue within the exact outbox, 
 #### Scenario: Invalid key
 - **WHEN** a scope component is blank or retention is nonpositive
 - **THEN** validation fails before writing
+
+#### Scenario: Equivalent SQL identifiers
+- **WHEN** differently spelled schema or table names resolve to the same SQL table
+- **THEN** the same endpoint, operation and key share one reservation even with empty headers
+
+#### Scenario: Previously captured input
+- **WHEN** a producer supplies a handler snapshot with stale headers
+- **THEN** the writer rejects it before storing any row
+
+#### Scenario: Concurrent first insert
+- **WHEN** the winning transaction has locked an absent key and is uploading the body
+- **THEN** a competing transaction waits for the reservation before uploading or inserting
