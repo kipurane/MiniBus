@@ -752,7 +752,8 @@
           Give a second installment its own key.</li>
         <li><strong>Protect the receiver.</strong> The SQL inbox skips a previously committed logical message ID
           at the same endpoint. Commit handler SQL writes with the inbox and retain its records through the
-          longest retry and manual recovery window.</li>
+          longest retry and manual recovery window. Run <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Cli/README.md#deployment-doctor"><code>minibus doctor</code></a>
+          to check declared inbox use, retention and broker duplicate detection. Investigate unavailable evidence before replay.</li>
         <li><strong>Protect the charge.</strong> Rolling back SQL cannot undo a provider call. Pass the same payment
           key on every attempt if the provider supports it. After a timeout, check the provider’s records
           before attempting another charge.</li>

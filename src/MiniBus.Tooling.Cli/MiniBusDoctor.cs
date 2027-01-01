@@ -66,7 +66,13 @@ internal static class MiniBusDoctor
             checks.AddRange(deployment.Evaluate());
             var broker = setting(MiniBusBrokerCli.ManagementSetting);
             if (string.IsNullOrWhiteSpace(broker))
+            {
                 checks.Add(DeploymentCheck.Unavailable("broker", $"Set {MiniBusBrokerCli.ManagementSetting}."));
+                foreach (var (index, _) in deployment.Queues.Index())
+                    checks.Add(Detection($"queues[{index}]", null));
+                foreach (var (index, _) in deployment.Subscriptions.Index())
+                    checks.Add(Detection($"subscriptions[{index}].topic", null));
+            }
             else
             {
                 var client = new Lazy<ServiceBusAdministrationClient>(() => new(broker));
@@ -93,6 +99,12 @@ internal static class MiniBusDoctor
                 }, "Expected failure and retry counts for each endpoint within five minutes.", token).ConfigureAwait(false));
         }
 
+        return await WriteReportAsync(checks, format, output, token).ConfigureAwait(false);
+    }
+
+    internal static async Task<int> WriteReportAsync(IReadOnlyList<DeploymentCheck> checks, string format,
+        TextWriter output, CancellationToken token)
+    {
         var report = format == "json" ? JsonSerializer.Serialize(checks, Json)
             : string.Join(Environment.NewLine, checks.Select(c => $"{c.Status,-12} {c.Check,-25} {c.Detail}".TrimEnd()));
         await output.WriteLineAsync(report.AsMemory(), token).ConfigureAwait(false);
@@ -106,24 +118,46 @@ internal static class MiniBusDoctor
             return true;
         }, "Container inaccessible.", token);
 
+    private static DeploymentCheck Detection(string entity, (bool Enabled, TimeSpan Window)? evidence)
+    {
+        var name = $"{entity}.duplicateDetection";
+        return evidence switch
+        {
+            null => DeploymentCheck.Unavailable(name, "Broker metadata unavailable."),
+            (false, _) => new(name, "warning", "Duplicate detection disabled. Repeated sends can enqueue multiple copies."),
+            (true, var window) => new(name, "pass", $"Filters repeated sends within {window:c}. Redelivery is still possible.")
+        };
+    }
+
     internal static async Task<List<DeploymentCheck>> InspectBrokerAsync(Deployment deployment,
         Func<ServiceBusAdministrationClient> client, CancellationToken token)
     {
         var results = new List<DeploymentCheck>();
         foreach (var (index, queue) in deployment.Queues.Index())
-            results.Add(await ProbeAsync($"queues[{index}]", async () =>
+        {
+            var id = $"queues[{index}]";
+            (bool, TimeSpan)? detection = null;
+            results.Add(await ProbeAsync(id, async () =>
             {
                 var properties = (await client().GetQueueAsync(queue, token).ConfigureAwait(false)).Value;
+                detection = (properties.RequiresDuplicateDetection, properties.DuplicateDetectionHistoryTimeWindow);
                 return properties.Status == EntityStatus.Active
                     && properties.RequiresSession == deployment.SessionQueues.Contains(queue, StringComparer.OrdinalIgnoreCase);
             }, "Queue inactive or session mode mismatch.", token).ConfigureAwait(false));
+            results.Add(Detection(id, detection));
+        }
 
         foreach (var (index, sub) in deployment.Subscriptions.Index())
         {
             var id = $"subscriptions[{index}]";
+            (bool, TimeSpan)? detection = null;
             results.Add(await ProbeAsync($"{id}.topic", async () =>
-                (await client().GetTopicAsync(sub.Topic, token).ConfigureAwait(false)).Value.Status == EntityStatus.Active,
-                "Topic inactive.", token).ConfigureAwait(false));
+            {
+                var properties = (await client().GetTopicAsync(sub.Topic, token).ConfigureAwait(false)).Value;
+                detection = (properties.RequiresDuplicateDetection, properties.DuplicateDetectionHistoryTimeWindow);
+                return properties.Status == EntityStatus.Active;
+            }, "Topic inactive.", token).ConfigureAwait(false));
+            results.Add(Detection($"{id}.topic", detection));
             results.Add(await ProbeAsync(id, async () =>
             {
                 var properties = (await client().GetSubscriptionAsync(sub.Topic, sub.Name, token).ConfigureAwait(false)).Value;
