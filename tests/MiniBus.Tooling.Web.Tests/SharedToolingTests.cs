@@ -52,6 +52,7 @@ public sealed class SharedToolingTests
     [InlineData("inbox", "Viewer.Billing", "", false)]
     [InlineData("quarantine-risk", "Administrator.Billing", "?operationId=11111111-1111-1111-1111-111111111111")]
     [InlineData("catalog", "Administrator.Billing", "")]
+    [InlineData("catalog/activity", "Administrator.Billing", "")]
     [InlineData("health", "Administrator.Billing", "")]
     [InlineData("sagas", "Administrator.Billing", "")]
     [InlineData("timeline/message/{messageId}", "Administrator.Billing", "")]
@@ -145,7 +146,7 @@ public sealed class SharedToolingTests
         string role = "Viewer.Billing", string query = "", bool https = true, bool register = true, string? topic = null)
     {
         var builder = WebApplication.CreateBuilder();
-        if (path == "catalog") ((IConfigurationBuilder)builder.Configuration).Add(new RejectCatalogRead());
+        if (path is "catalog" or "catalog/activity") ((IConfigurationBuilder)builder.Configuration).Add(new RejectCatalogRead());
         var shared = builder.Configuration.GetSection("MiniBus:Tooling:Shared");
         shared["Endpoint"] = "Billing";
         shared["Environment"] = "Production";
@@ -187,6 +188,7 @@ public sealed class SharedToolingTests
         public override bool TryGet(string key, out string? value)
         {
             Assert.False(key.Equals("MiniBus:Tooling:CatalogFile", StringComparison.OrdinalIgnoreCase));
+            Assert.False(key.Equals("MiniBus:Tooling:ActivityFile", StringComparison.OrdinalIgnoreCase));
             return base.TryGet(key, out value);
         }
     }
