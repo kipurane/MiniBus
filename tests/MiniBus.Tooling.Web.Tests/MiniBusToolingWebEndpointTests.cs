@@ -79,7 +79,7 @@ public sealed class MiniBusToolingWebEndpointTests
         app.MapMiniBusToolingWebApi();
         var routes = ((IEndpointRouteBuilder)app).DataSources
             .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>().ToArray();
-        Assert.Equal(15, routes.Length);
+        Assert.Equal(16, routes.Length);
 
         foreach (var route in routes)
         {

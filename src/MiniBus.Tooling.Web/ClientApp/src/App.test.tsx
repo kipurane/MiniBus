@@ -409,3 +409,33 @@ it("distinguishes a context named Ungrouped from a missing context", async () =>
   expect(screen.getByText("Ungrouped")).toBeTruthy();
   expect(screen.getByText("Ungrouped (no context)")).toBeTruthy();
 });
+
+it("separates duplicate evidence and drops stale quarantine previews", async () => {
+  click("outbox");
+  const row = { statusName: "Quarantined", endpointName: "Billing", attemptCount: 2 };
+  await respond(1, ["one", "two", "three"].map(id => ({ ...row, id, outgoingMessageId: "out-" + id })));
+  click("out-one");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/quarantine-risk?operationId=one", expect.anything());
+  click("out-two");
+  await respond(3, { outgoingMessageId: "out-two", checkedUtc: "now",
+    acceptance: { source: "Broker trace", atUtc: "10:00" },
+    receivers: [{ endpoint: "Inventory", processedUtc: "10:01", effect: null },
+      { endpoint: "Payments", processedUtc: null, effect: { source: "Ledger", atUtc: "10:02" } }] });
+  const inventory = screen.getByText("Inventory");
+  expect(screen.getByText("10:01")).toBeTruthy();
+  expect(screen.getByText("10:02")).toBeTruthy();
+  await respond(2, { outgoingMessageId: "out-one", receivers: [] });
+  expect(screen.getByText("Inventory")).toBe(inventory);
+  expect(screen.getByText(/Broker trace/)).toBeTruthy();
+  expect(screen.getByText(/SQL inbox/)).toBeTruthy();
+  expect(screen.getByText(/Ledger/)).toBeTruthy();
+  expect(screen.getAllByText("Unknown")).toHaveLength(2);
+  click("out-three");
+  expect(screen.queryByText("Inventory")).toBeNull();
+  await respond(4, { outgoingMessageId: "out-three", receivers: [] });
+  expect(screen.getByText(/Receivers unknown/)).toBeTruthy();
+  expect(screen.getByText(/Replay can repeat/)).toBeTruthy();
+  click("out-one");
+  await respond(5, {}, 404);
+  expect(screen.getByText(/still quarantined/)).toBeTruthy();
+});

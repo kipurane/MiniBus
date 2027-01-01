@@ -18,6 +18,8 @@ Retain and back up MiniBus.OutboxRecovery for the investigation window independe
 
 ## Preview and reconcile
 
+For a read-only check, open the [local duplicate risk preview](../src/MiniBus.Tooling.Web/README.md#quarantine-duplicate-risk). It compares supplied broker and ledger evidence with current SQL inbox records. The SQL procedure below separately records a recovery ticket.
+
 1. Confirm the environment, database, endpoint and operation ID from [quarantine monitoring](../src/MiniBus.Persistence.Sql/README.md#retries-and-quarantine). Have a privileged investigator check the failure and verify the repair and any referenced payload. Use an autocommit session with a finite command timeout.
 2. Run only the preview with the actual operation ID. It records a ticket without changing dispatch state. Verify the endpoint, outgoing message ID, attempts and quarantine time.
 

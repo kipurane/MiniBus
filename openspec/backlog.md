@@ -64,7 +64,7 @@ Extend [Tooling Core](../src/MiniBus.Tooling.Core) and [Tooling Web](../src/Mini
 
 #### P0 — Assess duplicate risk before quarantine recovery
 
-- [ ] **UI-27 · Show duplicate risk in the quarantine recovery preview.** Build this read-only view first, before enabling UI-23. Follow the [recovery guide](../docs/recover-outbox.md) from the stored outgoing ID to each authorized receiver's inbox. Show broker acceptance, committed processing and confirmed business effects separately, with source and time. Mark missing, expired or inaccessible evidence as unknown without revealing restricted endpoints. Test a crash after acceptance, mixed subscriber outcomes and expired inbox history. Never infer that replay is safe from an empty search.
+- [x] **UI-27 · Show duplicate risk in the quarantine recovery preview.** The [local read-only view](../src/MiniBus.Tooling.Web/README.md#quarantine-duplicate-risk) compares supplied broker and ledger confirmations with current inbox evidence for authorized receivers by stored outgoing ID. [Verification](changes/preview-quarantine-risk/tasks.md#verification) covers a crash after acceptance, mixed outcomes, expired history and restricted access. Follow the [recovery guide](../docs/recover-outbox.md) before any requeue. UI-23 remains separate.
 
 #### P0 — Discover the system and inspect an endpoint
 
