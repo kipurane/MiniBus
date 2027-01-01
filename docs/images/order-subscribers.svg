@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 288" font-family="system-ui, sans-serif" font-size="17" text-anchor="middle" fill="#e8edf7">
+  <title>Three subscriptions each receive a copy of the OrderPlaced event</title>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path fill="#7dd3fc" d="M0 0 6 3 0 6Z"/></marker>
+  </defs>
+  <rect width="460" height="288" rx="16" fill="#101931"/>
+  <g fill="#203452" stroke="#426289">
+    <rect x="18" y="103" width="170" height="82" rx="10"/>
+    <rect x="270" y="24" width="172" height="60" rx="10"/>
+    <rect x="270" y="114" width="172" height="60" rx="10"/>
+    <rect x="270" y="204" width="172" height="60" rx="10" fill="#163a3c" stroke="#65c7ad"/>
+  </g>
+  <g fill="none" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M188 144H268"/><path d="M228 144V54H268"/><path d="M228 144V234H268"/>
+  </g>
+  <circle cx="228" cy="144" r="4" fill="#7dd3fc"/>
+  <text x="103" y="137" font-weight="650">OrderPlaced</text>
+  <text x="103" y="162" fill="#7dd3fc" font-size="15">Service Bus topic</text>
+  <text x="356" y="60">Notifications</text>
+  <text x="356" y="150">Analytics</text>
+  <text x="356" y="240" fill="#a7f3d0" font-weight="650">Loyalty points</text>
+</svg>

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 338" font-family="system-ui, sans-serif" font-size="16" text-anchor="middle" fill="#e8edf7">
+  <title>Checkout waits for Inventory</title>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path fill="#7dd3fc" d="M0 0 6 3 0 6Z"/></marker>
+  </defs>
+  <rect width="480" height="338" rx="16" fill="#101931"/>
+  <path d="M64 53V301M181 53V301M298 53V301M415 53V301" stroke="#455374" stroke-dasharray="4 5"/>
+  <g fill="#203452" stroke="#426289">
+    <rect x="11" y="16" width="106" height="38" rx="8"/>
+    <rect x="128" y="16" width="106" height="38" rx="8"/>
+    <rect x="245" y="16" width="106" height="38" rx="8"/>
+    <rect x="362" y="16" width="106" height="38" rx="8"/>
+  </g>
+  <g font-weight="650">
+    <text x="64" y="41">Customer</text><text x="181" y="41">Checkout</text>
+    <text x="298" y="41">Billing</text><text x="415" y="41">Inventory</text>
+  </g>
+  <g stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M64 96H181"/><path d="M181 137H298"/><path d="M298 178H181" stroke-dasharray="5 3"/><path d="M181 219H415"/>
+  </g>
+  <text x="122" y="86">Order</text>
+  <text x="240" y="127">Invoice</text>
+  <text x="240" y="168" fill="#a7f3d0">Saved</text>
+  <text x="298" y="209" stroke="#101931" stroke-width="5" paint-order="stroke">Reserve stock</text>
+  <path d="M415 260H181" stroke="#fca5a5" stroke-width="2" stroke-dasharray="5 4"/>
+  <path d="M174 253l14 14m0-14-14 14" stroke="#fca5a5" stroke-width="3"/>
+  <text x="298" y="250" fill="#fca5a5" stroke="#101931" stroke-width="5" paint-order="stroke">Timeout</text>
+  <rect x="20" y="284" width="440" height="38" rx="8" fill="#402535"/>
+  <text x="240" y="309" font-weight="650" fill="#fecaca">Checkout fails after Billing commits</text>
+</svg>

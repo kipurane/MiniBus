@@ -4,65 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MiniBus — Reliable messaging for Azure Functions</title>
+  <link rel="stylesheet" href="site.css" />
   <style>
-    :root {
-      --bg: #0b1020;
-      --panel: #111832;
-      --panel-2: #151f3d;
-      --text: #e8edf7;
-      --muted: #aeb9cf;
-      --line: #2a355b;
-      --accent: #7dd3fc;
-      --accent-2: #a7f3d0;
-      --warn: #fde68a;
-      --bad: #fca5a5;
-      --good: #86efac;
-      --code: #07101f;
-      --shadow: rgba(0,0,0,.35);
-      --radius: 18px;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-      --sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    }
-
-    * { box-sizing: border-box; }
-
-    body {
-      margin: 0;
-      font-family: var(--sans);
-      background:
-        radial-gradient(circle at 15% 0%, rgba(125, 211, 252, .18), transparent 28rem),
-        radial-gradient(circle at 80% 10%, rgba(167, 243, 208, .12), transparent 28rem),
-        var(--bg);
-      color: var(--text);
-      line-height: 1.55;
-    }
-
-    a { color: var(--accent); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-
-    .shell {
-      width: min(1180px, calc(100vw - 40px));
-      margin: 0 auto;
-      padding: 36px 0 64px;
-    }
-
-    .masthead, .actions {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 20px;
-      font-weight: 650;
-    }
-    .masthead { justify-content: space-between; }
-    .brand { font-size: 1.4rem; letter-spacing: -.04em; }
-    .brand small { color: var(--accent-2); font-size: .85rem; letter-spacing: 0; margin-left: 8px; }
-    .primary {
-      background: var(--accent);
-      color: var(--bg);
-      padding: 11px 20px;
-      border-radius: 9px;
-    }
-
     .card {
       background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.025));
       border: 1px solid rgba(255,255,255,.1);
@@ -75,17 +18,9 @@
       overflow-wrap: anywhere;
     }
 
-    h1 {
-      font-size: clamp(2.4rem, 6vw, 4.8rem);
-      line-height: 1.05;
-      margin: 0 0 20px;
-      letter-spacing: -.055em;
-    }
-    h1 span { display: block; color: var(--accent-2); }
     #overview { padding: clamp(36px, 5vw, 72px) 0; }
-    .lead { font-size: 1.2rem; max-width: 60ch; margin-bottom: 24px; }
     .features { margin-top: 48px; }
-    .features a { display: block; color: var(--text); font-size: 1.2rem; font-weight: 650; }
+    .features > div > a { display: block; color: var(--text); font-size: 1.2rem; font-weight: 650; }
     .features svg {
       display: block;
       width: 30px;
@@ -107,19 +42,6 @@
     summary h3 { display: inline; color: var(--text); margin-left: 8px; }
     summary:hover h3 { color: var(--accent); }
 
-    h2 {
-      font-size: clamp(1.6rem, 3vw, 2.3rem);
-      letter-spacing: -.035em;
-      margin: 0 0 14px;
-    }
-
-    h3 {
-      font-size: 1.18rem;
-      margin: 22px 0 8px;
-      letter-spacing: -.015em;
-    }
-
-    p { color: var(--muted); margin: 0 0 14px; }
     #tooling figure { margin: 20px auto; max-width: 900px; }
     #tooling img { display: block; width: 100%; height: auto; border-radius: 10px; }
     #tooling figcaption { margin-top: 8px; color: var(--muted); font-size: .95rem; }
@@ -176,26 +98,6 @@
     .mini-card h3 { margin-top: 0; }
     .mini-card p:last-child { margin-bottom: 0; }
 
-    .comparison {
-      width: 100%;
-      border-collapse: collapse;
-      table-layout: fixed;
-      font-size: .95rem;
-      overflow-wrap: anywhere;
-    }
-    .comparison th, .comparison td {
-      padding: 12px 14px;
-      text-align: left;
-      vertical-align: top;
-      border-bottom: 1px solid var(--line);
-    }
-    .comparison thead th:first-child { width: 20%; }
-    .comparison thead th { background: var(--code); }
-    .comparison td { color: var(--muted); }
-    .comparison [scope="rowgroup"] { color: var(--accent); background: rgba(125,211,252,.08); }
-    .comparison td:last-child, .comparison thead th:last-child { background: rgba(167,243,208,.06); }
-    .comparison thead th:last-child { color: var(--accent-2); }
-
     .comparison .key-benefit td:last-child {
       background: rgba(167,243,208,.13);
       box-shadow: inset 3px 0 var(--accent-2);
@@ -203,14 +105,6 @@
     }
     .comparison .key-benefit strong { color: var(--accent-2); }
     .comparison .badge { display: block; width: fit-content; margin-bottom: 5px; }
-
-    @media screen and (max-width: 760px) {
-      .comparison, .comparison tbody, .comparison tr, .comparison th, .comparison td { display: block; }
-      .comparison thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-      .comparison th[scope="row"] { border: 0; padding-bottom: 0; }
-      .comparison td::before { display: block; font-weight: 700; color: var(--text); content: "Service Bus"; }
-      .comparison td:last-child::before { color: var(--accent-2); content: "With MiniBus"; }
-    }
 
     .callout {
       border-left: 4px solid var(--accent);
@@ -487,23 +381,18 @@
     }
 
     @media (max-width: 540px) {
-      .shell { width: calc(100vw - 24px); padding-top: 12px; }
       details { padding-inline: 14px; }
       .step { gap: 8px; padding: 10px; }
     }
 
     @media print {
       .journey li, .journey strong { background: white; color: #111; border-color: #555; }
-      body { background: #fff; color: #111; }
       .card, .mini-card, .step, .matrix-row { box-shadow: none; border-color: #ddd; background: #fff; }
       p, .muted, .step span, .matrix-row span { color: #333; }
-      h1, h2, h3, h1 span, summary h3 { color: #111; }
       pre { background: #f7f7f7; color: #111; border-color: #ddd; white-space: pre-wrap; }
       .flow svg, .grid-2 .flow svg { min-width: 0; }
-      .comparison tr { break-inside: avoid; }
       .comparison .key-benefit strong, .comparison .badge { color: #111; }
       .comparison .key-benefit td:last-child { box-shadow: none; }
-      .comparison th, .comparison td { color: #111 !important; background: white !important; }
       details::details-content { content-visibility: visible; }
     }
   </style>
@@ -517,9 +406,10 @@
 
     <section id="overview" aria-labelledby="headline">
       <h1 id="headline">Reliable messaging for <span>Azure Functions</span></h1>
-      <p class="lead">MiniBus retries transient failures in your C# handlers. With the SQL inbox and outbox, it skips completed work when Azure Service Bus redelivers a message and resumes pending sends after a crash.</p>
+      <p class="lead">MiniBus helps .NET applications finish the work they accept. Azure Service Bus holds messages between steps, and MiniBus coordinates retries, SQL transactions and long-running workflows.</p>
       <nav class="actions" aria-label="Explore MiniBus">
         <a class="primary" href="#start">Run the sample</a>
+        <a href="why-minibus.html">Why MiniBus? →</a>
         <a href="#showcase">Interactive showcase ↓</a>
         <a href="#guide">Developer guide ↓</a>
         <a href="#performance">Performance ↓</a>
@@ -529,25 +419,25 @@
 
       <div class="features grid-3">
         <div>
-          <a href="#handlers">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18"/></svg>
-            Test handlers without Azure
-          </a>
-          <p>Pass a typed message straight to your handler in a unit test. No Functions host or broker required.</p>
-        </div>
-        <div>
           <a href="#operations">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m0 1 2 2 5-5"/></svg>
-            Recover after a crash
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6Z M8 12l3 3 5-6"/></svg>
+            Protect accepted work
           </a>
-          <p>Save an invoice and queue its receipt in one SQL transaction. If the worker stops after the transaction commits, another worker can dispatch the receipt command.</p>
+          <p>Save an order and its billing request in one SQL transaction. If a worker crashes, the outbox keeps the request ready for dispatch.</p>
         </div>
         <div>
           <a href="#sagas">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="19" cy="19" r="3"/><path d="M8 12h1q3 0 3-3v-1q0-3 4-3M9 12q3 0 3 3v1q0 3 4 3"/></svg>
-            Track long-running workflows
+            Keep other work moving
           </a>
-          <p>Use a saga to follow an invoice across messages and act if payment misses its deadline.</p>
+          <p>Billing can issue invoices while Inventory is offline. A saga saves each invoice’s payment status in SQL and checks it at the deadline.</p>
+        </div>
+        <div>
+          <a href="#tooling-timeline">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m0 1 2 2 5-5"/></svg>
+            Find and recover failed steps
+          </a>
+          <p>MiniBus retries temporary failures. If retries run out, trace the order in the timeline and <a href="#showcase">recover the reservation</a> without issuing another invoice.</p>
         </div>
       </div>
     </section>
@@ -573,6 +463,7 @@
 
     <section id="guide" aria-labelledby="guide-title">
       <h2 id="guide-title">Developer guide</h2>
+      <p><a href="why-minibus.html">Compare synchronous checkout with messaging</a> or <a href="#handlers">see how to test C# handlers without Azure</a>.</p>
     <details id="terminology" class="card">
       <summary><h3>Message terminology</h3></summary>
       <h4>Who handles a message?</h4>
