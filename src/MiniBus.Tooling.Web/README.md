@@ -147,7 +147,11 @@ Set `MiniBus__Tooling__Sql__OutboxClaimLeaseSeconds` to the dispatcher lease rou
 
 Choose **Health** and use **Refresh** to take a new snapshot. The protected `GET /api/tooling/health` route returns the same observations as [minibus health](../MiniBus.Tooling.Cli/README.md#operational-health). Check each UTC timestamp. Missing sources and unknown counts display as unavailable, while measured zero stays visible.
 
-**Historical counts** means the processing export was older than five minutes when the server returned the snapshot (`processing.isStale`). You can still inspect the affected messages. Check the exporter and refresh to confirm a newer timestamp and a cleared warning. An open snapshot does not update automatically.
+**Historical counts** means the processing export was older than five minutes when the server returned the snapshot (`processing.isStale`). You can still inspect the affected messages. Check the exporter and refresh to confirm a newer timestamp and a cleared warning. Health starts in manual mode.
+
+For live updates, choose 10, 30 (default) or 60 seconds and select **Start monitoring**. The first read starts immediately if idle. The interval starts after each read finishes, including a failed request. Changing it restarts the wait. **Refresh** is disabled during reads.
+
+**Pause** cancels the current read and keeps the last displayed snapshot. **Resume** reads again. Opening a highlighted count suspends monitoring until you return to the snapshot. Leaving Health resets monitoring. Watch the individual source times during recovery. SQL can be unavailable while processing remains current.
 
 - Configure SQL as above and apply scripts through 006. Inspect a highlighted retry or quarantine count for an example outgoing message. Overdue sagas are active records idle for at least 24 hours across the schema. The linked search uses a representative correlation ID.
 - Set `MiniBus__Tooling__ServiceBus__ManagementConnectionString` on the server for queue and subscription inventory. Use a namespace management credential only in a trusted host. Selecting a dead-letter count fills in the destination. **Peek** requires the separate Listen setting under [Dead-letter samples](#dead-letter-samples).

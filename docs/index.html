@@ -1535,8 +1535,9 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
       </figure>
 
       <h3>Check when the workers last reported</h3>
-      <p>Health takes a snapshot each time you refresh. If the processing export was more than five minutes old
-        at that point, the dashboard labels it <strong>Historical counts</strong>. Check the worker’s telemetry
+      <p>Health starts with a single snapshot. Choose <strong>Start monitoring</strong> for automatic updates
+        10, 30 or 60 seconds after each read. Pause to inspect a snapshot and resume to read again. If the processing export was more than five minutes old
+        when read, the dashboard labels it <strong>Historical counts</strong>. Check the worker’s telemetry
         exporter, then refresh and confirm that the observation time advances and the warning clears.</p>
       <figure>
         <a href="images/tooling-historical.png">

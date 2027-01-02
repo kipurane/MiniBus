@@ -13,6 +13,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   requests.length = 0;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -252,7 +253,9 @@ it("marks historical processing counts and clears the warning on refresh", async
 
 it("keeps the newest health observation and targets affected records", async () => {
   click("health");
-  click("Refresh");
+  click("Start monitoring");
+  click("Pause");
+  click("Resume");
   const observedUtc = "2026-01-02T03:04:05Z";
   await respond(2, {
     sql: { observedUtc, endpoints: [{ endpointName: "A & B", retries: 2, retryMessageId: "a+b",
@@ -277,6 +280,7 @@ it("keeps the newest health observation and targets affected records", async () 
   click("Peek");
   expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?topic=Orders&subscription=Billing&limit=20", expect.anything());
   click("← Back to snapshot");
+  click("Pause");
   click("Refresh");
   expect(screen.queryByText("2 ↗")).toBeNull();
   await respond(7, { sql: null, processing: null, broker: null });
@@ -803,4 +807,103 @@ it("searches only the shared graph and treats hidden and unknown bookmarks alike
     expect(screen.queryByText("→ Event")).toBeNull();
   }
   expect(requests).toHaveLength(1);
+});
+
+async function advance(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+}
+
+it("serializes health reads, resets the delay and discards cancelled snapshots", async () => {
+  vi.useFakeTimers();
+  click("health");
+  const interval = screen.getByLabelText("Refresh interval") as HTMLSelectElement;
+  expect([...interval.options].map(option => option.value)).toEqual(["10", "30", "60"]);
+  expect(interval.value).toBe("30");
+  await respond(1, {});
+  await advance(90000);
+  expect(requests).toHaveLength(2);
+  click("Start monitoring");
+  click("Refresh");
+  await advance(90000);
+  expect(requests).toHaveLength(3);
+  const processing = { observedUtc: "2026-01-02T03:04:05Z", endpoints: [] };
+  await respond(2, { processing });
+  await advance(29000);
+  fireEvent.change(interval, { target: { value: "60" } });
+  await advance(59999);
+  expect(requests).toHaveLength(3);
+  await advance(1);
+  expect(requests).toHaveLength(4);
+  click("Pause");
+  expect(vi.mocked(fetch).mock.calls[3][1]?.signal?.aborted).toBe(true);
+  await advance(90000);
+  expect(requests).toHaveLength(4);
+  expect(screen.getByText("No processing observations")).toBeTruthy();
+  click("Resume");
+  await respond(4, { processing: { ...processing, endpoints: [{ endpointName: "Recent", failures: 0 }] } });
+  await respond(3, {});
+  expect(screen.getByText("Recent")).toBeTruthy();
+  click("Pause");
+  await advance(90000);
+  expect(requests).toHaveLength(5);
+  click("Resume");
+  click("inbox");
+  expect(vi.mocked(fetch).mock.calls[5][1]?.signal?.aborted).toBe(true);
+  await advance(90000);
+  expect(requests).toHaveLength(7);
+});
+
+it("tracks a stalled processing export independently of SQL and retries failed snapshots", async () => {
+  vi.useFakeTimers();
+  click("health");
+  fireEvent.change(screen.getByLabelText("Refresh interval"), { target: { value: "10" } });
+  click("Start monitoring");
+  const observedUtc = "2026-01-02T03:04:05Z";
+  const fresh = "2026-01-02T03:12:05Z";
+  const sql = { observedUtc, endpoints: [], overdueSagas: 0 };
+  const processing = { observedUtc, isStale: false, endpoints: [{ endpointName: "Billing", failures: 0, retries: null }] };
+  await respond(1, { sql, processing });
+  await advance(10000);
+  await respond(2, { sql: { ...sql, observedUtc: fresh }, processing: { ...processing, isStale: true } });
+  expect(screen.getByText(/Historical counts/)).toBeTruthy();
+  expect(screen.getByText("Observed 2026-01-02 03:04:05 UTC")).toBeTruthy();
+  expect(screen.getByText("Observed 2026-01-02 03:12:05 UTC")).toBeTruthy();
+  await advance(10000);
+  await respond(3, { sql: null, processing: { ...processing, observedUtc: fresh } });
+  expect(screen.queryByText(/Historical counts/)).toBeNull();
+  expect(screen.getByText("0")).toBeTruthy();
+  expect(within(screen.getByText("SQL dispatch").closest("section")!).getByText("Unavailable")).toBeTruthy();
+  await advance(10000);
+  await respond(4, {}, 503);
+  expect(screen.getByText("Health snapshot unavailable.")).toBeTruthy();
+  expect(screen.queryByText("Billing")).toBeNull();
+  await advance(10000);
+  await respond(5, { sql: { ...sql, observedUtc: fresh }, processing: { ...processing, observedUtc: fresh } });
+  expect(screen.getByText("No retained operations")).toBeTruthy();
+  expect(screen.getAllByText("Observed 2026-01-02 03:12:05 UTC")).toHaveLength(2);
+});
+
+it("retains live results on manual refresh cancellation and suspends reads in details", async () => {
+  vi.useFakeTimers();
+  click("health");
+  click("Start monitoring");
+  await respond(1, { processing: { observedUtc: "2026-01-02T03:04:05Z",
+    endpoints: [{ endpointName: "Billing", failures: 2, failedMessageId: "invoice" }] } });
+  click("Refresh");
+  click("Pause");
+  await respond(2, {});
+  expect(screen.getByText("2 ↗")).toBeTruthy();
+  click("Resume");
+  click("2 ↗");
+  expect(vi.mocked(fetch).mock.calls[3][1]?.signal?.aborted).toBe(true);
+  await respond(3, {});
+  await advance(90000);
+  expect(requests).toHaveLength(5);
+  click("← Back to snapshot");
+  expect(screen.getByText("2 ↗")).toBeTruthy();
+  await advance(29999);
+  expect(requests).toHaveLength(5);
+  await advance(1);
+  expect(requests).toHaveLength(6);
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/health", expect.anything());
 });
