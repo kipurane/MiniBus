@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
 import { getJson } from "./api";
+import { groupEndpoints, ungrouped } from "./endpointGroups";
+import { SystemMap, type Declaration } from "./SystemMap";
 
-type Endpoint = {
+export type Endpoint = {
+  variants: Declaration[];
   environment: string;
   endpoint: string;
   replicaCount: number;
   hasConflict: boolean;
   metadata?: { context?: string; description?: string; owner?: string; tags?: string[] };
 };
-
-const ungrouped = "Ungrouped (no context)";
 
 type Sample = Pick<Endpoint, "environment" | "endpoint"> & {
   attempts: number;
@@ -42,6 +43,7 @@ function Filter({ label, options, value, change }: {
 export function Catalog() {
   const [entries, setEntries] = useState<Endpoint[]>();
   const [failed, setFailed] = useState(false);
+  const [map, setMap] = useState(false);
   const [flat, setFlat] = useState(false);
 
   const [activity, setActivity] = useState<Activity | null>();
@@ -73,6 +75,8 @@ export function Catalog() {
   if (!entries) return <p role="status">Loading catalog…</p>;
   if (!entries.length) return <p>No endpoints declared.</p>;
 
+  if (map) return <SystemMap entries={entries} back={() => setMap(false)} />;
+
   const samples = new Map(activity?.endpoints.map(row => [identity(row), row]));
   const rows = entries.map(entry => {
     const sample = samples.get(identity(entry));
@@ -86,12 +90,7 @@ export function Catalog() {
     && (!tag || row.metadata?.tags?.includes(tag))
     && (!health || row.status === health));
 
-  const groups = new Map<string, typeof rows>();
-  for (const entry of matches) {
-    const key = flat ? "" : entry.metadata?.context ?? "";
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(entry);
-  }
+  const groups = groupEndpoints(matches, flat);
 
   return <div className="catalog">
     <div className="filters">
@@ -108,6 +107,7 @@ export function Catalog() {
         : activity === null ? "Activity unavailable" : "Loading activity…"}
     </div>
     <div className="catalog-controls">
+      <button onClick={() => setMap(true)}>System map</button>
       <span role="status">{matches.length} of {entries.length} declared {entries.length === 1 ? "endpoint" : "endpoints"}</span>
       <div role="group" aria-label="Catalog layout">
         <button aria-pressed={!flat} onClick={() => setFlat(false)}>By context</button>
