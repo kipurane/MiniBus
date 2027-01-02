@@ -8,7 +8,7 @@ Switching lists clears the rows and selected detail immediately. Inbox rows dist
 
 ## Local endpoint catalog
 
-Set `MiniBus__Tooling__CatalogFile` to an absolute path to an [exported catalog](../MiniBus.Tooling.Core/README.md#export-an-endpoint-catalog). With local access enabled, GET `/api/tooling/catalog` reads that file on each request without SQL, Service Bus or telemetry. Each logical endpoint includes a replica count, declaration variants and a conflict flag. An unset path returns 404. An unreadable or invalid file returns 503. Shared access returns 403 even for administrators.
+Set `MiniBus__Tooling__CatalogFile` to an absolute path to an [exported catalog](../MiniBus.Tooling.Core/README.md#export-an-endpoint-catalog). With local access enabled, GET `/api/tooling/catalog` reads that file on each request without SQL, Service Bus or telemetry. Each logical endpoint includes a replica count, declaration variants and a conflict flag. An unset path returns 404. An unreadable or invalid file returns 503. Shared hosts deny this file even to administrators. They can opt into a [restricted catalog](#shared-catalog).
 
 Open **Catalog** locally or append `#catalog` to the dashboard URL. **By context** groups endpoints across environments and puts endpoints without a context under **Ungrouped (no context)**. **Flat list** shows the same snapshot in environment and endpoint order. Both show [business metadata](../MiniBus.Tooling.Core/README.md#add-business-context) when supplied. Reload after replacing the file. Replica counts come from declarations and do not measure running workers.
 
@@ -30,7 +30,7 @@ To enable local record shortcuts, set these public labels alongside the correspo
 - Set `MiniBus__Tooling__Sql__ExclusiveSagaOwner=Billing` **only** if all saga rows in that schema belong to Billing. Active sagas filters by status across the schema. Saga rows lack an endpoint field. Leave this unset for shared saga tables.
 - Set `MiniBus__Tooling__ServiceBus__CatalogEnvironment=dev` for the Listen connection or managed identity namespace. Use a complete catalog of consumers. Only inputs with one declared endpoint per queue or topic/subscription offer a shortcut. Check the prefilled destination and choose **Peek**.
 
-Labels assert ownership and must match the connected deployment. They confer no access rights. Unbound providers and conflicting replicas have no shortcuts. Shared hosts cannot open catalog pages.
+Labels assert ownership and must match the connected deployment. They confer no access rights. Unbound providers and conflicting replicas have no shortcuts. Shared catalog pages omit provider shortcuts.
 
 ### Directory activity
 
@@ -157,13 +157,13 @@ Records can change or expire between observation and inspection. Refresh to see 
 
 ## Shared host with Entra ID
 
-Deploy one HTTPS host per environment and logical endpoint. Use a single-tenant [Entra app registration with app roles](https://learn.microsoft.com/en-us/entra/identity-platform/howto-add-app-roles-in-apps) per host. Assign users the least privilege needed. The endpoint suffix must match exactly.
+Bind each HTTPS host to one environment and one operational endpoint. Use a single-tenant [Entra app registration with app roles](https://learn.microsoft.com/en-us/entra/identity-platform/howto-add-app-roles-in-apps) per host. Assign users the least privilege needed. The endpoint suffix must match exactly.
 
 | Role value | Cumulative access |
 | --- | --- |
 | `MiniBus.Viewer.Billing` | Session, inbox and outbox metadata including message and correlation IDs |
 | `MiniBus.Operator.Billing` | Also peek the configured dead-letter destination |
-| `MiniBus.Administrator.Billing` | Also download a redacted outbox sample |
+| `MiniBus.Administrator.Billing` | Also download redacted inbox and outbox samples |
 
 The .NET 10 example was compiled with Microsoft.Identity.Web 4.19.0 and an explicit Microsoft.Bcl.Cryptography 10.0.16 reference to address [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg). Use patched dependencies in the embedding ASP.NET Core app. Copy the built client into its wwwroot and configure AzureAd with the tenant ID, instance, client ID, callback path and a certificate or secret from a secure provider. Register the HTTPS sign-in callback in Entra. The example uses unmapped token claims and a host-supplied audit writer.
 
@@ -233,3 +233,25 @@ Record authorized attempts before provider reads. Each event includes UTC time, 
 Enable the host's system-assigned identity. Grant [Azure SQL](https://learn.microsoft.com/en-us/sql/connect/ado-net/sql/azure-active-directory-authentication) SELECT only on the necessary inbox and outbox data. Grant [Service Bus Data Receiver](https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-managed-service-identity) only on the endpoint's queue or subscription. Remove both broker connection strings before setting the namespace. For a subscription set Shared:Topic to its parent and Shared:Entity to the subscription name. Omit Entity to disable shared peeks. Never map a destination containing unrelated endpoints' traffic.
 
 GET /api/tooling/session supplies the environment, endpoint and role label. Keep these settings fixed for the deployment. Shared requests cannot use health, saga or timeline views because ownership cannot be proven across all their sources. Shared record responses strip headers and error text. GET /api/tooling/export/outbox accepts outbox filters and returns only status, creation and dispatch times and attempt count. Administrators can also use GET /api/tooling/export/inbox for processing times. Saga export is local only. Treat interactive IDs as sensitive even though exports omit them. No role grants message bodies, full saga state or recovery actions.
+
+### Shared catalog
+
+To let Billing viewers trace connections to Inventory, configure `MiniBus:Tooling:Shared` in the embedding host as follows.
+
+```json
+{
+  "Environment": "Production",
+  "Endpoint": "Billing",
+  "Entity": "billing-queue",
+  "Catalog": [
+    { "Endpoint": "Billing", "File": "/private/catalog/billing.json" },
+    { "Endpoint": "Inventory", "File": "/private/catalog/inventory.json" }
+  ]
+}
+```
+
+Use one [export](../MiniBus.Tooling.Core/README.md#export-an-endpoint-catalog) per endpoint with all its replicas in that environment. Keep absolute paths outside the web root, restrict writes to trusted publishers and replace files atomically. Keep configuration fixed while serving requests. Remove Catalog to disable shared discovery.
+
+The session requires a Billing role. Assign an additional exact role such as `MiniBus.Viewer.Inventory` to include Inventory. Any scoped role grants catalog visibility for that endpoint only. The session flag `sharedCatalog` enables **Catalog** when at least one configured entry is authorized. GET `/api/tooling/catalog` accepts no query parameters in shared mode. The server audits each selected endpoint as Catalog before reading any export. An audit failure, duplicate authorized entry or invalid selected file returns 503 without partial data.
+
+Search by name or follow a declared connection. The response includes the environment, authorized endpoint names and distinct source, target and operation triples. Connections require matching contract, address and queue or topic kind. Conflicting declarations and schedules without a unique kind contribute no edges. Missing connections cannot establish absence of traffic. Shared bookmarks reveal no details for unknown or inaccessible endpoints. Local files, activity, raw declarations and provider shortcuts stay unavailable. Records, exports and peeks remain scoped to Billing.

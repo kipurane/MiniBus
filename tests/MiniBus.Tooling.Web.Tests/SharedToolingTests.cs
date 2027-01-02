@@ -6,13 +6,18 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using MiniBus.Tooling.AzureServiceBus;
+using MiniBus.Core.Discovery;
 using MiniBus.Tooling.Core;
 using MiniBus.Tooling.Sql;
 
 namespace MiniBus.Tooling.Web.Tests;
 
-public sealed class SharedToolingTests
+public sealed class SharedToolingTests : IDisposable
 {
+    private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory();
+
+    public void Dispose() => directory.Delete(true);
+
     [Fact]
     public async Task ManagedIdentity_ResolvesReadersWithoutKeys()
     {
@@ -143,12 +148,137 @@ public sealed class SharedToolingTests
         Assert.Contains("\"canPeek\":false", result.Body);
     }
 
+    [Fact]
+    public async Task SharedCatalog_AuditsBeforeOpeningOnlyGrantedFilesAndProjectsEdges()
+    {
+        var billing = Path.Combine(directory.FullName, "billing.json");
+        var inventory = Path.Combine(directory.FullName, "inventory.json");
+        var probe = new Probe { Catalog = [("Billing", billing), ("Inventory", inventory), ("Secret", "missing")] };
+        var session = await ReadAsync(probe, "session");
+        Assert.Contains("\"sharedCatalog\":true", session.Body);
+        Assert.DoesNotContain("Inventory", session.Body);
+        probe.OnAudit = access =>
+        {
+            if (access.Endpoint != "Inventory") return;
+            File.WriteAllText(billing, MiniBusEndpointCatalog.Export([
+                new("Production", "Billing", "Disabled", null, [], [], [
+                    new("Paid", "publish", "events", false), new("Paid", "schedule", "events", false),
+                    new("Secret", "send", "Secret", false)])],
+                [new("Production", "Billing", Description: "Secret")]));
+            File.WriteAllText(inventory, MiniBusEndpointCatalog.Export([
+                new("Production", "Inventory", "Disabled", null, [
+                    new("Paid", "events", "Stock", false, false),
+                    new("Paid", "events", "Secret", false, false)], [], [])]));
+        };
+
+        var result = await ReadAsync(probe, "catalog", extraRoles: ["Operator.Inventory", "Administrator.secret", "Viewer.Other"]);
+        Assert.Equal(200, result.Status);
+        Assert.Equal(["Session", "Catalog", "Catalog"], probe.Events.Select(item => item.Operation));
+        Assert.Equal(["Billing", "Inventory"], probe.Events.Skip(1).Select(item => item.Endpoint));
+        Assert.Equal("Operator", probe.Access?.Role);
+        Assert.Equal("""{"environment":"Production","endpoints":["Billing","Inventory"],"edges":[{"source":"Billing","target":"Inventory","operation":"publish"},{"source":"Billing","target":"Inventory","operation":"schedule"}]}""", result.Body);
+
+        File.Delete(inventory);
+        Assert.Equal("""{"environment":"Production","endpoints":["Billing"],"edges":[]}""",
+            (await ReadAsync(probe, "catalog")).Body);
+    }
+
+    [Theory]
+    [InlineData("Paid", "events", "Stock", "publish")]
+    [InlineData("paid", "events", "Stock", null)]
+    [InlineData("Paid", "Events", "Stock", null)]
+    [InlineData("Paid", "events", null, "send")]
+    public async Task SharedCatalog_MatchesExactAddressesAndOmitsAmbiguousSchedules(
+        string identity, string destination, string? subscription, string? operation)
+    {
+        var path = Path.Combine(directory.FullName, "billing.json");
+        File.WriteAllText(path, MiniBusEndpointCatalog.Export([
+            new("Production", "Billing", "Disabled", null,
+                [new(identity, destination, subscription, false, false)], [], [
+                    new("Paid", "publish", "events", false), new("Paid", "send", "events", false),
+                    new("Paid", "schedule", "events", false)])]));
+        var result = await ReadAsync(new Probe { Catalog = [("Billing", path)] }, "catalog");
+        Assert.Equal(200, result.Status);
+        using var json = JsonDocument.Parse(result.Body);
+        var edges = json.RootElement.GetProperty("edges").EnumerateArray();
+        if (operation is null) Assert.Empty(edges);
+        else Assert.Equal(operation, Assert.Single(edges).GetProperty("operation").GetString());
+    }
+
+    [Theory]
+    [InlineData("Test", "Billing")]
+    [InlineData("Production", "billing")]
+    public async Task SharedCatalog_RejectsWrongScope(string environment, string endpoint)
+    {
+        var path = Path.Combine(directory.FullName, "catalog.json");
+        File.WriteAllText(path, MiniBusEndpointCatalog.Export([
+            new MiniBusEndpointDeclaration(environment, endpoint, "Disabled", null, [], [], [])]));
+        var result = await ReadAsync(new Probe { Catalog = [("Billing", path)] }, "catalog");
+        Assert.Equal(503, result.Status);
+        Assert.DoesNotContain(endpoint, result.Body);
+    }
+
+    [Fact]
+    public async Task SharedCatalog_RejectsMixedFilesAndDuplicateSourcesAndWithholdsConflictingEdges()
+    {
+        var path = Path.Combine(directory.FullName, "billing.json");
+        var entry = new MiniBusEndpointDeclaration("Production", "Billing", "Disabled", null,
+            [new("Charge", "billing", null, false, false)], [], [new("Charge", "send", "billing", false)]);
+        var probe = new Probe { Catalog = [("Billing", path)] };
+        File.WriteAllText(path, MiniBusEndpointCatalog.Export([entry, entry with { Endpoint = "Secret" }]));
+        var mixed = await ReadAsync(probe, "catalog");
+        Assert.Equal(503, mixed.Status);
+        Assert.DoesNotContain("Secret", mixed.Body);
+        Assert.DoesNotContain("Billing", mixed.Body);
+
+        File.WriteAllText(path, MiniBusEndpointCatalog.Export([entry]));
+        var duplicate = new Probe { Catalog = [("Billing", path), ("Billing", path)] };
+        Assert.Equal(503, (await ReadAsync(duplicate, "catalog")).Status);
+
+        File.WriteAllText(path, MiniBusEndpointCatalog.Export([entry, entry with { Persistence = "InboxOnly" }]));
+        var conflict = await ReadAsync(probe, "catalog");
+        Assert.Equal(200, conflict.Status);
+        Assert.Equal("""{"environment":"Production","endpoints":["Billing"],"edges":[]}""", conflict.Body);
+    }
+
+    [Fact]
+    public async Task SharedCatalog_RequiresHostGrantAndEveryAudit()
+    {
+        var probe = new Probe { Catalog = [("Billing", "missing"), ("Inventory", "missing")] };
+        Assert.Equal(403, (await ReadAsync(probe, "catalog", "Viewer.Inventory")).Status);
+        Assert.Equal(403, (await ReadAsync(probe, "catalog", query: "?endpoint=Secret")).Status);
+        Assert.Equal(503, (await ReadAsync(probe, "catalog", register: false)).Status);
+        probe.OnAudit = access => { if (access.Endpoint == "Inventory") throw new IOException(); };
+        Assert.Equal(503, (await ReadAsync(probe, "catalog", extraRoles: ["Viewer.Inventory"])).Status);
+        Assert.Equal(["Billing", "Inventory"], probe.Events.Select(item => item.Endpoint));
+    }
+
+    [Theory]
+    [InlineData("export/outbox", "Inventory")]
+    [InlineData("export/inbox", "Secret")]
+    [InlineData("outbox/{messageId}", "Secret")]
+    [InlineData("inbox", "Inventory")]
+    public async Task SharedCatalog_DoesNotExpandOperationalAccess(string path, string endpoint)
+    {
+        var probe = new Probe { Catalog = [("Billing", "missing"), ("Inventory", "missing"), ("Secret", "missing")] };
+        Assert.Equal(403, (await ReadAsync(probe, path, "Administrator.Billing", "?endpoint=" + endpoint,
+            extraRoles: ["Administrator.Inventory"])).Status);
+        Assert.Empty(probe.Events);
+        Assert.Null(probe.Filter);
+    }
+
     private static async Task<(int Status, string Body, string Cursor, string Truncated)> ReadAsync(Probe probe, string path,
-        string role = "Viewer.Billing", string query = "", bool https = true, bool register = true, string? topic = null)
+        string role = "Viewer.Billing", string query = "", bool https = true, bool register = true, string? topic = null,
+        string[]? extraRoles = null)
     {
         var builder = WebApplication.CreateBuilder();
         if (path is "catalog" or "catalog/activity") ((IConfigurationBuilder)builder.Configuration).Add(new RejectCatalogRead());
         var shared = builder.Configuration.GetSection("MiniBus:Tooling:Shared");
+        for (var i = 0; i < probe.Catalog.Length; i++)
+        {
+            shared[$"Catalog:{i}:Endpoint"] = probe.Catalog[i].Name;
+            shared[$"Catalog:{i}:File"] = probe.Catalog[i].File;
+        }
         shared["Endpoint"] = "Billing";
         shared["Environment"] = "Production";
         shared["Entity"] = "bills";
@@ -175,7 +305,8 @@ public sealed class SharedToolingTests
         http.Request.Method = "GET";
         http.Request.IsHttps = https;
         http.User = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim("oid", "actor"), new Claim(ClaimTypes.Role, "MiniBus." + role)], "test"));
+            [new Claim("oid", "actor"), new Claim(ClaimTypes.Role, "MiniBus." + role),
+             .. (extraRoles ?? []).Select(value => new Claim(ClaimTypes.Role, "MiniBus." + value))], "test"));
         http.Request.QueryString = new QueryString(query);
         http.Request.RouteValues["messageId"] = "visible";
         using var stream = new MemoryStream();
@@ -205,11 +336,16 @@ public sealed class SharedToolingTests
         public MiniBusToolingAccess? Access { get; private set; }
         public string? Endpoint { get; private set; }
         public MiniBusToolingQueryFilter? Filter { get; private set; }
+        public (string Name, string File)[] Catalog { get; init; } = [];
+        public List<MiniBusToolingAccess> Events { get; } = [];
+        public Action<MiniBusToolingAccess>? OnAudit { get; set; }
         public bool Fail { get; init; }
 
         public Task RecordAsync(MiniBusToolingAccess access, CancellationToken cancellationToken)
         {
             if (Fail) throw new IOException("private");
+            Events.Add(access);
+            OnAudit?.Invoke(access);
             Access = access;
             return Task.CompletedTask;
         }

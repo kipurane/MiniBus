@@ -28,6 +28,7 @@ public static class MiniBusToolingWebEndpoints
                 scope?.Endpoint,
                 Bindings = scope is null ? http.RequestServices.GetService<CatalogBindings>() : null,
                 Role = scope?.Role.ToString(),
+                SharedCatalog = SharedCatalogSource.For(http) is { Count: > 0 },
                 CanPeek = scope is null || (scope.Role >= ToolingRole.Operator && !string.IsNullOrWhiteSpace(scope.Entity))
             });
         }).WithMetadata(new SharedRead("Session"));
@@ -38,15 +39,17 @@ public static class MiniBusToolingWebEndpoints
         api.MapGet("/export/outbox", ExportOutboxAsync)
             .WithMetadata(new SharedRead("ExportOutbox", ToolingRole.Administrator));
 
-        // No SharedRead metadata until authorization covers every endpoint and edge.
         api.MapGet("/quarantine-risk", QuarantineRisk.ReadAsync);
         api.MapGet("/catalog/activity", CatalogActivity.ReadAsync);
-        api.MapGet("/catalog", async (IConfiguration configuration, CancellationToken token) =>
+        api.MapGet("/catalog", async (HttpContext http, IConfiguration configuration, CancellationToken token) =>
         {
-            var path = configuration["MiniBus:Tooling:CatalogFile"];
-            if (string.IsNullOrWhiteSpace(path)) return Results.NotFound();
             try
             {
+                if (SharedCatalogSource.For(http) is { } sources)
+                    return await SharedCatalogSource.ReadAsync(sources, token);
+
+                var path = configuration["MiniBus:Tooling:CatalogFile"];
+                if (string.IsNullOrWhiteSpace(path)) return Results.NotFound();
                 var json = await File.ReadAllTextAsync(path, token).ConfigureAwait(false);
                 return Results.Ok(MiniBusEndpointCatalog.Load(json));
             }
@@ -55,7 +58,7 @@ public static class MiniBusToolingWebEndpoints
             {
                 return Results.Problem("Endpoint catalog unavailable.", statusCode: StatusCodes.Status503ServiceUnavailable);
             }
-        });
+        }).WithMetadata(new SharedRead("Catalog"));
 
         api.MapGet("/health", (HttpContext http, IConfiguration configuration, CancellationToken token) =>
             MiniBusHealth.ReadAsync(
