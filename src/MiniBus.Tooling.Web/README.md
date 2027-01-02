@@ -124,6 +124,10 @@ Submit a correlation ID with **Timeline**, select a queue or a topic and subscri
 - `GET /api/tooling/dead-letters?queue=billing-queue&limit=20`
 - `GET /api/tooling/dead-letters?topic=domain-events&subscription=inventory`
 
+The browser adds `&groups=true` to receive the same rows in `messages` alongside failure groups, destination, limit, peek time and optional depth. Expand a group to see UTC enqueue hours and up to three representative sequences with delivery counts and traces. Groups use the contract and a fixed reason category. Unrecognized reasons appear as Other. Enqueue time can precede the failure. Group counts cover only this sample.
+
+For independent DLQ depth, configure [management inventory](#operational-health) for the same namespace. The count can change between observations. Missing counts, an unmatched destination, access failures or an inventory timeout leave depth unknown. Set `MiniBus__Tooling__ServiceBus__TraceBase` to a trusted HTTPS viewer such as `https://traces.example.org/trace` without credentials, query or fragment. Links append the trace ID. Without a valid base, available IDs remain plain text.
+
 Each row contains message ID, optional correlation ID, enqueue time, sequence number (decimal text for full precision) and optional message identity. Invalid queries return 400. Missing configuration and broker failures return 503 with a sanitized explanation.
 
 See the [packaged browser check](../../README.md#packaged-browser-check) for automated local verification.

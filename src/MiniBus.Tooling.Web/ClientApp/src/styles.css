@@ -609,3 +609,9 @@ pre {
 @media (min-width: 1000px) {
   .journey ol li { grid-template-columns: 230px minmax(0, 1fr); }
 }
+
+.failure-groups { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.failure-groups h3, .failure-groups h4 { margin: 14px 0 4px; }
+.failure-groups details { background: #f4f6f8; border-radius: 6px; margin: 6px 0; padding: 10px 12px; }
+.failure-groups summary { cursor: pointer; font-weight: 600; }
+.failure-groups summary b { background: #22313f; color: white; border-radius: 5px; padding: 2px 7px; margin-right: 4px; }

@@ -120,6 +120,7 @@ public sealed class DeadLetterEndpointTests
     }
 
     [Theory]
+    [InlineData("?queue=q&groups=yes")]
     [InlineData("")]
     [InlineData("?queue=%20")]
     [InlineData("?topic=t")]
@@ -164,12 +165,199 @@ public sealed class DeadLetterEndpointTests
         Assert.DoesNotContain("private", response.Body);
     }
 
-    private static WebApplication CreateApp(Reader? reader = null, bool sql = false, string broker = "")
+    [Fact]
+    public async Task Groups_UseOneBoundedSubscriptionPeekAndIndependentDepth()
+    {
+        const string trace = "1234567890abcdef1234567890abcdef";
+        var item = new MiniBusDeadLetterMessage("id", null, DateTimeOffset.UnixEpoch, long.MaxValue, "Order")
+        {
+            Category = DeadLetterCategory.Expired, DeliveryCount = 5, TraceId = trace
+        };
+        var reader = new Reader(items: [
+            item, item with { EnqueuedUtc = default, TraceId = "private", SequenceNumber = 2 },
+            item with { EnqueuedUtc = item.EnqueuedUtc.AddHours(1), SequenceNumber = 3 },
+            item with { SequenceNumber = 4, TraceId = null },
+            item with { MessageIdentity = null, SequenceNumber = 5 },
+            item with { Category = DeadLetterCategory.Other, SequenceNumber = 6 },
+            item with { MessageId = "outside" }
+        ]);
+        var inventory = new Inventory();
+        await using var app = CreateApp(reader, inventory: inventory);
+        app.Configuration["MiniBus:Tooling:ServiceBus:TraceBase"] = "https://viewer.test/trace/";
+        var result = await GetAsync(app, "?topic=events&subscription=billing&limit=6&groups=true");
+        Assert.Equal(200, result.Status);
+        Assert.Equal(1, reader.Calls);
+        Assert.Equal(("billing", "events", 6), (reader.Last.Item1, reader.Last.Item2, reader.Last.Item3));
+        Assert.Equal("events", inventory.Topic);
+        Assert.DoesNotContain("outside", result.Body);
+        Assert.DoesNotContain("private", result.Body);
+        var report = JsonSerializer.Deserialize<JsonElement>(result.Body);
+        Assert.Equal(42, report.GetProperty("depth").GetProperty("count").GetInt64());
+        Assert.Equal(6, report.GetProperty("messages").GetArrayLength());
+        var groups = report.GetProperty("groups");
+        Assert.Equal([4, 1, 1], groups.EnumerateArray().Select(g => g.GetProperty("count").GetInt32()));
+        Assert.Equal("Expired", groups[0].GetProperty("reason").GetString());
+        Assert.Equal("Order", groups[0].GetProperty("messageType").GetString());
+        Assert.Null(groups[1].GetProperty("messageType").GetString());
+        Assert.Equal("Other", groups[2].GetProperty("reason").GetString());
+        Assert.Equal(3, groups[0].GetProperty("samples").GetArrayLength());
+        var hours = groups[0].GetProperty("enqueuedByHourUtc");
+        Assert.Equal(2, hours.GetProperty("1970-01-01T00:00:00+00:00").GetInt32());
+        Assert.Equal(1, hours.GetProperty("1970-01-01T01:00:00+00:00").GetInt32());
+        Assert.Equal(1, groups[0].GetProperty("missingEnqueueCount").GetInt32());
+        var sample = groups[0].GetProperty("samples")[1];
+        Assert.Equal("9223372036854775807", sample.GetProperty("sequenceNumber").GetString());
+        Assert.Equal(5, sample.GetProperty("deliveryCount").GetInt32());
+        Assert.Equal($"https://viewer.test/trace/{trace}", sample.GetProperty("traceLink").GetString());
+    }
+
+    [Theory]
+    [InlineData("localhost:5300", true)]
+    [InlineData("other:5300", false)]
+    public async Task Groups_CheckInventoryNamespace(string host, bool matches)
+    {
+        const string listen = "Endpoint=sb://localhost;UseDevelopmentEmulator=true";
+        await using var app = CreateApp(new Reader(), broker: listen, inventory: new Inventory(),
+            management: $"Endpoint=sb://{host};UseDevelopmentEmulator=true");
+        // A reload cannot change the namespace of already registered readers.
+        app.Configuration["MiniBus:Tooling:ServiceBus:ManagementConnectionString"] = listen;
+        var result = await GetAsync(app, "?queue=billing&groups=true&limit=1");
+        Assert.Equal(matches, JsonSerializer.Deserialize<JsonElement>(result.Body)
+            .GetProperty("depth").ValueKind == JsonValueKind.Object);
+    }
+
+    [Theory]
+    [InlineData(InventoryMode.Measured, "0")]
+    [InlineData(InventoryMode.Missing, null)]
+    [InlineData(InventoryMode.Denied, null)]
+    public async Task Groups_KeepEmptySampleWhenDepthIsZeroMissingOrDenied(InventoryMode mode, string? expected)
+    {
+        await using var app = CreateApp(new Reader(0), inventory: new Inventory(mode));
+        var result = await GetAsync(app, "?queue=billing&groups=true");
+        Assert.Equal(200, result.Status);
+        var report = JsonSerializer.Deserialize<JsonElement>(result.Body);
+        Assert.Empty(report.GetProperty("groups").EnumerateArray());
+        var depth = report.GetProperty("depth");
+        Assert.Equal(expected, depth.ValueKind == JsonValueKind.Null ? null : depth.GetProperty("count").GetRawText());
+        Assert.DoesNotContain("private", result.Body);
+    }
+
+    [Theory]
+    [InlineData("http://viewer.test")]
+    [InlineData("https://private@viewer.test")]
+    [InlineData("https://viewer.test/?private")]
+    [InlineData("https://viewer.test/#private")]
+    public async Task Groups_OmitUnsafeViewerAndRetainUnknownTimes(string viewer)
+    {
+        var item = new MiniBusDeadLetterMessage("id", null, default, 1, null) { TraceId = new string('a', 32) };
+        await using var app = CreateApp(new Reader(items: [item]));
+        app.Configuration["MiniBus:Tooling:ServiceBus:TraceBase"] = viewer;
+        var result = await GetAsync(app, "?queue=billing&groups=true");
+        Assert.Contains("\"traceLink\":null", result.Body);
+        Assert.Contains("\"depth\":null", result.Body);
+        Assert.Contains("\"missingEnqueueCount\":1", result.Body);
+        Assert.DoesNotContain("private", result.Body);
+    }
+
+    [Fact]
+    public async Task Groups_PreservePopulatedSampleWhenInventoryFails()
+    {
+        await using var app = CreateApp(new Reader(), inventory: new Inventory(InventoryMode.Denied));
+        var result = await GetAsync(app, "?queue=billing&groups=true&limit=1");
+        var report = JsonSerializer.Deserialize<JsonElement>(result.Body);
+        Assert.Equal(JsonValueKind.Null, report.GetProperty("depth").ValueKind);
+        Assert.Equal(1, report.GetProperty("groups")[0].GetProperty("count").GetInt32());
+        Assert.DoesNotContain("private", result.Body);
+    }
+
+    [Fact]
+    public async Task Groups_InventoryTimeoutPreservesMessagesAndGroupsWithoutDepth()
+    {
+        var inventory = new WaitingInventory();
+        await using var app = CreateApp(new Reader(), inventory: inventory);
+        var request = GetAsync(app, "?queue=billing&groups=true&limit=1");
+        var token = await inventory.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var result = await request.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(token.IsCancellationRequested);
+        Assert.Equal(200, result.Status);
+        var report = JsonSerializer.Deserialize<JsonElement>(result.Body);
+        Assert.Equal(JsonValueKind.Null, report.GetProperty("depth").ValueKind);
+        var message = Assert.Single(report.GetProperty("messages").EnumerateArray());
+        Assert.Equal("id", message.GetProperty("messageId").GetString());
+        var group = Assert.Single(report.GetProperty("groups").EnumerateArray());
+        Assert.Equal("event", group.GetProperty("messageType").GetString());
+        Assert.Equal(1, group.GetProperty("count").GetInt32());
+    }
+
+    [Fact]
+    public async Task Groups_CallerCancellationDuringInventoryReadPropagates()
+    {
+        var inventory = new WaitingInventory();
+        await using var app = CreateApp(new Reader(), inventory: inventory);
+        using var caller = new CancellationTokenSource();
+        var request = GetAsync(app, "?queue=billing&groups=true&limit=1", caller.Token);
+        var token = await inventory.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(token.IsCancellationRequested);
+        Assert.False(request.IsCompleted);
+
+        caller.Cancel();
+
+        Assert.True(token.IsCancellationRequested);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    private sealed class WaitingInventory : IMiniBusBrokerInventoryReader
+    {
+        public TaskCompletionSource<CancellationToken> Started { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<IReadOnlyList<MiniBusBrokerEntity>> ListQueuesAsync(CancellationToken cancellationToken = default)
+        {
+            Started.SetResult(cancellationToken);
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return [];
+        }
+
+        public Task<IReadOnlyList<MiniBusBrokerEntity>> ListTopicsAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<MiniBusBrokerEntity>> ListSubscriptionsAsync(
+            string topic, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    public enum InventoryMode { Measured, Missing, Denied }
+
+    private sealed class Inventory(InventoryMode mode = InventoryMode.Measured) : IMiniBusBrokerInventoryReader
+    {
+        public string? Topic { get; private set; }
+
+        public Task<IReadOnlyList<MiniBusBrokerEntity>> ListQueuesAsync(CancellationToken cancellationToken = default) =>
+            mode == InventoryMode.Denied ? throw new RequestFailedException(403, "private") :
+            Task.FromResult<IReadOnlyList<MiniBusBrokerEntity>>([
+                new("other", DeadLetterMessageCount: 9), new("billing", ActiveMessageCount: 12, DeadLetterMessageCount: mode == InventoryMode.Measured ? 0 : null)]);
+
+        public Task<IReadOnlyList<MiniBusBrokerEntity>> ListTopicsAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<MiniBusBrokerEntity>> ListSubscriptionsAsync(string topic, CancellationToken cancellationToken = default)
+        {
+            Topic = topic;
+            return Task.FromResult<IReadOnlyList<MiniBusBrokerEntity>>([
+                new("billing", "other", 2, 8), new("billing", "events", 3, 42)]);
+        }
+    }
+
+    private static WebApplication CreateApp(Reader? reader = null, bool sql = false, string broker = "",
+        IMiniBusBrokerInventoryReader? inventory = null, string management = "")
     {
         var builder = WebApplication.CreateBuilder();
         builder.Configuration["MiniBus:Tooling:AllowLocalAccess"] = "true";
         builder.Configuration["MiniBus:Tooling:Sql:ConnectionString"] = sql ? "Server=localhost;Database=test" : "";
         builder.Configuration["MiniBus:Tooling:ServiceBus:ConnectionString"] = broker;
+        builder.Configuration["MiniBus:Tooling:ServiceBus:ManagementConnectionString"] = management;
+        if (inventory != null)
+            builder.Services.AddSingleton(inventory);
         if (reader != null)
         {
             builder.Services.AddSingleton<IMiniBusDeadLetterReader>(reader);
@@ -180,7 +368,7 @@ public sealed class DeadLetterEndpointTests
         return app;
     }
 
-    private sealed class Reader(int? status = null) : IMiniBusDeadLetterReader
+    private sealed class Reader(int? status = null, MiniBusDeadLetterMessage[]? items = null) : IMiniBusDeadLetterReader
     {
         public int Calls { get; private set; }
         public (string, string?, int, CancellationToken) Last { get; private set; }
@@ -197,7 +385,7 @@ public sealed class DeadLetterEndpointTests
             }
             var item = new MiniBusDeadLetterMessage("id", "order", DateTimeOffset.UnixEpoch, long.MaxValue, "event");
             return Task.FromResult<IReadOnlyList<MiniBusDeadLetterMessage>>(
-                status == 0 ? [] : Enumerable.Repeat(item, limit + 1).ToArray());
+                status == 0 ? [] : items ?? Enumerable.Repeat(item, limit + 1).ToArray());
         }
     }
 }

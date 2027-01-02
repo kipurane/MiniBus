@@ -181,16 +181,20 @@ static async Task InspectAsync(IPage page, string url, string queue, bool enable
         var response = await page.RunAndWaitForResponseAsync(() => peek.ClickAsync(),
             r => new Uri(r.Url).AbsolutePath == "/api/tooling/dead-letters");
         using var json = JsonDocument.Parse(await response.BodyAsync());
-        var items = json.RootElement;
+        var report = json.RootElement;
+        var items = report.GetProperty("messages");
+        var groups = report.GetProperty("groups");
         if (!response.Ok || items.GetArrayLength() != limit ||
             items[0].GetProperty("messageId").GetString() != "first" ||
             items.EnumerateArray().Any(item => !item.EnumerateObject().Select(p => p.Name)
                 .Order(StringComparer.Ordinal).SequenceEqual(fields)) ||
-            items.GetRawText().Contains("private") || (first != null && first != items[0].GetRawText()))
+            groups.GetArrayLength() != 1 || groups[0].GetProperty("count").GetInt32() != limit ||
+            report.GetRawText().Contains("private") || (first != null && first != items[0].GetRawText()))
         {
             throw new InvalidOperationException("Unexpected dead-letter metadata or sample size.");
         }
         first = items[0].GetRawText();
+        await Expect(page.GetByText("Failure groups")).ToBeVisibleAsync();
         await Expect(rows).ToHaveCountAsync(limit);
         await Expect(rows.First).ToContainTextAsync("Correlation match");
         await Expect(rows.First).ToContainTextAsync("first");
