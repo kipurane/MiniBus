@@ -12,6 +12,36 @@ namespace MiniBus.Tooling.Web.Tests;
 public sealed class MiniBusToolingWebEndpointTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Session_ReportsOnlyConfiguredLocalBindings(bool configured)
+    {
+        var builder = WebApplication.CreateBuilder();
+        var settings = builder.Configuration.GetSection("MiniBus:Tooling");
+        settings["AllowLocalAccess"] = "true";
+        settings["Sql:CatalogEnvironment"] = "dev";
+        settings["Sql:ExclusiveSagaOwner"] = "Billing";
+        settings["ServiceBus:CatalogEnvironment"] = "trial";
+        if (configured)
+        {
+            settings["Sql:ConnectionString"] = "Server=private-host";
+            settings["ServiceBus:FullyQualifiedNamespace"] = "private-host.servicebus.windows.net";
+        }
+        builder.Services.AddMiniBusToolingWeb(builder.Configuration);
+        await using var app = builder.Build();
+        app.MapMiniBusToolingWebApi();
+        settings["Sql:CatalogEnvironment"] = "changed";
+        var result = await LocalToolingRequest.GetAsync(app, "", path: "/api/tooling/session");
+        Assert.Equal(200, result.Status);
+        Assert.DoesNotContain("private-host", result.Body);
+        using var document = JsonDocument.Parse(result.Body);
+        var bindings = document.RootElement.GetProperty("bindings");
+        Assert.Equal(configured ? "dev" : null, bindings.GetProperty("sqlEnvironment").GetString());
+        Assert.Equal(configured ? "Billing" : null, bindings.GetProperty("sagaOwner").GetString());
+        Assert.Equal(configured ? "trial" : null, bindings.GetProperty("brokerEnvironment").GetString());
+    }
+
+    [Theory]
     [InlineData("ΟΣΑ+1/dev.test_a-b", true)]
     [InlineData("dev team", false)]
     [InlineData("dev=", false)]

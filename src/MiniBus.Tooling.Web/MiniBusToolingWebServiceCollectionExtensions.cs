@@ -8,6 +8,8 @@ using MiniBus.Tooling.Sql;
 
 namespace MiniBus.Tooling.Web;
 
+internal sealed record CatalogBindings(string? SqlEnvironment, string? SagaOwner, string? BrokerEnvironment);
+
 public static class MiniBusToolingWebServiceCollectionExtensions
 {
     public static IServiceCollection AddMiniBusToolingWeb(
@@ -43,7 +45,14 @@ public static class MiniBusToolingWebServiceCollectionExtensions
         var options = new MiniBusToolingWebOptions();
         configuration.GetSection("MiniBus:Tooling:Sql").Bind(options);
 
-        if (!string.IsNullOrWhiteSpace(options.ConnectionString))
+        var sqlConfigured = !string.IsNullOrWhiteSpace(options.ConnectionString);
+        var listenConfigured = !string.IsNullOrWhiteSpace(broker) || !string.IsNullOrWhiteSpace(fqdn);
+        services.AddSingleton(new CatalogBindings(
+            sqlConfigured ? configuration["MiniBus:Tooling:Sql:CatalogEnvironment"] : null,
+            sqlConfigured ? configuration["MiniBus:Tooling:Sql:ExclusiveSagaOwner"] : null,
+            listenConfigured ? configuration["MiniBus:Tooling:ServiceBus:CatalogEnvironment"] : null));
+
+        if (sqlConfigured)
         {
             services.TryAddSingleton(_ =>
                 new SqlMiniBusToolingReader(new MiniBusSqlToolingOptions

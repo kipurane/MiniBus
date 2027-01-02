@@ -26,6 +26,7 @@ public static class MiniBusToolingWebEndpoints
             {
                 Environment = scope?.Environment ?? "Local",
                 scope?.Endpoint,
+                Bindings = scope is null ? http.RequestServices.GetService<CatalogBindings>() : null,
                 Role = scope?.Role.ToString(),
                 CanPeek = scope is null || (scope.Role >= ToolingRole.Operator && !string.IsNullOrWhiteSpace(scope.Entity))
             });

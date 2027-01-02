@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { getJson } from "./api";
 import { groupEndpoints, ungrouped } from "./endpointGroups";
-import { SystemMap, type Declaration } from "./SystemMap";
+import type { Session } from "./App";
+import { EndpointPage } from "./EndpointPage";
+import { SystemMap, endpointLink, type Declaration } from "./SystemMap";
 
 export type Endpoint = {
   variants: Declaration[];
@@ -28,6 +30,11 @@ function healthOf(sample?: Sample) {
   return sample.attempts ? "No failures" : "Inactive";
 }
 
+function attemptSummary(sample: Sample) {
+  const count = sample.attempts === 1 ? "1 attempt" : sample.attempts + " attempts";
+  return count + " · " + sample.failures + " failed" + (sample.isTruncated ? " · Truncated" : "");
+}
+
 function Filter({ label, options, value, change }: {
   label: string; options: string[]; value: string; change: (value: string) => void;
 }) {
@@ -40,7 +47,7 @@ function Filter({ label, options, value, change }: {
   </label>;
 }
 
-export function Catalog() {
+export function Catalog({ filters, bindings }: { filters: URLSearchParams; bindings: Session["bindings"] }) {
   const [entries, setEntries] = useState<Endpoint[]>();
   const [failed, setFailed] = useState(false);
   const [map, setMap] = useState(false);
@@ -75,9 +82,22 @@ export function Catalog() {
   if (!entries) return <p role="status">Loading catalog…</p>;
   if (!entries.length) return <p>No endpoints declared.</p>;
 
+  const samples = new Map(activity?.endpoints.map(row => [identity(row), row]));
+  if (filters.size) {
+    const entry = entries.find(item => item.environment === filters.get("environment") && item.endpoint === filters.get("endpoint"));
+    if (!entry || filters.size !== 2) return <p>Endpoint unavailable. <a href="#catalog">Return to catalog</a></p>;
+    const sample = samples.get(identity(entry));
+    const status = healthOf(sample);
+    return <EndpointPage key={identity(entry)} entry={entry} entries={entries} bindings={bindings}>
+      {activity ? <>
+        <span className="catalog-health" data-health={status}>{status}</span>
+        {sample && <> · {attemptSummary(sample)}</>}
+        <p>Activity file · {activity.startUtc} to {activity.endUtc}</p>
+      </> : activity === null ? "Activity unavailable" : "Loading activity…"}
+    </EndpointPage>;
+  }
   if (map) return <SystemMap entries={entries} back={() => setMap(false)} />;
 
-  const samples = new Map(activity?.endpoints.map(row => [identity(row), row]));
   const rows = entries.map(entry => {
     const sample = samples.get(identity(entry));
     return { ...entry, sample, status: healthOf(sample) };
@@ -122,7 +142,7 @@ export function Catalog() {
           {groups.get(key)!.map(({ environment, endpoint, metadata, replicaCount, hasConflict, sample, status }) =>
             <li key={identity({ environment, endpoint })}>
               <div>
-                <strong>{endpoint}</strong> <span className="environment">{environment}</span>
+                <strong><a href={endpointLink({ environment, endpoint })}>{endpoint}</a></strong> <span className="environment">{environment}</span>
                 {metadata?.description && <p>{metadata.description}</p>}
                 {metadata?.tags?.map((tag, index) => <span className="catalog-tag" key={index}>{tag}</span>)}
               </div>
@@ -136,7 +156,7 @@ export function Catalog() {
               </div>
               <div>
                 <span className="catalog-health" data-health={status}>{activity === undefined ? "Pending" : status}</span>
-                {sample && <p>{sample.attempts} {sample.attempts === 1 ? "attempt" : "attempts"} · {sample.failures} failed{sample.isTruncated && " · Truncated"}</p>}
+                {sample && <p>{attemptSummary(sample)}</p>}
               </div>
             </li>)}
         </ul>

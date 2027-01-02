@@ -304,7 +304,7 @@ it("opens quarantine and processing retry examples independently", async () => {
 
 it("labels the shared environment and hides unavailable views", () => {
   cleanup();
-  history.replaceState(null, "", "/#catalog");
+  history.replaceState(null, "", "/#catalog?environment=dev&endpoint=Private");
   const session = { environment: "Production", endpoint: "Billing", role: "Viewer", canPeek: false };
   const { rerender } = render(<App session={session} />);
   expect(screen.getByText("Production")).toBeTruthy();
@@ -653,4 +653,120 @@ it("keeps a scheduled publication off a same-address queue and distinguishes com
   }
   expect(sent.textContent).toMatch(/Possible consumers · 2.*Subscriber.*QueueWorker/);
   expect(sent.textContent).not.toContain("Fan-out");
+});
+
+const bindings = { sqlEnvironment: "dev", brokerEnvironment: "dev", sagaOwner: "Billing+1" };
+const input = { identity: "Order", destination: "orders", subscription: null, requiresSession: true };
+const billing = {
+  persistence: "InboxAndOutbox", dispatcher: { kind: "external", name: "Timer" },
+  inputs: [input], handlers: [{ identity: "Order", handler: "IssueInvoice" }],
+  routes: [{ operation: "publish", identity: "Issued", destination: "events", requiresSession: false }]
+};
+const direct = { persistence: "Disabled", inputs: [{ identity: "Issued", destination: "events", subscription: "reserve" }],
+  handlers: [], routes: [] };
+const producer = { persistence: "Disabled", inputs: [], handlers: [],
+  routes: [{ operation: "send", identity: "Order", destination: "orders" }] };
+function declared(endpoint: string, variant: unknown, environment = "dev") {
+  return { environment, endpoint, variants: [variant], replicaCount: 1, hasConflict: false };
+}
+const catalog = [declared("Shop", producer), declared("Billing+1", billing), declared("Inventory", direct),
+  declared("Billing+1", billing, "Dev")];
+
+async function openPage(endpoint: string, entries = catalog, environment = "dev") {
+  cleanup();
+  history.replaceState(null, "", "/#catalog?" + new URLSearchParams({ environment, endpoint }));
+  render(<App session={{ environment: "Local", canPeek: true, bindings }} />);
+  await respond(1, entries);
+}
+
+function follow(name: string) {
+  const link = screen.getByRole("link", { name });
+  act(() => {
+    history.pushState(null, "", link.getAttribute("href")!);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+}
+
+it("links exact catalog identities from directory and map and follows dependencies without telemetry", async () => {
+  click("catalog");
+  await respond(1, catalog);
+  const href = "#catalog?environment=dev&endpoint=Billing%2B1";
+  expect(screen.getAllByRole("link", { name: "Billing+1" })[0].getAttribute("href")).toBe(href);
+  click("System map");
+  fireEvent.click(screen.getAllByRole("button", { name: "Billing+1 dev", hidden: true })[0]);
+  expect(screen.getByText("Endpoint page").getAttribute("href")).toBe(href);
+  follow("Endpoint page");
+  await respond(2, {}, 503);
+  for (const text of ["Activity unavailable", "Order → IssueInvoice", "external Timer", "InboxAndOutbox",
+    "Order via orders · Session required", "Shop", "Inventory"]) expect(screen.getByText(text)).toBeTruthy();
+  expect(screen.getByText(/No uniquely owned/)).toBeTruthy();
+  follow("Inventory");
+  expect(screen.getByText("Disabled")).toBeTruthy();
+  expect(screen.queryByText("external Timer")).toBeNull();
+});
+
+it.each([["Inbox", "inbox?endpoint=Billing%2B1"], ["Outbox", "outbox?endpoint=Billing%2B1"],
+  ["Active sagas", "sagas?status=Active"]])("opens the owned %s search after direct load", async (label, query) => {
+  await openPage("Billing+1");
+  await respond(2, { startUtc: "start", endUtc: "end", endpoints: [
+    { environment: "Dev", endpoint: "Billing+1", attempts: 99, failures: 0 },
+    { environment: "dev", endpoint: "Billing+1", attempts: 12, failures: 3, isTruncated: true }
+  ] });
+  expect(screen.getByText(/12 attempts · 3 failed · Truncated/)).toBeTruthy();
+  expect(screen.getByText("Activity file · start to end")).toBeTruthy();
+  follow(label);
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/" + query, expect.anything());
+});
+
+it("limits inbox-only records to the inbox and a unique queue", async () => {
+  await openPage("Orders", [declared("Orders", { ...billing, persistence: "InboxOnly", dispatcher: null })]);
+  expect(screen.getByText("Inbox")).toBeTruthy();
+  expect(screen.queryByText("Outbox")).toBeNull();
+  expect(screen.queryByText("Active sagas")).toBeNull();
+  click("Dead letters · orders");
+  click("Peek");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?queue=orders&limit=20", expect.anything());
+});
+
+it("opens only the direct consumer subscription and waits for Peek", async () => {
+  await openPage("Inventory");
+  expect(screen.queryByText("Inbox")).toBeNull();
+  expect(screen.queryByText("Outbox")).toBeNull();
+  click("Dead letters · events / reserve");
+  expect(fetch).toHaveBeenCalledTimes(3);
+  click("Peek");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?topic=events&subscription=reserve&limit=20", expect.anything());
+});
+
+it.each([["Shop", "dev"], ["Billing+1", "Dev"], ["Inventory", "dev"]])("withholds unowned records for %s", async (name, env) => {
+  await openPage(name, [...catalog, declared("Other", { ...direct,
+    inputs: [{ identity: "Other", destination: "EVENTS", subscription: "Reserve" }] })], env);
+  expect(screen.getByText(/No uniquely owned/)).toBeTruthy();
+});
+
+it("withholds links on conflict and rejects an unknown pair", async () => {
+  await openPage("Billing+1", [{ ...catalog[1], variants: [billing, direct], hasConflict: true }]);
+  expect(screen.getByText(/Conflicting declarations/)).toBeTruthy();
+  expect(screen.getByText("Declared settings · Variant 2")).toBeTruthy();
+  expect(screen.queryByText("Inbox")).toBeNull();
+  expect(screen.queryByText(/Dead letters/)).toBeNull();
+  act(() => {
+    history.pushState(null, "", "#catalog?environment=dev&endpoint=billing%2B1");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(screen.getByText(/Endpoint unavailable/)).toBeTruthy();
+  expect(screen.queryByText("InboxAndOutbox")).toBeNull();
+});
+
+it("shows one attempt without record shortcuts on an unbound durable page", async () => {
+  cleanup();
+  history.replaceState(null, "", "/#catalog?environment=dev&endpoint=Billing%2B1");
+  render(<App session={{ environment: "Local", canPeek: true }} />);
+  await respond(1, catalog);
+  await respond(2, { startUtc: "start", endUtc: "end", endpoints: [
+    { environment: "dev", endpoint: "Billing+1", attempts: 1, failures: 0, isTruncated: false }
+  ] });
+  expect(screen.getByText(/1 attempt · 0 failed/)).toBeTruthy();
+  expect(screen.getByText(/No uniquely owned/)).toBeTruthy();
+  for (const label of ["Inbox", "Outbox", "Active sagas", /Dead letters/]) expect(screen.queryByText(label)).toBeNull();
 });

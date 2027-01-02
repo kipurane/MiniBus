@@ -1503,6 +1503,19 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         <figcaption>Declared paths in a sample development catalog.</figcaption>
       </figure>
 
+      <h3>Inspect one endpoint</h3>
+      <p>Open a name in the directory or choose <strong>Endpoint page</strong> on the map.
+        Bookmark the page for that environment. Follow dependencies and compare declared handlers
+        with processing activity. <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#endpoint-pages">Connect local providers</a>
+        to inspect the records an endpoint owns.</p>
+      <figure>
+        <a href="images/tooling-endpoint.png">
+          <img src="images/tooling-endpoint.png" width="1200" height="900" loading="lazy"
+            alt="Billing endpoint page showing processing attempts, record links, dependencies and declared settings.">
+        </a>
+        <figcaption>Sample data for Billing in the development environment.</figcaption>
+      </figure>
+
       <h3>Check endpoint health</h3>
       <p>See <a href="#terminology">message terminology</a> for what each status means and when to intervene.</p>
       <p>Open <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#operational-health">Health</a>

@@ -519,3 +519,21 @@ pre {
   .route-map .map-message::before { top: -32px; }
   .route-map .map-message::after { top: 100%; }
 }
+
+.catalog a { color: #22578d; text-underline-offset: 3px; }
+.endpoint-page { max-width: 1040px; }
+.endpoint-page h2 { font-size: 24px; }
+.endpoint-page h3 { font-size: 16px; color: #22313f; margin: 24px 0 12px; }
+.endpoint-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; margin-top: 20px; }
+.endpoint-summary > section, .endpoint-settings { padding: 20px; background: white; border: 1px solid #d7dde4; border-radius: 8px; }
+.endpoint-summary h3, .endpoint-settings h3 { margin-top: 0; }
+.endpoint-summary p { font-size: 13px; }
+.endpoint-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.endpoint-actions a, .endpoint-actions button { padding: 7px 10px; background: #edf2f7; border-radius: 5px; border: 0; color: #22578d; font: inherit; cursor: pointer; }
+.endpoint-settings { margin-top: 24px; }
+.endpoint-settings dl { display: grid; grid-template-columns: auto 1fr; gap: 12px 24px; margin-bottom: 0; }
+.endpoint-settings dt { font-weight: 600; }
+.endpoint-settings dd { margin: 0; }
+@media (max-width: 600px) {
+  .endpoint-settings dl { grid-template-columns: 1fr; gap: 6px; }
+}
