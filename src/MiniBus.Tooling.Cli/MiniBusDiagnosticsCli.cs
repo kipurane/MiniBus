@@ -68,8 +68,15 @@ internal static class MiniBusDiagnosticsCli
                         || (row.Status == MiniBusOutboxStatus.Dispatched) != row.DispatchedUtc.HasValue)
                         throw new JsonException();
 
+                    // SqlMiniBusOutboxWriter uses the outgoing ID for both columns on producer roots.
+                    var parent = Optional(row.IncomingMessageId);
+                    if (parent == row.OutgoingMessageId && parent.StartsWith("producer:", StringComparison.Ordinal)
+                        && Guid.TryParseExact(parent.AsSpan("producer:".Length), "N", out var producerId)
+                        && parent == $"producer:{producerId:N}")
+                        parent = null;
+
                     var created = new MiniBusDiagnosticEvent(row.CreatedUtc, row.EndpointName, row.OutgoingMessageId,
-                        "sql-created", Optional(row.CorrelationId), Optional(row.IncomingMessageId),
+                        "sql-created", Optional(row.CorrelationId), parent,
                         SqlClaimCount: row.AttemptCount, SqlStatus: row.Status);
                     events.Add(created);
                     if (row.DispatchedUtc is { } time)
@@ -96,6 +103,7 @@ internal static class MiniBusDiagnosticsCli
 
         var result = new
         {
+            identifiersIncluded = options.ContainsKey("include-identifiers"),
             gaps = gaps.Concat(timeline.Gaps),
             events = timeline.Events.Select(e => new
             {

@@ -7,6 +7,7 @@ import {
   SagaRecord,
   ToolingRecord
 } from "./api";
+import { Journey } from "./Journey";
 import { DeadLetterSample } from "./DeadLetterSample";
 import { useLatestRequest } from "./useLatestRequest";
 import { SharedCatalog } from "./SharedCatalog";
@@ -29,7 +30,8 @@ export function App({ session }: { session?: Session }) {
   const { view, filters, navigate } = useSearchLocation(session);
   const [lookup, setLookup] = useState("correlation");
   const [timelineQuery, setTimelineQuery] = useState("");
-  const [correlation, setCorrelation] = useState("");
+  const [submitted, setSubmitted] = useState({ lookup, query: "" });
+  const correlation = submitted.lookup === "correlation" ? submitted.query : "";
   const [timeline, setTimeline] = useState<MessageTimeline | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,7 +47,7 @@ export function App({ session }: { session?: Session }) {
     }
 
     const signal = search.start();
-    setCorrelation(lookup === "correlation" ? query : "");
+    setSubmitted({ lookup, query });
     setTimeline(null);
     setError(null);
     try {
@@ -116,6 +118,7 @@ export function App({ session }: { session?: Session }) {
                 <RecordResults local={!session?.endpoint} key={view + "?" + filters} path={filters.size ? view + "?" + filters : view}
                   title={title} canExport={!session?.endpoint || session.role === "Administrator"} />
               </>}
+          {timeline && !session?.endpoint && <Journey key={view} timeline={timeline} {...submitted} />}
           <div className="comparison">
             {timeline && <TimelineView timeline={timeline} />}
             {view !== "health" && session?.canPeek !== false && <DeadLetterSample key={correlation} correlation={correlation} />}
@@ -215,8 +218,8 @@ function TimelineView({ timeline }: { timeline: MessageTimeline }) {
           </span>
         ))}
       </div>
-      {timeline.fragments.map((fragment) => (
-        <article key={`${fragment.source}-${fragment.timestamp}-${fragment.title}`}>
+      {timeline.fragments.map((fragment, index) => (
+        <article key={index}>
           <time>{fragment.timestamp}</time>
           <strong>{fragment.title}</strong>
           <span>{fragment.kind}</span>

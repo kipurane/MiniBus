@@ -1605,6 +1605,8 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         Copy the ID exactly. SQL searches distinguish case, accents and trailing spaces.
         Check whether Billing dispatched the Inventory command.
         A missing timeline source can leave the view incomplete.</p>
+      <p>Attach a local <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#message-journeys">message journey report</a>
+        to follow retries across endpoints or compare Showcase reservations before and after recovery.</p>
       <p>With <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#dead-letter-samples">broker access configured</a>,
         select a queue or a topic and subscription, then choose <strong>Peek</strong>. The browser highlights exact
         correlation matches in a read-only sample. If you see no match, the message may be outside the sample.</p>

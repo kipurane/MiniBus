@@ -40,6 +40,7 @@ public sealed class MiniBusDiagnosticsCliTests : IDisposable
         foreach (var hidden in new[] { "secret", "root", "order-32", "child", "workflow", "Other" })
             Assert.DoesNotContain(hidden, result.Output);
         var document = JsonDocument.Parse(result.Output).RootElement;
+        Assert.False(document.GetProperty("identifiersIncluded").GetBoolean());
         var events = document.GetProperty("events");
         Assert.Equal(new[] { "completed", "sql-created", "sql-dispatched", "retried", "completed", "completed" },
             events.EnumerateArray().Select(e => e.GetProperty("processingOutcome").GetString()));
@@ -51,6 +52,7 @@ public sealed class MiniBusDiagnosticsCliTests : IDisposable
         Assert.Equal("https://traces.example/trace/" + Trace, events[5].GetProperty("traceLink").GetString());
 
         var visible = await Run(by, id, "--outbox", Export, "--include-identifiers");
+        Assert.True(JsonDocument.Parse(visible.Output).RootElement.GetProperty("identifiersIncluded").GetBoolean());
         Assert.Contains("order-32", visible.Output);
         Assert.DoesNotContain("secret", visible.Output);
     }
@@ -91,6 +93,26 @@ public sealed class MiniBusDiagnosticsCliTests : IDisposable
         var dispatched = await Run("message", "child", "--outbox", Export);
         Assert.Contains("Consumer processing missing", dispatched.Output);
         Assert.DoesNotContain("SQL dispatch unconfirmed", dispatched.Output);
+    }
+
+    [Theory]
+    [InlineData("producer:00112233445566778899001122334455", false)]
+    [InlineData("producer:short", true)]
+    public async Task Run_DistinguishesProducerMarkerFromMissingParent(string id, bool missingParent)
+    {
+        File.WriteAllText(Logs, "");
+        File.WriteAllText(Export, $$"""
+            [{"endpointName":"Showcase","outgoingMessageId":"{{id}}","incomingMessageId":"{{id}}",
+              "createdUtc":"2026-01-01T00:02:00Z","status":2,"attemptCount":1,"dispatchedUtc":"2026-01-01T00:03:00Z"}]
+            """);
+        var result = await Run("message", id, "--outbox", Export, "--include-identifiers");
+        Assert.Equal(0, result.Code);
+        Assert.Contains("Consumer processing missing", result.Output);
+        Assert.Equal(missingParent, result.Output.Contains("Parent processing missing"));
+        var events = JsonDocument.Parse(result.Output).RootElement.GetProperty("events");
+        Assert.Equal(2, events.GetArrayLength());
+        Assert.All(events.EnumerateArray(), e =>
+            Assert.Equal(missingParent ? id : null, e.GetProperty("causationId").GetString()));
     }
 
     [Fact]

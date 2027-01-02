@@ -907,3 +907,163 @@ it("retains live results on manual refresh cancellation and suspends reads in de
   expect(requests).toHaveLength(6);
   expect(fetch).toHaveBeenLastCalledWith("/api/tooling/health", expect.anything());
 });
+
+const parent = { endpointName: "Billing", messageId: "root", correlationId: "flow", timestamp: "2026-04-04T10:00:00Z",
+  processingOutcome: "completed" };
+const child = { ...parent, endpointName: "Stock", messageId: "reserve", causationId: "root",
+  timestamp: "2026-04-04T10:01:00Z", processingOutcome: "retried", retryAttempt: 1, delayedRetryAttempt: 2 };
+const report = { identifiersIncluded: true, gaps: ["Trace context missing."], events: [child, parent,
+  { ...child, processingOutcome: "dead-lettered" }, { ...child, messageId: "receipt", endpointName: "Mail" }] };
+
+async function attach(data: unknown, size = 200, text = async () => JSON.stringify(data)) {
+  await act(async () => fireEvent.change(screen.getByLabelText(/Choose report|Replace report/), { target: { files: [{ size, text }] } }));
+}
+
+it("joins submitted correlation to SQL branches and diagnostic outcomes without uploading", async () => {
+  search("flow");
+  await respond(1, { sources: [], isTruncated: true, fragments: [{ title: "Send", source: "Outbox", kind: "Dispatched",
+    timestamp: "2026-04-04T10:00:30Z", details: { endpoint: "Billing", outgoingMessageId: "reserve",
+      incomingMessageId: "root", attemptCount: "2" } }] });
+  fireEvent.change(screen.getByLabelText("Correlation id"), { target: { value: "edited" } });
+  await attach(report);
+  const journey = within(screen.getByRole("region", { name: "Message journey" }));
+  expect(journey.getByText(/Possible replay/)).toBeTruthy();
+  expect(journey.getByText("SQL timeline truncated.")).toBeTruthy();
+  expect(journey.getByText("Trace context missing.")).toBeTruthy();
+  expect(journey.queryByText(/Ambiguous ID/)).toBeNull();
+  expect(journey.getByText("Stock · retried").parentElement?.textContent).toContain("retry 1 · delayed retry 2");
+  expect(journey.getByText("Mail · retried").parentElement?.textContent).toContain("root → receipt");
+  expect(journey.getAllByRole("strong").map(s => s.textContent)).toEqual([
+    "Billing · completed", "Billing · SQL · Dispatched", "Stock · retried", "Stock · dead-lettered", "Mail · retried"]);
+  expect(journey.getByText(/broker settlement unknown/)).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  for (const correlationId of ["Flow", "flow "]) {
+    await attach({ ...report, events: report.events.map(e => ({ ...e, correlationId })) });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.queryByText("Stock · retried")).toBeNull();
+    await attach(report);
+    expect(screen.getByText("Stock · retried")).toBeTruthy();
+  }
+  search("other");
+  expect(screen.queryByText("Stock · retried")).toBeNull();
+});
+
+it("flags conflicting message links and missing parents and rejects invalid replacements", async () => {
+  fireEvent.change(screen.getByLabelText("Timeline lookup"), { target: { value: "message" } });
+  fireEvent.change(screen.getByLabelText("Timeline message ID"), { target: { value: "reserve" } });
+  click("Timeline");
+  await respond(1, { sources: [], fragments: [] });
+  const conflicts = { ...report, events: [child, { ...child, causationId: "unknown" }] };
+  await attach(conflicts);
+  expect(screen.getByText(/Ambiguous ID · reserve/)).toBeTruthy();
+  expect(screen.getByText("Missing parent processing for unknown")).toBeTruthy();
+  for (const bad of [null, { ...report, identifiersIncluded: false }, { ...report, events: [parent] },
+    { ...report, events: [{ ...child, messageId: "Reserve" }] }, { ...report, events: Array(501).fill(child) },
+    { ...report, events: [{ ...child, retryAttempt: -1 }] }]) {
+    await attach(bad);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.queryByText(/Ambiguous ID/)).toBeNull();
+  }
+  const read = vi.fn();
+  await attach(null, 4194305, read);
+  expect(read).not.toHaveBeenCalled();
+  let resolve!: (text: string) => void;
+  await attach(null, 200, () => new Promise(done => { resolve = done; }));
+  await attach(report);
+  expect(screen.getByText("Stock · retried")).toBeTruthy();
+  await act(async () => resolve("invalid"));
+  expect(screen.getByText("Stock · retried")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  click("Clear report");
+  expect(screen.queryByText("Stock · retried")).toBeNull();
+});
+
+it("keeps local journey files out of shared sessions", () => {
+  cleanup();
+  render(<App session={{ environment: "Test", endpoint: "Billing", role: "Administrator", canPeek: false }} />);
+  expect(screen.queryByLabelText("Timeline lookup")).toBeNull();
+  expect(screen.queryByLabelText(/Choose report|Replace report/)).toBeNull();
+});
+
+it("distinguishes overlapping SQL evidence from reused outgoing IDs", async () => {
+  const operation = (id: string) => ({ title: "Send", source: "Outbox", kind: "Dispatched", timestamp: child.timestamp,
+    details: { id, endpoint: "Billing", incomingMessageId: "root", outgoingMessageId: "reserve", attemptCount: "1" } });
+  const sql = { ...parent, messageId: "reserve", causationId: "root", processingOutcome: "sql-dispatched",
+    sqlClaimCount: 1, sqlStatus: "Dispatched" };
+  search("flow");
+  await respond(1, { sources: [], fragments: [operation("one")] });
+  await attach({ ...report, events: [...report.events, sql] });
+  expect(screen.getByText("Billing · sql-dispatched")).toBeTruthy();
+  expect(screen.queryByText(/Ambiguous ID/)).toBeNull();
+  search("flow");
+  await respond(2, { sources: [], fragments: [operation("one"), operation("two")] });
+  await attach(report);
+  expect(screen.getByText(/reserve has multiple outbox operations/)).toBeTruthy();
+});
+
+it("clears the previous journey for malformed timestamps and incompatible SQL properties", async () => {
+  search("flow");
+  await respond(1, { sources: [], fragments: [] });
+  for (const fields of [{ timestamp: "1" }, { timestamp: "2026-02-31T12:00:00Z" },
+    { sqlClaimCount: 2, sqlStatus: "Dispatched" }, { processingOutcome: "sql-created", sqlStatus: "invented", sqlClaimCount: 2 }]) {
+    await attach(report);
+    expect(screen.getByText("Stock · retried")).toBeTruthy();
+    await attach({ ...report, events: [{ ...parent, ...fields }] });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.queryByText("Stock · retried")).toBeNull();
+    expect(screen.queryByText(/Possible replay/)).toBeNull();
+  }
+});
+
+it("treats a SQL producer marker as a root while flagging other self references", async () => {
+  const marker = "producer:00112233445566778899001122334455";
+  const operation = (id: string) => ({ title: "Send", source: "Outbox", kind: "Dispatched", timestamp: child.timestamp,
+    details: { endpoint: "Showcase", incomingMessageId: id, outgoingMessageId: id, attemptCount: "1" } });
+  search("flow");
+  await respond(1, { sources: [], fragments: [operation(marker), operation("other")] });
+  await attach({ ...report, events: [{ ...parent, endpointName: "Showcase", messageId: marker, causationId: marker,
+    processingOutcome: "sql-dispatched", sqlClaimCount: 1, sqlStatus: "Dispatched" }] });
+  expect(screen.getByText(/Ambiguous ID · other/)).toBeTruthy();
+  expect(screen.queryByText(/Ambiguous ID · producer/)).toBeNull();
+  expect(screen.queryByText(/Missing parent processing for producer/)).toBeNull();
+  expect(screen.getAllByText(marker)).toHaveLength(2);
+});
+
+it("clears imported and pending journey files on view changes while retaining the SQL timeline", async () => {
+  search("flow");
+  await respond(1, timeline("SQL evidence"));
+  await attach(report);
+  expect(screen.getByText("Stock · retried")).toBeTruthy();
+  click("outbox");
+  expect(screen.queryByText("Stock · retried")).toBeNull();
+  expect(screen.getByText("SQL evidence")).toBeTruthy();
+
+  let finish!: (text: string) => void;
+  await attach(null, 200, () => new Promise(resolve => { finish = resolve; }));
+  click("sagas");
+  await act(async () => finish(JSON.stringify(report)));
+  expect(screen.queryByText("Stock · retried")).toBeNull();
+  expect(screen.getByLabelText("Choose report")).toBeTruthy();
+  click("inbox");
+  expect(screen.queryByText("Stock · retried")).toBeNull();
+});
+
+it.each(["reserve", "replay"])("matches Showcase %s before Inventory records the attempt", async messageId => {
+  fireEvent.change(screen.getByLabelText("Timeline lookup"), { target: { value: "message" } });
+  fireEvent.change(screen.getByLabelText("Timeline message ID"), { target: { value: messageId } });
+  click("Timeline");
+  await respond(1, { sources: [], fragments: [] });
+  const replay = messageId === "replay";
+  const showcase = { invoice: "flow", messageId: "root", command: "reserve", recovery: replay ? "replay" : null,
+    deadLetter: replay, sent: replay, settled: replay, invoices: 1, receipts: 1, exportedAt: child.timestamp };
+  const events = replay ? [{ ...child, endpointName: "Inventory", processingOutcome: "reservation-failed" }] : [];
+  const snapshot = { identifiersIncluded: true, showcase, events, gaps: [] };
+  await attach(snapshot);
+  expect(screen.getByText("Inventory · Confirmed reservations 0")).toBeTruthy();
+  if (replay) expect(screen.getByText(/Replay replay · send acknowledged · original settled/)).toBeTruthy();
+
+  const field = replay ? "recovery" : "command";
+  await attach({ ...snapshot, showcase: { ...showcase, [field]: messageId + " " } });
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(screen.queryByText(/Confirmed reservations/)).toBeNull();
+});

@@ -20,6 +20,8 @@ Open the printed loopback address. In a separate terminal, use `cat` with the pr
 4. **Fourth minute — Recover one reservation.** Choose Restore Inventory. The dead letter stays put. Preview recovery, check the delivery number and inventory-queue destination, enter a non-sensitive reason such as “Stock service restored” and confirm within five minutes.
 5. **Last minute — Show the result.** Wait for Recovered. Compare the counts with the failed view. Only the reservation changed. Point out the acknowledged send, removal of the dead letter and retained attempt history. Select the first order to show it was unaffected.
 
+At steps 3 and 5, expand Technical details and choose **Download journey with IDs**. Open MiniBus Tooling, submit the selected correlation ID with **Timeline** and choose the file under [Message journey](../../src/MiniBus.Tooling.Web/README.md#message-journeys). Compare four failed attempts with the replay and one confirmed reservation. Billing stays at one invoice and one receipt dispatch. Delete both sensitive files after use.
+
 The showcase allows one unresolved order at a time and lists the latest 20 orders. Use Ctrl+C in the launcher and wait for the stopped message. Run the command again for a clean session.
 
 ## If an order stays in Processing

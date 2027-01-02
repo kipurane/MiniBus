@@ -60,6 +60,20 @@ Choose a list and apply filters before saving, copying a link or exporting. Time
 
 List requests accept `cursor` and outbox requests accept `messageType`. If more rows match, the response includes `X-MiniBus-Truncated: true` and `X-MiniBus-Next-Cursor`. Repeat the same query with that cursor to continue. Records can move between requests as state changes. **Export page** reruns the current page query through `/api/tooling/export/{list}`. The JSON contains timestamps and applicable status and attempt counts. It excludes identifiers, headers, errors and cursor values. The response signals truncation in the header.
 
+## Message journeys
+
+In local mode, submit a message or correlation ID with **Timeline**. Under **Message journey**, choose a trusted JSON export for the same environment and incident window. To prepare one, [capture structured processing logs](../MiniBus.Tooling.Cli/README.md#correlate-processing-diagnostics) and run
+
+```sh
+minibus diagnostics --logs processing.jsonl --by correlation --id flow-7 --include-identifiers > journey.json
+```
+
+Add `--outbox outbox.json` for historical SQL observations. The browser requires an exact ID match and rejects aliased or older unmarked reports. A Showcase command or replay ID can match the order before Inventory records an attempt. Limit the export to 4 MiB and 500 events. Protect the file as sensitive and delete it afterwards. The browser keeps it in memory until you clear it, submit another lookup or leave the view. Shared access excludes this feature.
+
+Follow parent → message IDs to see branches. Compare recorded retries, dead-lettering and completion with current SQL observations. CLI gaps describe the export. Overlapping rows can describe the same operation. Multiple claims suggest possible replay. Processing completion alone cannot prove broker settlement when the host owns settlement. Check the recovery journal and business records separately. Reused IDs, fan-out and clock differences can make the order or parent ambiguous. Verify the IDs even when no warning appears.
+
+For the [Showcase](../../samples/MiniBus.Samples.Showcase/README.md#presenter-script), compare selected-order snapshots during the outage and after recovery. The summary uses recorded invoice events, receipt dispatches and successful reservation rows. The journal separately confirms resubmission and original dead-letter settlement.
+
 ## Quarantine duplicate risk
 
 In local **Outbox**, filter by **Quarantined** and select an operation. The preview reads the current SQL row by operation GUID, then checks the stored outgoing ID against each configured receiver’s SQL inbox in the same database. It cannot issue a recovery ticket or requeue a message. Shared deployments return 403 for GET `/api/tooling/quarantine-risk?operationId=<guid>`, including for administrators. A row outside quarantine returns 404.

@@ -118,6 +118,36 @@ async function walkthrough(browser, origin, codeFile, pictures) {
     await unchanged();
     assert.deepEqual([order.invoices,order.receipts,order.reservations,order.attempts.length],[1,1,0,4]);
     assert.ok(order.attempts.every(a => a.failed));
+    const tooling = await browser.newPage({ viewport: { width: 1180, height: 900 } });
+    await tooling.goto(await page.getAttribute('#tool','href'));
+    const journey = tooling.getByRole('region', {name:'Message journey'});
+    const compare = async (item, name) => {
+        const download = page.waitForEvent('download');
+        await click('export');
+        const path = await (await download).path();
+        assert.doesNotMatch(fs.readFileSync(path,'utf8'), /SharedAccessKey|Password=|sample-customer|HeadersJson|DataJson/i);
+        await tooling.getByLabel('Correlation id', {exact:true}).fill(item.invoice);
+        await tooling.getByRole('button', {name:'Timeline',exact:true}).click();
+        await journey.getByText(item.invoice, {exact:true}).waitFor();
+        await journey.getByLabel('Choose report').setInputFiles(path);
+        await journey.getByText(/Billing · Invoices 1 · Receipt commands dispatched 1/).waitFor();
+        assert.equal(await journey.getByText('Inventory · reservation-failed').count(),4);
+        assert.ok((await journey.innerText()).includes(item.command));
+        assert.ok((await journey.innerText()).includes(item.messageId));
+        assert.ok((await journey.innerText()).includes('SQL · '));
+        assert.ok(!(await journey.innerText()).includes('Ambiguous ID'));
+        assert.ok((await journey.innerText()).includes('Confirmed reservations ' + item.reservations));
+        if (item.settled) {
+            assert.ok((await journey.innerText()).includes('Replay ' + item.recovery));
+            await journey.getByText(/send acknowledged · original settled/).waitFor();
+        } else {
+            assert.ok(!(await journey.innerText()).includes('original settled'));
+        }
+        if (pictures) await journey.screenshot({path:pictures + '/journey-' + name + '.png'});
+        await journey.getByRole('button',{name:'Clear report'}).click();
+        await tooling.reload();
+    };
+    await compare(order,'outage');
     await picture('outage');
     const request = {action:'preview',number:order.number};
     assert.equal(await post(request),409);
@@ -169,6 +199,8 @@ async function walkthrough(browser, origin, codeFile, pictures) {
     await wait('Recovered');
     await page.click('summary');
     assert.deepEqual((await state()).orders[0],second);
+    await compare(second,'recovered');
+    await tooling.close();
     await picture('recovered');
     await page.route('**/api/orders', route => route.fulfill({status:503}));
     await page.getByText('Evidence unavailable', {exact:true}).waitFor();
