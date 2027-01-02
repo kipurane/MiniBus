@@ -2,14 +2,24 @@ import { useMemo, useRef, useState } from "react";
 import { groupEndpoints, ungrouped } from "./endpointGroups";
 import type { Endpoint } from "./Catalog";
 
-const operations = { send: "Command", publish: "Event", schedule: "Scheduled", retry: "Retry" };
+export function endpointLink({ environment, endpoint }: Pick<Endpoint, "environment" | "endpoint">) {
+  return "#catalog?" + new URLSearchParams({ environment, endpoint });
+}
+
+export const operations = { send: "Command", publish: "Event", schedule: "Scheduled", retry: "Retry" };
 type Address = { identity: string; destination: string };
-type Route = Address & { operation: keyof typeof operations };
-export type Declaration = { routes: Route[]; inputs: (Address & { subscription?: string | null })[] };
+type Route = Address & { operation: keyof typeof operations; requiresSession: boolean };
+export type Declaration = {
+  persistence: "Disabled" | "InboxOnly" | "InboxAndOutbox";
+  dispatcher: { kind: string; name: string | null } | null;
+  handlers: { identity: string; handler: string }[];
+  routes: Route[];
+  inputs: (Address & { subscription: string | null; retry: boolean; requiresSession: boolean | null })[];
+};
 type Target = { endpoint: Endpoint; subscription?: string | null };
 type Path = Route & { source: Endpoint; targets: Target[] };
 
-function paths(entries: Endpoint[]) {
+export function paths(entries: Endpoint[]) {
   const inputs = new Map<string, Map<string, Target>>();
   const routes = new Map<string, Path>();
   const address = (entry: Endpoint, message: Address) =>
@@ -97,6 +107,7 @@ export function SystemMap({ entries, back }: { entries: Endpoint[]; back: () => 
     </div>
     <div className="catalog-controls">
       <h2 tabIndex={-1} ref={heading}>{selected ? `Routes for ${selected.endpoint} · ${selected.environment}` : "All routes"}</h2>
+      {selected && <a href={endpointLink(selected)}>Endpoint page</a>}
       {selected && <button onClick={() => { setSelected(undefined); heading.current?.focus(); }}>All routes</button>}
     </div>
     {!visible.length && <p>No connected routes declared.</p>}

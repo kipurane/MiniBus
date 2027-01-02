@@ -12,7 +12,8 @@ export function readSearch(fragment: string, session?: Session) {
   if (view !== "sagas") allowed.push("messageId", "endpoint");
   if (view !== "inbox") allowed.push("status");
   if (view === "outbox") allowed.push("messageType");
-  const values = new URLSearchParams(query);
+  const values = new URLSearchParams(name === "catalog" && session?.endpoint ? "" : query);
+  if (view === "catalog") return { view, filters: values };
   const filters = new URLSearchParams();
   for (const key of allowed) {
     const value = values.get(key);

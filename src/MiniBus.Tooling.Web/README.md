@@ -20,6 +20,18 @@ Choose **System map** to trace the entire local catalog. Expand a context or **U
 
 The map matches environment, message identity and destination exactly. Commands and retries use queue inputs. Published events show each subscription, including self-subscriptions. Schedules use the matching send or publish mapping in that variant. A standalone schedule lacks an entity kind, so both queue and subscription matches are possible. Conflicting variants contribute all declared paths. **No declared consumer** means the file lacks a matching input. These paths cannot prove broker configuration, delivery or business effects.
 
+### Endpoint pages
+
+Choose an endpoint name in the directory or **Endpoint page** on the selected map node. Bookmark the exact pair, for example `#catalog?environment=dev&endpoint=Billing`. Follow dependency links within that environment. Settings come from worker declarations. Compare variants when replicas disagree. The optional activity file reports attempts across replicas, including retries. It cannot confirm business effects.
+
+To enable local record shortcuts, set these public labels alongside the corresponding provider settings and restart the host.
+
+- Set `MiniBus__Tooling__Sql__CatalogEnvironment=dev` if the configured SQL schema serves the declared persistent endpoints for dev. Inbox and outbox searches use the exact endpoint and declared persistence mode.
+- Set `MiniBus__Tooling__Sql__ExclusiveSagaOwner=Billing` **only** if all saga rows in that schema belong to Billing. Active sagas filters by status across the schema. Saga rows lack an endpoint field. Leave this unset for shared saga tables.
+- Set `MiniBus__Tooling__ServiceBus__CatalogEnvironment=dev` for the Listen connection or managed identity namespace. Use a complete catalog of consumers. Only inputs with one declared endpoint per queue or topic/subscription offer a shortcut. Check the prefilled destination and choose **Peek**.
+
+Labels assert ownership and must match the connected deployment. They confer no access rights. Unbound providers and conflicting replicas have no shortcuts. Shared hosts cannot open catalog pages.
+
 ### Directory activity
 
 Optionally set `MiniBus__Tooling__ActivityFile` to an absolute path to a trusted JSON snapshot from your monitoring system. Replace it atomically and reload the catalog. The local-only GET `/api/tooling/catalog/activity` returns 404 when unset and 503 for invalid or unreadable files. Either way the directory remains usable.

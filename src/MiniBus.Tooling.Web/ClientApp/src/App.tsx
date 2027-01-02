@@ -22,6 +22,7 @@ export type Session = {
   endpoint?: string;
   role?: string;
   canPeek: boolean;
+  bindings?: { sqlEnvironment?: string | null; sagaOwner?: string | null; brokerEnvironment?: string | null } | null;
 };
 
 export function App({ session }: { session?: Session }) {
@@ -102,7 +103,7 @@ export function App({ session }: { session?: Session }) {
           </form>}
         </header>
 
-        {view === "catalog" ? <Catalog /> : <>
+        {view === "catalog" ? <Catalog filters={filters} bindings={session?.bindings} /> : <>
           {error && <div className="notice">{error}</div>}
 
           {view === "health"

@@ -137,6 +137,7 @@ public sealed class SharedToolingTests
     {
         var result = await ReadAsync(new Probe(), "session");
         Assert.Equal(200, result.Status);
+        Assert.DoesNotContain("private-catalog", result.Body);
         Assert.Contains("Production", result.Body);
         Assert.Contains("Billing", result.Body);
         Assert.Contains("\"canPeek\":false", result.Body);
@@ -153,6 +154,11 @@ public sealed class SharedToolingTests
         shared["Entity"] = "bills";
         shared["Topic"] = topic;
         builder.Configuration["MiniBus:Tooling:AllowLocalAccess"] = "true";
+        if (path == "session")
+        {
+            builder.Configuration["MiniBus:Tooling:ServiceBus:FullyQualifiedNamespace"] = "example.servicebus.windows.net";
+            builder.Configuration["MiniBus:Tooling:ServiceBus:CatalogEnvironment"] = "private-catalog";
+        }
         if (register) builder.Services.AddSingleton<IMiniBusToolingAudit>(probe);
         builder.Services.AddSingleton<IMiniBusOutboxToolingReader>(probe);
         builder.Services.AddSingleton<IMiniBusInboxToolingReader>(probe);
