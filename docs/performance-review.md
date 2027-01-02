@@ -2,6 +2,8 @@
 
 ## Serialization before and after
 
+For delivery latency with the Blob writer enabled and storage volume by capture mode, see [local audit measurements](auditing.md#local-delivery-measurements).
+
 At 64 KiB, direct UTF-8 output cut message serialization time by 55% and inline audit encoding time by 80%. The largest allocation reduction came from encoding a 256 KiB audit body directly from memory. It saved about 3.6 MiB per operation.
 
 The baseline used the serializers from `434655f`. Both versions ran locally on macOS 27.2.1 Arm64, .NET 10.0.16, Release. Sizes describe an ASCII string in a single-property message. Audit input includes its JSON wrapper. Arrows show baseline → updated median. Percentages use unrounded observations.

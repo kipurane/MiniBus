@@ -348,6 +348,16 @@ Use the [Azure scaling guide](../docs/scaling-on-azure.md). Track the benchmark 
 - [x] **7. Evaluate batch receiving** [Verification](changes/evaluate-batch-receiving/tasks.md#verification) (`evaluate-batch-receiving`). Compare independent messages with single delivery. Verify per-message scopes, lock budgets, partial failures, retries and settlement before recommending batch sizes.
 - [x] **8. Evaluate streaming payloads** [Measurements](../docs/scaling-on-azure.md#streaming-payload-experiment) and [verification](changes/evaluate-streaming-payloads/tasks.md#verification) (`evaluate-streaming-payloads`). Compare peak memory and latency with buffered Blob claim-check under concurrency. Exercise cancellation, retry, retention and stream disposal.
 
+#### Audit performance
+
+Ranked by expected impact on delivery latency, throughput and stored bytes. In the [local 64 KiB trial](../docs/auditing.md#local-delivery-measurements), enabling Blob writes added about 11 ms to median delivery time. Both capture modes made two storage requests per record. Measure the contribution of each request before projecting Azure savings.
+
+- [ ] **P1 · AUD-01 · Reduce time waiting for Blob storage.** Measure writer duration and envelope bytes with bounded metric dimensions. Compare per-write container creation checks with one-time provisioning under concurrent startup, container deletion and storage outages. Report requests per record, p95/p99 through settlement, useful deliveries/s and lock losses. Preserve failure propagation and block settlement when a required write fails.
+- [ ] **P1 · AUD-02 · Make metadata-only capture easy to select.** The local trial used 926 bytes per record versus 88,348 with inline capture. Lead with the processor settings, deprecate ineffective storage capture options and preserve existing defaults. Test stored JSON through public registration for inline and claim-checked bodies. Compare allocations and bytes uploaded per record.
+- [ ] **P2 · AUD-03 · Correlate audit decisions with settlement.** Add the audit ID to terminal logs and traces. Keep IDs out of metric tags and avoid an extra storage request. Verify distinct records across timeout and redelivery, preserve unknown broker outcomes and measure added telemetry volume.
+
+Keep [AUD-04](#deferred-tooling) deferred until a specific query or durability requirement justifies additional writes.
+
 #### Core performance
 
 See the [Core performance review](../docs/performance-review.md#serialization-before-and-after) for benchmark results, regression tests and reproduction steps.
@@ -381,7 +391,7 @@ Extend the [interactive showcase](changes/add-interactive-showcase/proposal.md) 
 
 - [ ] Revisit a full Service Bus Explorer replacement only if [UI-20](#visual-operations-and-system-understanding) leaves concrete operator needs unmet.
 - [ ] Add direct Azure Monitor or Application Insights queries if local diagnostics and [UI-22](#visual-operations-and-system-understanding) links prove insufficient.
-- [ ] Add a durable MiniBus-native audit/event store if SQL inbox/outbox/saga state plus logs/traces cannot answer message timeline questions reliably.
+- [ ] **P3 · AUD-04 · Evaluate durable audit history for demonstrated gaps.** If SQL state, logs and traces cannot answer timeline queries, compare an asynchronous endpoint-scoped Blob metadata index with a dedicated store. Measure query latency, indexing lag, retention and write volume. If committed business changes require complete evidence, evaluate an enlisted SQL audit row with later export. Measure transaction time, throughput and export backlog, and verify recovery after an upload outage. See [audit recommendations](../docs/auditing.md#recommended-improvements).
 - [ ] Add remote Azure Container Apps or Container Apps Environment deployment templates for the tooling API/UI if local tooling proves useful enough.
 - [ ] Evaluate historical replay after single-message recovery is proven. Apply the [production recovery safeguards](#production-tooling) to each operation. Keep unrestricted bulk replay out of scope.
 - [ ] Defer general-purpose message composition, sending and arbitrary body editing until a specific operator workflow justifies write access.
