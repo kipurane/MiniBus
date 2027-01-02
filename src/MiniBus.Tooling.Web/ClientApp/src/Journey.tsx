@@ -90,6 +90,7 @@ function parse(text: string, { lookup, query }: Search) {
   }
   const matches = lookup === "message"
     ? events.some(e => e.messageId === query) || showcase?.messageId === query
+      || showcase?.command === query || showcase?.recovery === query
     : events.some(e => e.correlationId === query) || showcase?.invoice === query;
   if (!matches) throw Error();
   return report;

@@ -68,7 +68,7 @@ In local mode, submit a message or correlation ID with **Timeline**. Under **Mes
 minibus diagnostics --logs processing.jsonl --by correlation --id flow-7 --include-identifiers > journey.json
 ```
 
-Add `--outbox outbox.json` for historical SQL observations. The browser requires an exact matching event and rejects aliased or older unmarked reports. Limit the export to 4 MiB and 500 events. Protect the file as sensitive and delete it afterwards. The browser keeps it in memory until you clear it, submit another lookup or leave the view. Shared access excludes this feature.
+Add `--outbox outbox.json` for historical SQL observations. The browser requires an exact ID match and rejects aliased or older unmarked reports. A Showcase command or replay ID can match the order before Inventory records an attempt. Limit the export to 4 MiB and 500 events. Protect the file as sensitive and delete it afterwards. The browser keeps it in memory until you clear it, submit another lookup or leave the view. Shared access excludes this feature.
 
 Follow parent → message IDs to see branches. Compare recorded retries, dead-lettering and completion with current SQL observations. CLI gaps describe the export. Overlapping rows can describe the same operation. Multiple claims suggest possible replay. Processing completion alone cannot prove broker settlement when the host owns settlement. Check the recovery journal and business records separately. Reused IDs, fan-out and clock differences can make the order or parent ambiguous. Verify the IDs even when no warning appears.
 

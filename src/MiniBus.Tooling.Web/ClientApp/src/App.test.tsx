@@ -1028,3 +1028,42 @@ it("treats a SQL producer marker as a root while flagging other self references"
   expect(screen.queryByText(/Missing parent processing for producer/)).toBeNull();
   expect(screen.getAllByText(marker)).toHaveLength(2);
 });
+
+it("clears imported and pending journey files on view changes while retaining the SQL timeline", async () => {
+  search("flow");
+  await respond(1, timeline("SQL evidence"));
+  await attach(report);
+  expect(screen.getByText("Stock · retried")).toBeTruthy();
+  click("outbox");
+  expect(screen.queryByText("Stock · retried")).toBeNull();
+  expect(screen.getByText("SQL evidence")).toBeTruthy();
+
+  let finish!: (text: string) => void;
+  await attach(null, 200, () => new Promise(resolve => { finish = resolve; }));
+  click("sagas");
+  await act(async () => finish(JSON.stringify(report)));
+  expect(screen.queryByText("Stock · retried")).toBeNull();
+  expect(screen.getByLabelText("Choose report")).toBeTruthy();
+  click("inbox");
+  expect(screen.queryByText("Stock · retried")).toBeNull();
+});
+
+it.each(["reserve", "replay"])("matches Showcase %s before Inventory records the attempt", async messageId => {
+  fireEvent.change(screen.getByLabelText("Timeline lookup"), { target: { value: "message" } });
+  fireEvent.change(screen.getByLabelText("Timeline message ID"), { target: { value: messageId } });
+  click("Timeline");
+  await respond(1, { sources: [], fragments: [] });
+  const replay = messageId === "replay";
+  const showcase = { invoice: "flow", messageId: "root", command: "reserve", recovery: replay ? "replay" : null,
+    deadLetter: replay, sent: replay, settled: replay, invoices: 1, receipts: 1, exportedAt: child.timestamp };
+  const events = replay ? [{ ...child, endpointName: "Inventory", processingOutcome: "reservation-failed" }] : [];
+  const snapshot = { identifiersIncluded: true, showcase, events, gaps: [] };
+  await attach(snapshot);
+  expect(screen.getByText("Inventory · Confirmed reservations 0")).toBeTruthy();
+  if (replay) expect(screen.getByText(/Replay replay · send acknowledged · original settled/)).toBeTruthy();
+
+  const field = replay ? "recovery" : "command";
+  await attach({ ...snapshot, showcase: { ...showcase, [field]: messageId + " " } });
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(screen.queryByText(/Confirmed reservations/)).toBeNull();
+});

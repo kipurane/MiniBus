@@ -118,7 +118,7 @@ export function App({ session }: { session?: Session }) {
                 <RecordResults local={!session?.endpoint} key={view + "?" + filters} path={filters.size ? view + "?" + filters : view}
                   title={title} canExport={!session?.endpoint || session.role === "Administrator"} />
               </>}
-          {timeline && !session?.endpoint && <Journey timeline={timeline} {...submitted} />}
+          {timeline && !session?.endpoint && <Journey key={view} timeline={timeline} {...submitted} />}
           <div className="comparison">
             {timeline && <TimelineView timeline={timeline} />}
             {view !== "health" && session?.canPeek !== false && <DeadLetterSample key={correlation} correlation={correlation} />}

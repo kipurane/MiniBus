@@ -9,10 +9,14 @@ Tooling Web SHALL combine a submitted local SQL timeline with bounded, explicitl
 - **AND** it flags reused or ambiguous IDs, missing parents and incomplete evidence
 
 #### Scenario: Restrict the comparison
-- **WHEN** input is oversized, malformed, aliased or mismatched, or another lookup starts
+- **WHEN** input is oversized, malformed, aliased or mismatched, another lookup starts or the operator changes views
 - **THEN** the previous comparison clears and invalid input cannot supply events
-- **AND** shared sessions have no import control
+- **AND** late reads cannot restore the cleared report and shared sessions have no import control
 
 #### Scenario: Compare a Showcase recovery
 - **WHEN** a presenter exports the selected order during an outage and again after recovery
 - **THEN** Tooling shows the failed attempts, original and replay IDs, acknowledgement and settlement evidence and the transition from zero to one confirmed reservation with unchanged Billing effects
+
+#### Scenario: Inspect a command before consumer processing
+- **WHEN** a submitted message ID exactly matches a Showcase command or replay ID with no corresponding Inventory attempt
+- **THEN** the matching snapshot remains inspectable with the available send and settlement evidence and no inferred reservation
