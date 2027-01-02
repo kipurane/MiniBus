@@ -613,7 +613,7 @@
           <tr>
             <th scope="row">Troubleshooting</th>
             <td>Inspect broker entities and dead letters with Azure tools. Connect those findings to your own application records.</td>
-            <td>The <a href="#operations">CLI and web UI</a> show SQL inbox, outbox and saga records by correlation ID. Both can peek at dead-letter metadata. The CLI also lists broker entities.</td>
+            <td>The <a href="#operations">CLI and web UI</a> show SQL inbox, outbox and saga records by correlation ID. Both can group dead letters by contract and reason. The CLI also lists broker entities.</td>
           </tr>
           <tr class="key-benefit">
             <th scope="row"><span class="badge">Key benefit</span> Unit tests</th>
@@ -1609,7 +1609,7 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         to follow retries across endpoints or compare Showcase reservations before and after recovery.</p>
       <p>With <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#dead-letter-samples">broker access configured</a>,
         select a queue or a topic and subscription, then choose <strong>Peek</strong>. The browser highlights exact
-        correlation matches in a read-only sample. If you see no match, the message may be outside the sample.</p>
+        correlation matches in a read-only sample. Expand a failure group to inspect enqueue hours and representative traces. The DLQ depth comes from a separate inventory read. If you see no match, the message may be outside the sample.</p>
       <figure>
         <a href="images/tooling-timeline.png">
           <img src="images/tooling-timeline.png" width="1164" height="545" loading="lazy"

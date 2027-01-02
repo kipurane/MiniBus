@@ -104,6 +104,38 @@ function change(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
+function investigation(messages: ReturnType<typeof letter>[]) {
+  const groups = messages.length ? [{ count: messages.length, messageType: "Order", reason: "Other",
+    enqueuedByHourUtc: { "2026-01-01T09:00:00Z": messages.length }, missingEnqueueCount: 0,
+    samples: messages.slice(0, 3).map(({ sequenceNumber }) => ({ sequenceNumber })) }] : [];
+  return { messages, entity: "billing", topic: null, limit: 20, observedUtc: "2026-01-01T10:00:00Z", groups, depth: null };
+}
+
+it("separates sampled failure hours and trace links from measured zero depth", async () => {
+  change("Queue name", "billing");
+  click("Peek");
+  const traceId = "a".repeat(32);
+  const traceLink = `https://viewer.test/${traceId}`;
+  await respond(1, {
+    ...investigation([letter("one", null), letter("two", null)]),
+    depth: { count: 0, observedUtc: "2026-01-01T10:00:01Z" },
+    groups: [{ count: 2, messageType: null, reason: "ProcessingFailed",
+      enqueuedByHourUtc: { "2026-01-01T09:00:00Z": 1 }, missingEnqueueCount: 1,
+      samples: [{ sequenceNumber: "9223372036854775807", deliveryCount: 4, traceId, traceLink }] }]
+  });
+  expect(screen.getByText(/DLQ depth · 0 .*10:00:01 UTC/)).toBeTruthy();
+  const summary = screen.getByText(/Unknown contract · Processing Failed/);
+  expect(summary.textContent).toBe("2 Unknown contract · Processing Failed");
+  expect(screen.getByText(/Sample size: 2/)).toBeTruthy();
+  fireEvent.click(summary);
+  expect(screen.getByText("2026-01-01 09:00 · 1")).toBeTruthy();
+  expect(screen.getByText("Unknown time · 1")).toBeTruthy();
+  expect(screen.getByText(/9223372036854775807 · Deliveries 4/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: traceId }).getAttribute("href")).toBe(traceLink);
+  change("Limit", "1");
+  expect(screen.queryByText("Failure groups")).toBeNull();
+});
+
 function letter(messageId: string, correlationId: string | null) {
   return { messageId, correlationId, enqueuedUtc: "now", messageIdentity: "Order",
     sequenceNumber: messageId, body: "private" };
@@ -115,14 +147,14 @@ it("peeks explicitly and highlights only exact nonempty matches beside SQL histo
   change("Queue name", "billing");
   expect(requests).toHaveLength(2);
   click("Peek");
-  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?queue=billing&limit=20", { signal: expect.any(AbortSignal) });
-  await respond(2, [letter("one", "Order1"), letter("two", "order1"), letter("three", null)]);
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?queue=billing&limit=20&groups=true", { signal: expect.any(AbortSignal) });
+  await respond(2, investigation([letter("one", "Order1"), letter("two", "order1"), letter("three", null)]));
   expect(screen.getByText("Correlation match").closest("article")?.textContent).toContain("one");
   expect(screen.getByText(/Sample size: 3/)).toBeTruthy();
   expect(screen.queryByText(/private/)).toBeNull();
   expect(screen.queryByRole("button", { name: /retry|resubmit|replay|settle|complete|abandon/i })).toBeNull();
   click("Peek");
-  await respond(3, [letter("other", "Order2")]);
+  await respond(3, investigation([letter("other", "Order2")]));
   expect(screen.getByText(/No match for Order1 in this sample/)).toBeTruthy();
   click("Peek");
   await respond(4, { detail: "Access denied" }, 503);
@@ -132,7 +164,8 @@ it("peeks explicitly and highlights only exact nonempty matches beside SQL histo
   expect(screen.queryByText(/private/)).toBeNull();
   expect(screen.getByText("Sent")).toBeTruthy();
   click("Peek");
-  await respond(6, []);
+  await respond(6, investigation([]));
+  expect(screen.getByText(/DLQ depth · Unknown/)).toBeTruthy();
   expect(screen.getByText(/No messages returned/)).toBeTruthy();
   expect(screen.queryByText(/Sample unavailable/)).toBeNull();
 });
@@ -147,9 +180,13 @@ it("keeps a subscription sample usable without SQL and ignores obsolete queue re
   change("Subscription", "inventory");
   change("Limit", "1");
   click("Peek");
-  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?topic=domain-events&subscription=inventory&limit=1", { signal: expect.any(AbortSignal) });
-  await respond(3, [letter("current", "")]);
-  await respond(2, [letter("old", "abc")]);
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?topic=domain-events&subscription=inventory&limit=1&groups=true", { signal: expect.any(AbortSignal) });
+  await respond(3, { ...investigation([letter("current", "")]), topic: "domain-events", entity: "inventory", limit: 1 });
+  expect(screen.getByText("Subscription · domain-events / inventory")).toBeTruthy();
+  expect(screen.getByText("Peek · 2026-01-01 10:00:00 UTC · Limit 1")).toBeTruthy();
+  expect(screen.getByText("Order · Other").textContent).toBe("1 Order · Other");
+  expect(screen.getByText("2026-01-01 09:00 · 1")).toBeTruthy();
+  await respond(2, investigation([letter("old", "abc")]));
   await respond(1, { detail: "obsolete" }, 503);
   expect(screen.getByText("current")).toBeTruthy();
   expect(screen.queryByText(/old|obsolete|Correlation match/)).toBeNull();
@@ -165,9 +202,9 @@ it("discards successes and failures when the submitted correlation changes", asy
   search("second");
   change("Queue name", "billing");
   click("Peek");
-  await respond(5, [letter("current", "second")]);
+  await respond(5, investigation([letter("current", "second")]));
   await respond(3, { detail: "obsolete" }, 503);
-  await respond(2, [letter("old", "first")]);
+  await respond(2, investigation([letter("old", "first")]));
   expect(screen.getByText("current")).toBeTruthy();
   expect(screen.getByText("Correlation match")).toBeTruthy();
   expect(screen.queryByText(/old|obsolete/)).toBeNull();
@@ -278,7 +315,7 @@ it("keeps the newest health observation and targets affected records", async () 
   click("← Back to snapshot");
   click("3 ↗");
   click("Peek");
-  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?topic=Orders&subscription=Billing&limit=20", expect.anything());
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?topic=Orders&subscription=Billing&limit=20&groups=true", expect.anything());
   click("← Back to snapshot");
   click("Pause");
   click("Refresh");
@@ -729,7 +766,7 @@ it("limits inbox-only records to the inbox and a unique queue", async () => {
   expect(screen.queryByText("Active sagas")).toBeNull();
   click("Dead letters · orders");
   click("Peek");
-  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?queue=orders&limit=20", expect.anything());
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?queue=orders&limit=20&groups=true", expect.anything());
 });
 
 it("opens only the direct consumer subscription and waits for Peek", async () => {
@@ -739,7 +776,7 @@ it("opens only the direct consumer subscription and waits for Peek", async () =>
   click("Dead letters · events / reserve");
   expect(fetch).toHaveBeenCalledTimes(3);
   click("Peek");
-  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?topic=events&subscription=reserve&limit=20", expect.anything());
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/dead-letters?topic=events&subscription=reserve&limit=20&groups=true", expect.anything());
 });
 
 it.each([["Shop", "dev"], ["Billing+1", "Dev"], ["Inventory", "dev"]])("withholds unowned records for %s", async (name, env) => {

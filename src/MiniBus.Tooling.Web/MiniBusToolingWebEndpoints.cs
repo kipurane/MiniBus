@@ -106,7 +106,8 @@ public static class MiniBusToolingWebEndpoints
         string? subscription = query["subscription"];
         var limit = 20;
         if (query.Any(pair => pair.Value.Count != 1
-                || pair.Key.ToLowerInvariant() is not ("queue" or "topic" or "subscription" or "limit"))
+                || pair.Key.ToLowerInvariant() is not ("queue" or "topic" or "subscription" or "limit" or "groups"))
+            || (query.ContainsKey("groups") && query["groups"] != "true")
             || (queue is null
                 ? string.IsNullOrWhiteSpace(topic) || string.IsNullOrWhiteSpace(subscription)
                 : string.IsNullOrWhiteSpace(queue) || topic != null || subscription != null)
@@ -129,14 +130,20 @@ public static class MiniBusToolingWebEndpoints
 
             var messages = await reader.PeekAsync(queue ?? subscription!, topic, limit, cancellationToken)
                 .ConfigureAwait(false);
-            return Results.Ok(messages.Take(limit).Select(message => new
+            var sample = messages.Take(limit).ToArray();
+            var rows = sample.Select(message => new
             {
                 message.MessageId,
                 message.CorrelationId,
                 message.EnqueuedUtc,
                 SequenceNumber = message.SequenceNumber.ToString(CultureInfo.InvariantCulture),
                 message.MessageIdentity
-            }));
+            });
+            if (!query.ContainsKey("groups"))
+                return Results.Ok(rows);
+
+            return await DeadLetterInvestigation.CreateAsync(request.HttpContext.RequestServices,
+                queue ?? subscription!, topic, limit, sample, rows, cancellationToken);
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {

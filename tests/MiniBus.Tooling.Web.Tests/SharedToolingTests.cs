@@ -64,6 +64,7 @@ public sealed class SharedToolingTests : IDisposable
     [InlineData("export/inbox", "Viewer.Billing", "")]
     [InlineData("export/sagas", "Administrator.Billing", "")]
     [InlineData("export/outbox", "Operator.Billing", "")]
+    [InlineData("dead-letters", "Operator.Billing", "?queue=other&groups=true")]
     [InlineData("dead-letters", "Viewer.Billing", "?queue=bills")]
     [InlineData("dead-letters", "Operator.Billing", "?queue=other")]
     [InlineData("dead-letters", "Administrator.Billing", "?topic=other&subscription=bills")]

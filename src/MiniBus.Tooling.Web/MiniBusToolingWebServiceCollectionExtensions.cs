@@ -42,6 +42,8 @@ public static class MiniBusToolingWebServiceCollectionExtensions
                 services.TryAddSingleton<IMiniBusDeadLetterReader>(_ => new AzureServiceBusDeadLetterReader(broker));
         }
 
+        services.AddSingleton(provider => DeadLetterInvestigation.ResolveDepthSource(provider, broker, management));
+
         var options = new MiniBusToolingWebOptions();
         configuration.GetSection("MiniBus:Tooling:Sql").Bind(options);
 
