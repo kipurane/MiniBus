@@ -21,6 +21,9 @@
     <ItemGroup>
         <ProjectReference Include="../../src/MiniBus.Core/MiniBus.Core.csproj" />
         <ProjectReference Include="../../src/MiniBus.Persistence.Sql/MiniBus.Persistence.Sql.csproj" />
+        <ProjectReference Include="../../src/MiniBus.Tooling.Web/MiniBus.Tooling.Web.csproj" />
+        <Compile Include="../MiniBus.Tooling.Web.Tests/LocalToolingRequest.cs" />
+        <Using Include="Xunit" />
         <ProjectReference Include="../../src/MiniBus.Tooling.Cli/MiniBus.Tooling.Cli.csproj" />
         <ProjectReference Include="../../src/MiniBus.Tooling.Sql/MiniBus.Tooling.Sql.csproj" />
     </ItemGroup>

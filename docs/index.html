@@ -1531,8 +1531,12 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
           <img src="images/tooling-health.png" width="1250" height="910" loading="lazy"
             alt="Open full-size Health dashboard showing a Billing backlog of 12, three retries and one quarantined operation">
         </a>
-        <figcaption>Billing has a backlog while Inventory is clear. Select the highlighted quarantine count to inspect an outgoing message that stopped retrying.</figcaption>
+        <figcaption>Billing made no progress while Inventory sent seven operations in 30 seconds. Select the highlighted quarantine count to inspect an outgoing message that stopped retrying.</figcaption>
       </figure>
+
+      <p>Refresh after 1–300 seconds to measure <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#outbox-progress">outbox progress</a>.
+        Compare the oldest eligible age with expired claims and retries. The rate counts retained sends.
+        Quarantine can shrink the backlog without sending anything.</p>
 
       <h3>Check when the workers last reported</h3>
       <p>Health starts with a single snapshot. Choose <strong>Start monitoring</strong> for automatic updates

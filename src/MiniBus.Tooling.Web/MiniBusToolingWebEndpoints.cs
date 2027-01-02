@@ -60,10 +60,10 @@ public static class MiniBusToolingWebEndpoints
             }
         }).WithMetadata(new SharedRead("Catalog"));
 
-        api.MapGet("/health", (HttpContext http, IConfiguration configuration, CancellationToken token) =>
+        api.MapGet("/health", (DateTimeOffset? since, HttpContext http, IConfiguration configuration, CancellationToken token) =>
             MiniBusHealth.ReadAsync(
                 async ct => http.RequestServices.GetService<SqlMiniBusToolingReader>() is { } sql
-                    ? await sql.ReadHealthAsync(ct).ConfigureAwait(false) : null,
+                    ? await sql.ReadHealthAsync(since, ct).ConfigureAwait(false) : null,
                 () => http.RequestServices.GetService<IMiniBusBrokerInventoryReader>(),
                 configuration["MiniBus:Tooling:ProcessingFile"], token));
 

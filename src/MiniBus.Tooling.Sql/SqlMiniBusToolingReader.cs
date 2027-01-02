@@ -44,24 +44,45 @@ public sealed class SqlMiniBusToolingReader :
         _isUiAvailable = options.IsUiAvailable;
     }
 
-    public async Task<SqlHealth> ReadHealthAsync(CancellationToken cancellationToken = default)
+    public Task<SqlHealth> ReadHealthAsync(CancellationToken cancellationToken = default) =>
+        ReadHealthAsync(null, cancellationToken);
+
+    public async Task<SqlHealth> ReadHealthAsync(DateTimeOffset? since, CancellationToken cancellationToken)
     {
         await using var connection = _options.CreateConnection();
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         var observed = DateTimeOffset.UtcNow;
         AddParameter(command, "@Cutoff", observed.AddHours(-24));
+        var seconds = (observed - since)?.TotalSeconds;
+        if (seconds is not (>= 1 and <= 300)) seconds = null;
+        AddParameter(command, "@Since", seconds.HasValue ? since : observed);
+        AddParameter(command, "@Now", observed);
+        AddParameter(command, "@Lease", _options.OutboxClaimLeaseSeconds);
         command.CommandText = $"""
+            WITH work AS (
+                SELECT EndpointName, OutgoingMessageId, DispatchedUtc, QuarantinedUtc, ClaimedUtc, NextAttemptUtc,
+                       CASE WHEN DispatchedUtc IS NULL AND QuarantinedUtc IS NULL THEN 1 ELSE 0 END AS active,
+                       DATEADD(second, CAST(@Lease AS int), ClaimedUtc) AS leaseEnd,
+                       COALESCE(NextAttemptUtc, CreatedUtc) AS ready
+                FROM {_tableNames.Outbox}
+            )
             SELECT EndpointName COLLATE Latin1_General_100_BIN2 AS Endpoint,
-                   COUNT_BIG(CASE WHEN DispatchedUtc IS NULL AND QuarantinedUtc IS NULL THEN 1 END),
+                   COUNT_BIG(CASE WHEN active = 1 THEN 1 END),
                    MAX(DispatchedUtc),
-                   COUNT_BIG(CASE WHEN NextAttemptUtc IS NOT NULL AND QuarantinedUtc IS NULL
-                                  AND DispatchedUtc IS NULL THEN 1 END),
-                   MIN(CASE WHEN NextAttemptUtc IS NOT NULL AND QuarantinedUtc IS NULL
-                            AND DispatchedUtc IS NULL THEN OutgoingMessageId END),
+                   COUNT_BIG(CASE WHEN active = 1 AND NextAttemptUtc IS NOT NULL THEN 1 END),
+                   MIN(CASE WHEN active = 1 AND NextAttemptUtc IS NOT NULL THEN OutgoingMessageId END),
                    COUNT_BIG(CASE WHEN QuarantinedUtc IS NOT NULL AND DispatchedUtc IS NULL THEN 1 END),
-                   MIN(CASE WHEN QuarantinedUtc IS NOT NULL AND DispatchedUtc IS NULL THEN OutgoingMessageId END)
-            FROM {_tableNames.Outbox}
+                   MIN(CASE WHEN QuarantinedUtc IS NOT NULL AND DispatchedUtc IS NULL THEN OutgoingMessageId END),
+                   MIN(CASE WHEN active = 1 THEN OutgoingMessageId END),
+                   COUNT_BIG(CASE WHEN active = 1 AND leaseEnd < @Now THEN 1 END),
+                   MIN(CASE WHEN active = 1 AND leaseEnd < @Now THEN OutgoingMessageId END),
+                   MIN(CASE WHEN active = 1 AND ready <= @Now
+                       AND (ClaimedUtc IS NULL OR leaseEnd < @Now)
+                       THEN CASE WHEN leaseEnd > ready THEN leaseEnd ELSE ready END END),
+                   COUNT_BIG(CASE WHEN active = 1 AND ClaimedUtc IS NOT NULL AND leaseEnd IS NULL THEN 1 END),
+                   COUNT_BIG(CASE WHEN DispatchedUtc > @Since AND DispatchedUtc <= @Now THEN 1 END)
+            FROM work
             GROUP BY EndpointName COLLATE Latin1_General_100_BIN2, DATALENGTH(EndpointName)
             ORDER BY Endpoint, DATALENGTH(EndpointName);
 
@@ -73,15 +94,27 @@ public sealed class SqlMiniBusToolingReader :
         var endpoints = new List<DispatchHealth>();
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
+            var unknownLease = reader.GetInt64(11) > 0;
             endpoints.Add(new(reader.GetString(0), reader.GetInt64(1),
                 reader.IsDBNull(2) ? null : reader.GetFieldValue<DateTimeOffset>(2),
                 reader.GetInt64(3), reader.IsDBNull(4) ? null : reader.GetString(4),
-                reader.GetInt64(5), reader.IsDBNull(6) ? null : reader.GetString(6)));
+                reader.GetInt64(5), reader.IsDBNull(6) ? null : reader.GetString(6))
+            {
+                BacklogMessageId = reader.IsDBNull(7) ? null : reader.GetString(7),
+                ExpiredClaims = unknownLease ? null : reader.GetInt64(8),
+                ExpiredMessageId = reader.IsDBNull(9) ? null : reader.GetString(9),
+                OldestEligibleSeconds = unknownLease || reader.IsDBNull(10)
+                    ? null : (observed - reader.GetFieldValue<DateTimeOffset>(10)).TotalSeconds,
+                IntervalDispatches = seconds.HasValue ? reader.GetInt64(12) : null
+            });
         }
 
         await reader.NextResultAsync(cancellationToken).ConfigureAwait(false);
         await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-        return new(observed, endpoints, reader.GetInt64(0), reader.IsDBNull(1) ? null : reader.GetString(1));
+        return new(observed, endpoints, reader.GetInt64(0), reader.IsDBNull(1) ? null : reader.GetString(1))
+        {
+            IntervalSeconds = seconds
+        };
     }
 
     public async Task<MiniBusToolingQueryResult<MiniBusInboxRecord>> ListAsync(
