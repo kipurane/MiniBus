@@ -1104,3 +1104,43 @@ it.each(["reserve", "replay"])("matches Showcase %s before Inventory records the
   expect(screen.getByRole("alert")).toBeTruthy();
   expect(screen.queryByText(/Confirmed reservations/)).toBeNull();
 });
+
+it("measures retained dispatches across refreshes and resets after missing SQL", async () => {
+  click("health");
+  const observedUtc = "2026-01-02T03:04:05.1234567+00:00";
+  const row = { endpointName: "A & B", backlog: 4, backlogMessageId: "pending", expiredClaims: 1,
+    expiredMessageId: "expired+", oldestEligibleSeconds: 120, retries: 0, quarantined: 0 };
+  const sql = { observedUtc, endpoints: [row], overdueSagas: 0 };
+  await respond(1, { sql });
+  expect(screen.getByText("Rate unknown")).toBeTruthy();
+  expect(screen.getByText("2 min")).toBeTruthy();
+  for (const [label, id] of [["backlog (4)", "pending"], ["expired claims (1)", "expired%2B"]]) {
+    fireEvent.click(screen.getByLabelText("A & B " + label));
+    expect(fetch).toHaveBeenLastCalledWith("/api/tooling/outbox?endpoint=A+%26+B&messageId=" + id, expect.anything());
+    click("← Back to snapshot");
+  }
+  click("Refresh");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/health?since=" + encodeURIComponent(observedUtc), expect.anything());
+  const second = "2026-01-02T03:04:35.3234567+00:00";
+  await respond(4, { sql: { ...sql, observedUtc: second, intervalSeconds: 30.2, endpoints: [
+    { ...row, oldestEligibleSeconds: 30.3, intervalDispatches: 0 },
+    { ...row, endpointName: "Recent", oldestEligibleSeconds: 30.1, intervalDispatches: 0 }
+  ] } });
+  expect(screen.getByText("No progress")).toBeTruthy();
+  expect(screen.getByText("0/min")).toBeTruthy();
+  expect(screen.getByText(/0 sent.*0\/min/)).toBeTruthy();
+  click("Refresh");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/health?since=" + encodeURIComponent(second), expect.anything());
+  await respond(5, { sql: { ...sql, observedUtc: "2026-01-02T03:05:05.3234567Z", intervalSeconds: 30, endpoints: [{ ...row, backlog: 0,
+    expiredClaims: 0, oldestEligibleSeconds: null, intervalDispatches: 3, quarantined: 1, quarantinedMessageId: "held" }] } });
+  expect(screen.getByText(/3 sent.*6\/min/)).toBeTruthy();
+  expect(screen.getByText("None")).toBeTruthy();
+  expect(screen.queryByText("No progress")).toBeNull();
+  click("Refresh");
+  await respond(6, { sql: null });
+  click("Refresh");
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/health", expect.anything());
+  await respond(7, { sql: { ...sql, endpoints: [{ ...row, expiredClaims: null, oldestEligibleSeconds: null }] } });
+  expect(screen.getAllByText("Unknown")).toHaveLength(2);
+  expect(screen.getByText("Rate unknown")).toBeTruthy();
+});

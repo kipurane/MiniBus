@@ -1,3 +1,11 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.AspNetCore.Builder;
+using MiniBus.Tooling.Web;
+using MiniBus.Tooling.Web.Tests;
+using Microsoft.Data.SqlClient;
+using MiniBus.Core.Persistence;
+using MiniBus.Core.Serialization;
+using MiniBus.Persistence.Sql;
 using System.Text.Json;
 using MiniBus.Tooling.Cli;
 using MiniBus.Tooling.Core;
@@ -261,9 +269,154 @@ public sealed class SqlMiniBusToolingReaderIntegrationTests :
         var result = await reader.ReadHealthAsync();
         Assert.Equal(1, result.OverdueSagas);
         Assert.Equal("idle", result.OverdueCorrelationId);
+        Assert.Null(result.IntervalSeconds);
         Assert.Collection(result.Endpoints,
-            row => Assert.Equal(new DispatchHealth("Billing", 1, old, 1, "retry", 1, "held"), row),
-            row => Assert.Equal(new DispatchHealth("billing", 1, null, 0, null, 0, null), row));
+            row =>
+            {
+                Assert.Equal(new DispatchHealth("Billing", 1, old, 1, "retry", 1, "held")
+                {
+                    BacklogMessageId = "retry", ExpiredClaims = 0,
+                    OldestEligibleSeconds = (result.ObservedUtc - old).TotalSeconds
+                }, row);
+            },
+            row => Assert.Equal(new DispatchHealth("billing", 1, null, 0, null, 0, null)
+            {
+                BacklogMessageId = "new", ExpiredClaims = 0,
+                OldestEligibleSeconds = row.OldestEligibleSeconds
+            }, row));
+    }
+
+    [SqlServerFact]
+    public async Task Health_AccountsForLeasesBackoffAndRetainedInterval()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        var now = DateTimeOffset.UtcNow;
+        var past = now.AddMinutes(-2);
+        var future = now.AddMinutes(2);
+        Task Seed(string id, DateTimeOffset? claim = null, DateTimeOffset? retry = null,
+            DateTimeOffset? sent = null, DateTimeOffset? held = null) =>
+            database.InsertOutboxAsync("A", "input", id, "Send", "Invoice", "order", sent, null,
+                past.AddHours(-1), claim, retry, held);
+
+        await Seed("expired", past, past.AddSeconds(10));
+        await Seed("leased", now);
+        await Seed("waiting", retry: future);
+        await Seed("held", past, held: now);
+        await Seed("boundary", past, sent: past);
+        await Seed("sent", sent: now);
+        await Seed("future", sent: future);
+        var unknown = Assert.Single((await database.CreateReader().ReadHealthAsync()).Endpoints);
+        Assert.Null(unknown.ExpiredClaims);
+        Assert.Null(unknown.OldestEligibleSeconds);
+        Assert.Null(unknown.IntervalDispatches);
+
+        var reader = new SqlMiniBusToolingReader(new MiniBusSqlToolingOptions
+        {
+            ConnectionString = database.ConnectionString, SchemaName = database.SchemaName,
+            OutboxClaimLeaseSeconds = 60
+        });
+        var snapshot = await reader.ReadHealthAsync(past, default);
+        Assert.Equal((snapshot.ObservedUtc - past).TotalSeconds, snapshot.IntervalSeconds);
+        var row = Assert.Single(snapshot.Endpoints);
+        Assert.Equal(3, row.Backlog);
+        Assert.Equal(2, row.Retries);
+        Assert.Equal(1, row.Quarantined);
+        Assert.Equal(1, row.ExpiredClaims);
+        Assert.Equal("expired", row.ExpiredMessageId);
+        Assert.Equal((snapshot.ObservedUtc - past.AddSeconds(60)).TotalSeconds, row.OldestEligibleSeconds);
+        Assert.Equal(1, row.IntervalDispatches);
+        foreach (var invalid in new[] { future, past.AddHours(-1), DateTimeOffset.UtcNow })
+        {
+            var gap = await reader.ReadHealthAsync(invalid, default);
+            Assert.Null(gap.IntervalSeconds);
+            Assert.Null(Assert.Single(gap.Endpoints).IntervalDispatches);
+        }
+    }
+
+    [SqlServerFact]
+    public async Task Health_ShowsStallThenDrainAcrossDispatcherRestart()
+    {
+        await using var database = await _fixture.CreateDatabaseAsync();
+        var options = new MiniBusSqlPersistenceOptions
+        {
+            ConnectionFactory = () => new SqlConnection(database.ConnectionString),
+            SchemaName = database.SchemaName
+        };
+        var transport = new RecordingTransport();
+        SqlMiniBusOutboxDispatcher Start() => new(
+            new SqlMiniBusOutboxStore(options, new SqlOutboxOperationSerializer(new SystemTextJsonMessageSerializer())),
+            transport, options);
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration.Sources.Clear();
+        builder.Configuration.AddInMemoryCollection();
+        builder.Configuration["MiniBus:Tooling:AllowLocalAccess"] = "true";
+        builder.Configuration["MiniBus:Tooling:Sql:ConnectionString"] = database.ConnectionString;
+        builder.Configuration["MiniBus:Tooling:Sql:SchemaName"] = database.SchemaName;
+        builder.Services.AddMiniBusToolingWeb(builder.Configuration);
+        await using var app = builder.Build();
+        app.MapMiniBusToolingWebApi();
+
+        async Task<SqlHealth> Observe(DateTimeOffset? since = null)
+        {
+            var query = since.HasValue ? "?since=" + Uri.EscapeDataString(since.Value.ToString("O")) : "";
+            var result = await LocalToolingRequest.GetAsync(app, query, path: "/api/tooling/health");
+            Assert.Equal(200, result.Status);
+            var health = JsonSerializer.Deserialize<MiniBusHealth>(result.Body, JsonSerializerOptions.Web);
+            return Assert.IsType<SqlHealth>(health?.Sql);
+        }
+
+        // Stop the polling loop between batches, then enqueue work while it is stopped.
+        var firstPoll = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task PollAsync(CancellationToken token)
+        {
+            var dispatcher = Start();
+            while (true)
+            {
+                firstPoll.TrySetResult(await dispatcher.DispatchPendingAsync(token));
+                await Task.Delay(TimeSpan.FromSeconds(10), token);
+            }
+        }
+
+        using var stopped = new CancellationTokenSource();
+        var polling = PollAsync(stopped.Token);
+        await Task.WhenAny(firstPoll.Task, polling);
+        if (polling.IsCompleted) await polling;
+        stopped.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => polling);
+        Assert.Equal(0, await firstPoll.Task);
+        await database.InsertOutboxAsync("Billing", "input", "pending", "Send",
+            typeof(TestMessage).AssemblyQualifiedName!, "order", null, null);
+        var first = await Observe();
+        Assert.Equal(1, Assert.Single(first.Endpoints).Backlog);
+        await Task.Delay(1100);
+        var stalled = await Observe(first.ObservedUtc);
+        var pending = Assert.Single(stalled.Endpoints);
+        Assert.Equal(1, pending.Backlog);
+        Assert.True(pending.OldestEligibleSeconds >= stalled.IntervalSeconds);
+        Assert.Equal(0, pending.IntervalDispatches);
+        Assert.Equal(0, transport.Sends);
+
+        Assert.Equal(1, await Start().DispatchPendingAsync());
+        await Task.Delay(1100);
+        var drained = Assert.Single((await Observe(stalled.ObservedUtc)).Endpoints);
+        Assert.Equal(0, drained.Backlog);
+        Assert.Null(drained.OldestEligibleSeconds);
+        Assert.Equal(1, drained.IntervalDispatches);
+        Assert.NotNull(drained.LastDispatchUtc);
+        Assert.Equal(1, transport.Sends);
+    }
+
+    private sealed record TestMessage : MiniBus.Core.Contracts.IMessage;
+
+    private sealed class RecordingTransport : IMiniBusOutboxDispatcher
+    {
+        public int Sends { get; private set; }
+
+        public Task DispatchAsync(MiniBusOutboxStoredOperation operation, CancellationToken cancellationToken = default)
+        {
+            Sends++;
+            return Task.CompletedTask;
+        }
     }
 
     [SqlServerFact]

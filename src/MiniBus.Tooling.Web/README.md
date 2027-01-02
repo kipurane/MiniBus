@@ -171,11 +171,19 @@ For live updates, choose 10, 30 (default) or 60 seconds and select **Start monit
 
 **Pause** cancels the current read and keeps the last displayed snapshot. **Resume** reads again. Opening a highlighted count suspends monitoring until you return to the snapshot. Leaving Health resets monitoring. Watch the individual source times during recovery. SQL can be unavailable while processing remains current.
 
-- Configure SQL as above and apply scripts through 006. Inspect a highlighted retry or quarantine count for an example outgoing message. Overdue sagas are active records idle for at least 24 hours across the schema. The linked search uses a representative correlation ID.
+- Configure SQL as above and apply scripts through 006. Inspect a highlighted backlog, expired claim, retry or quarantine count for an example outgoing message. Overdue sagas are active records idle for at least 24 hours across the schema. The linked search uses a representative correlation ID.
 - Set `MiniBus__Tooling__ServiceBus__ManagementConnectionString` on the server for queue and subscription inventory. Use a namespace management credential only in a trusted host. Selecting a dead-letter count fills in the destination. **Peek** requires the separate Listen setting under [Dead-letter samples](#dead-letter-samples).
 - Set `MiniBus__Tooling__ProcessingFile` to a trusted local file using the [processing export format](../MiniBus.Tooling.Cli/README.md#operational-health). The host supplies the export. Failure and retry counts open an example message timeline. A failed attempt can have no SQL history.
 
 Records can change or expire between observation and inspection. Refresh to see the latest counts.
+
+### Outbox progress
+
+In **Health → SQL dispatch**, backlog includes in-flight work and excludes quarantine. Retries and expired claims can overlap. Oldest eligible age starts when the operation was ready (creation or retry time) and any claim lease had expired. **None** means no eligible work. With active claims and no matching lease setting, expiry and age are unknown.
+
+Refresh twice, 1–300 seconds apart. The browser sends the previous SQL observation as the optional `since` parameter. Progress counts retained dispatch timestamps after that instant through the current observation, scaled to a per-minute rate. A quarantine does not count as a send. The first snapshot, a missing SQL read or an invalid interval leaves the rate unknown. Cleanup and clock differences can hide sends. A dispatch alone cannot establish downstream processing.
+
+To check a local test endpoint, stop its only dispatcher and enqueue work. Keep monitoring until eligible age exceeds the interval. **No progress** means eligible work waited with zero observed sends. Check retries and expired claims before diagnosing a stopped worker. Restart dispatch and refresh to see sends and falling backlog. The dashboard cannot change worker state.
 
 ## Shared host with Entra ID
 

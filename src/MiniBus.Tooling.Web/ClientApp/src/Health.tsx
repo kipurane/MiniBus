@@ -1,9 +1,11 @@
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { getJson, MessageTimeline } from "./api";
 import { DeadLetterSample } from "./DeadLetterSample";
 
 type Dispatch = {
   endpointName: string; backlog: number; lastDispatchUtc: string | null;
+  backlogMessageId: string | null; oldestEligibleSeconds: number | null;
+  expiredClaims: number | null; expiredMessageId: string | null; intervalDispatches: number | null;
   retries: number; retryMessageId: string | null; quarantined: number; quarantinedMessageId: string | null;
 };
 type Entity = {
@@ -14,10 +16,29 @@ type Processing = {
   retries: number | null; retryMessageId: string | null;
 };
 type Snapshot = {
-  sql: { observedUtc: string; endpoints: Dispatch[]; overdueSagas: number; overdueCorrelationId: string | null } | null;
+  sql: { observedUtc: string; intervalSeconds: number | null; endpoints: Dispatch[]; overdueSagas: number; overdueCorrelationId: string | null } | null;
   broker: { observedUtc: string; isTruncated?: boolean; entities: Entity[] } | null;
   processing: { observedUtc: string; isStale: boolean; endpoints: Processing[] } | null;
 };
+
+function age(row: Dispatch) {
+  const seconds = row.oldestEligibleSeconds;
+  if (seconds == null) return row.expiredClaims == null ? "Unknown" : "None";
+  if (seconds < 60) return Math.floor(seconds) + " s";
+  if (seconds < 3600) return Math.floor(seconds / 60) + " min";
+  return Math.floor(seconds / 3600) + " h " + Math.floor(seconds % 3600 / 60) + " min";
+}
+
+function Progress({ row, seconds }: { row: Dispatch; seconds: number | null }) {
+  const count = row.intervalDispatches;
+  if (count == null || !seconds) return <span className="missing">Rate unknown</span>;
+  const rate = count * 60 / seconds;
+  return <>
+    {count === 0 && row.oldestEligibleSeconds != null && row.oldestEligibleSeconds >= seconds
+      ? <strong className="no-progress">No progress</strong> : count + " sent"}
+    <br />{Number(rate.toFixed(2))}/min
+  </>;
+}
 
 function stamp(value: string) {
   return new Date(value).toISOString().slice(0, 19).replace("T", " ") + " UTC";
@@ -46,16 +67,24 @@ export function Health({ records, timeline }: Views) {
   const [delay, setDelay] = useState(30);
   const [reading, setReading] = useState(true);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const previousSql = useRef<string | undefined>(undefined);
   const [detail, setDetail] = useState<ReactNode>(null);
 
   useEffect(() => {
     if (!reading) return;
     const controller = new AbortController();
     const { signal } = controller;
-    getJson<Snapshot>("/api/tooling/health", signal)
-      .then(data => { if (!signal.aborted) setSnapshot(data); })
+    const since = previousSql.current;
+    const query = since ? "?" + new URLSearchParams({ since }) : "";
+    getJson<Snapshot>("/api/tooling/health" + query, signal)
+      .then(data => {
+        if (signal.aborted) return;
+        previousSql.current = data.sql?.observedUtc;
+        setSnapshot(data);
+      })
       .catch(() => {
         if (signal.aborted) return;
+        previousSql.current = undefined;
         setSnapshot(null);
       })
       .finally(() => { if (!signal.aborted) setReading(false); });
@@ -80,9 +109,13 @@ export function Health({ records, timeline }: Views) {
     return <button aria-label={label + " (" + count + ")"} onClick={() => { setReading(false); setDetail(open()); }}>{count} ↗</button>;
   }
 
-  function outbox(endpoint: string, id: string | null) {
-    return <><h2>Outgoing message · {id}</h2>
-      {records("outbox?" + new URLSearchParams({ endpoint, messageId: id! }), "Outbox")}</>;
+  function outbox(endpoint: string, label: string, count: number | null, id: string | null) {
+    if (count == null) return "Unknown";
+    if (!id) return count;
+    return warning(count, endpoint + " " + label, () => <>
+      <h2>Outgoing message · {id}</h2>
+      {records("outbox?" + new URLSearchParams({ endpoint, messageId: id }), "Outbox")}
+    </>);
   }
 
   if (detail) return <div className="health">
@@ -111,15 +144,26 @@ export function Health({ records, timeline }: Views) {
     {!snapshot ? <p role="status">{reading ? "Loading snapshot…" : "Health snapshot unavailable."}</p> : <>
       <Source title="SQL dispatch" time={sql?.observedUtc}>
         {sql && <>
-          {sql.endpoints.length ? <table>
-            <thead><tr><th>Endpoint</th><th>Backlog</th><th>Last dispatch</th><th>Retries</th><th>Quarantined</th></tr></thead>
-            <tbody>{sql.endpoints.map(row => <tr key={row.endpointName}>
-              <th>{row.endpointName}</th><td>{row.backlog}</td>
-              <td>{row.lastDispatchUtc ? stamp(row.lastDispatchUtc) : "None retained"}</td>
-              <td>{warning(row.retries, row.endpointName + " dispatch retries", () => outbox(row.endpointName, row.retryMessageId))}</td>
-              <td>{warning(row.quarantined, row.endpointName + " quarantined", () => outbox(row.endpointName, row.quarantinedMessageId))}</td>
-            </tr>)}</tbody>
-          </table> : <p>No retained operations</p>}
+          {sql.endpoints.length ? <>
+            <p>{sql.intervalSeconds
+              ? "Retained dispatches over " + Number(sql.intervalSeconds.toFixed(1)) + " s"
+              : "Refresh after 1–300 seconds to measure dispatch rate."}</p>
+            <table>
+              <thead><tr><th>Endpoint</th><th>Backlog</th><th>Oldest eligible</th><th>Progress</th><th>Last dispatch</th><th>Expired claims</th><th>Retries</th><th>Quarantined</th></tr></thead>
+              <tbody>{sql.endpoints.map(row => <tr key={row.endpointName}>
+                <th>{row.endpointName}</th>
+                <td>{outbox(row.endpointName, "backlog", row.backlog, row.backlogMessageId)}</td>
+                <td>{age(row)}</td>
+                <td><Progress row={row} seconds={sql.intervalSeconds} /></td>
+                <td>{row.lastDispatchUtc ? stamp(row.lastDispatchUtc) : "None retained"}</td>
+                <td>{outbox(row.endpointName, "expired claims", row.expiredClaims, row.expiredMessageId)}</td>
+                <td>{outbox(row.endpointName, "dispatch retries", row.retries, row.retryMessageId)}</td>
+                <td>{outbox(row.endpointName, "quarantined", row.quarantined, row.quarantinedMessageId)}</td>
+              </tr>)}</tbody>
+            </table>
+            {sql.endpoints.some(row => row.expiredClaims == null) &&
+              <p>Claim expiry and eligible age need a matching SQL claim lease for claimed work.</p>}
+          </> : <p>No retained operations</p>}
           <p>Overdue sagas · active and idle for at least 24 hours across this schema {" "}
             {warning(sql.overdueSagas, "Overdue sagas", () => <>
               <h2>Saga correlation · {sql.overdueCorrelationId}</h2>

@@ -27,11 +27,13 @@ public sealed class DeadLetterEndpointTests
         });
     }
 
-    [Fact]
-    public async Task Health_UnconfiguredSourcesAreNullAndProtectedByAccessFilter()
+    [Theory]
+    [InlineData("")]
+    [InlineData("?since=2026-01-02T03%3A04%3A05.1234567%2B00%3A00")]
+    public async Task Health_UnconfiguredSourcesAreNullAndProtectedByAccessFilter(string query)
     {
         await using var app = CreateApp();
-        var result = await GetAsync(app, "", path: "/api/tooling/health");
+        var result = await GetAsync(app, query, path: "/api/tooling/health");
         Assert.Equal(200, result.Status);
         Assert.Equal("""{"sql":null,"broker":null,"processing":null}""", result.Body);
     }

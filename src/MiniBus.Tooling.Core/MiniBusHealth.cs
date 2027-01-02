@@ -3,10 +3,20 @@ using System.Text.Json;
 namespace MiniBus.Tooling.Core;
 
 public sealed record DispatchHealth(string EndpointName, long Backlog, DateTimeOffset? LastDispatchUtc,
-    long Retries, string? RetryMessageId, long Quarantined, string? QuarantinedMessageId);
+    long Retries, string? RetryMessageId, long Quarantined, string? QuarantinedMessageId)
+{
+    public string? BacklogMessageId { get; init; }
+    public long? ExpiredClaims { get; init; }
+    public string? ExpiredMessageId { get; init; }
+    public double? OldestEligibleSeconds { get; init; }
+    public long? IntervalDispatches { get; init; }
+}
 
 public sealed record SqlHealth(DateTimeOffset ObservedUtc, IReadOnlyList<DispatchHealth> Endpoints,
-    long OverdueSagas, string? OverdueCorrelationId);
+    long OverdueSagas, string? OverdueCorrelationId)
+{
+    public double? IntervalSeconds { get; init; }
+}
 
 public sealed record BrokerHealth(DateTimeOffset ObservedUtc, IReadOnlyList<MiniBusBrokerEntity> Entities)
 {
