@@ -1609,13 +1609,24 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         to follow retries across endpoints or compare Showcase reservations before and after recovery.</p>
       <p>With <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#dead-letter-samples">broker access configured</a>,
         select a queue or a topic and subscription, then choose <strong>Peek</strong>. The browser highlights exact
-        correlation matches in a read-only sample. Expand a failure group to inspect enqueue hours and representative traces. The DLQ depth comes from a separate inventory read. If you see no match, the message may be outside the sample.</p>
+        correlation matches in a read-only sample. If you see no match, the message may be outside the sample.</p>
       <figure>
         <a href="images/tooling-timeline.png">
           <img src="images/tooling-timeline.png" width="1164" height="545" loading="lazy"
             alt="Open full-size timeline and Inventory dead-letter sample showing a correlation match for order-1042">
         </a>
         <figcaption>Billing dispatched the reservation, but the command appears in Inventory’s dead-letter queue. The matching correlation ID connects the two records.</figcaption>
+      </figure>
+      <h3 id="tooling-failure-groups">Investigate recurring dead letters</h3>
+      <p>Expand a group under <strong>Failure groups</strong> to see when messages entered the queue,
+        how many times the broker delivered them and which traces are available.</p>
+      <figure>
+        <a href="images/tooling-failure-groups.png">
+          <img src="images/tooling-failure-groups.png" width="900" height="840" loading="lazy"
+            alt="Expanded ReserveInventory failure group showing four deliveries per message and a trace link for order-1042">
+        </a>
+        <figcaption>Both sampled reservations exhausted their retries. Only one matches <code>order-1042</code>.
+          A separate inventory read counted 17 messages in the dead-letter queue.</figcaption>
       </figure>
       <p>Tooling Web only inspects deliveries. After fixing the cause, use a separately authorized operator host for
         <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.AzureServiceBus/README.md#recover-one-dead-lettered-message">single-message recovery</a>.
