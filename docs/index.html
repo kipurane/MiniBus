@@ -463,7 +463,7 @@
 
     <section id="guide" aria-labelledby="guide-title">
       <h2 id="guide-title">Developer guide</h2>
-      <p><a href="why-minibus.html">Compare synchronous checkout with messaging</a> or <a href="#handlers">see how to test C# handlers without Azure</a>.</p>
+      <p><a href="why-minibus.html#decision">See when messaging fits your system</a> or <a href="#handlers">learn how to test C# handlers without Azure</a>.</p>
     <details id="terminology" class="card">
       <summary><h3>Message terminology</h3></summary>
       <h4>Who handles a message?</h4>
@@ -501,9 +501,8 @@
     <details id="mental-model" class="card">
       <summary><h3>Why use MiniBus with Azure Service Bus?</h3></summary>
       <p>
-        <strong>Use Service Bus directly</strong> when a simple trigger and a few sends cover your workflow.
-        <strong>Add MiniBus</strong> when several handlers need the same routing, retry or recovery rules.
         Azure Service Bus still delivers the messages. MiniBus coordinates what your .NET application does with them.
+        <a href="why-minibus.html#framework">Decide whether you need a messaging framework.</a>
       </p>
       <figure class="journey">
         <figcaption>What survives a Billing worker crash?</figcaption>
@@ -768,6 +767,7 @@
 
     <details id="scaling" class="card">
       <summary><h3>Scaling MiniBus on Azure</h3></summary>
+      <p><a href="why-minibus.html#independent-scaling">Compare scaling the whole application with adding workers to one queue.</a></p>
       <h3 id="hosting-plans">Which Azure Functions hosting plan?</h3>
       <p>Start with Flex Consumption for a new serverless app. Include every independently scaling trigger and any always-ready instances when budgeting SQL connections.
         <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale">Compare Azure Functions plans.</a></p>
