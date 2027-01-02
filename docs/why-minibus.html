@@ -26,6 +26,15 @@
     img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); }
     figcaption { margin-top: 14px; color: var(--muted); }
     .comparison { --baseline: "Synchronous checkout"; }
+    #decision h3 { margin-top: 28px; }
+    #suitability { --baseline: "Suitability"; }
+    #suitability thead th:first-child { width: 30%; }
+    #suitability thead th:nth-child(2) { width: 17%; }
+    #suitability td:first-of-type { color: var(--accent); font-weight: 650; }
+    @media screen and (max-width: 760px) {
+      #suitability td:first-of-type::before { display: inline; margin-right: .5em; }
+      #suitability td:last-child::before { content: "Why"; }
+    }
     @media (max-width: 840px) {
       .pair, .example { grid-template-columns: 1fr; gap: 24px; }
       figure { width: min(100%, 540px); margin: auto; }
@@ -50,6 +59,7 @@
       <nav class="actions" aria-label="On this page">
         <a href="#comparison">Compare the approaches ↓</a>
         <a href="#recovery">Recover an order ↓</a>
+        <a href="#independent-scaling">Scale independently ↓</a>
         <a href="#decision">When to use MiniBus ↓</a>
       </nav>
     </div>
@@ -69,7 +79,7 @@
 
     <section id="comparison">
       <h2>What changes for the business?</h2>
-      <p>These examples compare a single application using direct calls with independently running workers using Azure Service Bus and the MiniBus SQL inbox and outbox. You can also use durable messaging inside a modular monolith.</p>
+      <p>These examples compare a single application using direct calls with independently running workers using Azure Service Bus and the MiniBus SQL inbox and outbox.</p>
       <table class="comparison" aria-label="Synchronous checkout compared with MiniBus">
         <thead><tr><th scope="col">Concern</th><th scope="col">Synchronous checkout</th><th scope="col">With MiniBus</th></tr></thead>
         <tbody>
@@ -122,12 +132,25 @@
         <h2>Can checkout handle a sale?</h2>
         <p>Imagine 1,000 orders arriving every second for one minute. Workers finish 100 per second. If checkout and the queue can accept the peak, <strong>54,000 orders</strong> will be waiting after that minute.</p>
         <p>When arrivals fall back to 20 per second, the workers clear 80 pending orders per second. It takes <strong>11 minutes and 15 seconds</strong> to catch up. Customers can place orders during the sale, but fulfillment takes longer.</p>
-        <p>If PDF generation is the slow step, add PDF workers independently of Billing. Watch the age of pending work and the capacity of shared databases. A queue buys time during bursts. Sustained overload still needs more capacity or limits on new work.</p>
-        <p><a href="index.html#scaling">Plan worker and database capacity →</a></p>
+        <p>A queue buys time during bursts. If the wait is too long or demand stays high, you need more capacity or a limit on new work.</p>
       </div>
       <figure>
         <img src="images/order-backlog.svg" width="460" height="288" loading="lazy" alt="The backlog rises from zero to 54,000 in one minute, then falls to zero 12 minutes and 15 seconds after the sale starts." />
         <figcaption>Illustrative rates assuming constant processing capacity. See the <a href="index.html#performance">measured MiniBus results</a> for a separate local benchmark.</figcaption>
+      </figure>
+    </section>
+
+    <section class="example" id="independent-scaling">
+      <div>
+        <h2>Independent scaling</h2>
+        <p>After the sale, Billing and Inventory are keeping up, but customers are waiting for PDF receipts. If all three tasks run in one application that scales as a unit, adding four instances to render PDFs also adds four copies of Billing and Inventory.</p>
+        <p>Give PDF generation its own queue and workers that can scale separately. You can then increase PDF workers from two to six while Billing and Inventory stay at two each. Once the queue drains, scale PDF generation back down.</p>
+        <p><strong>Check the bottleneck first.</strong> Watch the oldest pending receipt and the number of PDFs completed per minute. If a shared database is already saturated, more workers can slow everyone down. Compare the cost of both designs under the same load.</p>
+        <p><a href="index.html#scaling">Choose an Azure hosting plan and size shared resources →</a></p>
+      </div>
+      <figure>
+        <img src="images/independent-scaling.svg" width="460" height="372" loading="lazy" alt="Scaling the whole app from two to six instances replicates all three tasks. Independent scaling adds four PDF workers while Billing and Inventory stay at two each." />
+        <figcaption>Illustrative worker counts. Independent scaling depends on how you host the consumers. MiniBus routes the work and the hosting platform allocates instances.</figcaption>
       </figure>
     </section>
 
@@ -158,26 +181,41 @@
       </figure>
     </section>
 
-    <section id="framework">
-      <h2>What does MiniBus add to Service Bus?</h2>
-      <p>Azure Service Bus stores and delivers messages. MiniBus gives .NET teams a common way to route those messages, invoke typed handlers, schedule retries and coordinate SQL writes with outgoing work. The CLI and web UI help operators inspect inbox records, pending sends and saga state.</p>
-      <p>Business handlers stay independent of Azure Functions triggers. Developers can <a href="index.html#handlers">test handlers without Azure</a> and use integration tests for broker delivery and transaction boundaries. The application team still owns the queues, subscriptions, schema deployment and dispatcher capacity.</p>
-      <p><a href="index.html#comparison">Compare the Service Bus SDK and MiniBus feature by feature →</a></p>
-    </section>
-
     <section id="decision">
-      <h2>When is messaging worth the extra work?</h2>
-      <div class="pair">
-        <div>
-          <h3>Keep the request synchronous</h3>
-          <p>For a small internal application, a single transaction may cover every business rule. If checkout must guarantee stock before accepting an order, keep that decision in the request. Direct calls are simpler to run and debug.</p>
-        </div>
-        <div>
-          <h3>Use MiniBus for work that can finish later</h3>
-          <p>Consider it for orders, invoicing, document generation or integrations where losing a step is costly. The benefits grow when dependencies fail independently, demand is uneven or a workflow spans days.</p>
-        </div>
-      </div>
-      <p><strong>Start with one boundary.</strong> You could reserve stock synchronously and save a receipt command in the same transaction. A mail outage can then delay the receipt while checkout stays available. Before expanding, decide who monitors failures, how long customers can wait and which actions are safe to repeat.</p>
+      <h2>When does messaging make sense?</h2>
+      <p><strong>What must the customer know before you accept the request?</strong> If checkout guarantees stock, confirm the reservation before accepting the order. The receipt can wait. A mail outage should only delay the email.</p>
+      <p>These ratings describe typical uses of durable messaging. Apply them to each workflow. A single application can handle most updates synchronously and still benefit from a queue for one costly or failure-prone step.</p>
+      <table id="suitability" class="comparison" aria-label="Suitability of durable messaging by system">
+        <thead><tr><th scope="col">System</th><th scope="col">Suitability</th><th scope="col">Why</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Small internal CRUD application</th><td>Low</td><td>One database transaction usually covers the edit and gives the user an immediate result.</td></tr>
+          <tr><th scope="row">Simple administration portal</th><td>Low</td><td>Administrators usually need to see whether a change took effect before moving on.</td></tr>
+          <tr><th scope="row">Small application with one database</th><td>Low to medium</td><td>Keep local writes together. Queue a slow export or an email if it needs to survive a restart.</td></tr>
+          <tr><th scope="row">Document processing system</th><td>High</td><td>Queue large batches and <a href="#independent-scaling">scale rendering independently</a> of uploads.</td></tr>
+          <tr><th scope="row">Enterprise integration platform</th><td>Very high</td><td>Each destination can catch up after an outage without blocking other subscribers.</td></tr>
+          <tr><th scope="row">E-commerce platform</th><td>Very high</td><td>Buffer sales peaks and <a href="#recovery">recover a failed reservation</a> without repeating completed steps.</td></tr>
+          <tr><th scope="row">ERP integrations</th><td>Very high</td><td>Hold accepted updates during maintenance and reconcile them when the ERP comes back online.</td></tr>
+          <tr><th scope="row">Logistics and supply chain</th><td>Very high</td><td>Track shipments across warehouse and carrier handoffs that may be days apart.</td></tr>
+          <tr><th scope="row">Invoice and payment processing</th><td>Very high</td><td>Persist invoice and payment progress. Use stable payment keys and <a href="index.html#idempotency">check uncertain charges</a> before retrying.</td></tr>
+          <tr><th scope="row">Long-running approval workflows</th><td>Very high</td><td>A <a href="#workflow">durable saga</a> can wait for a decision, send reminders and act on a deadline.</td></tr>
+          <tr><th scope="row">Systems integrating multiple external APIs</th><td>Very high</td><td>Give each provider its own rate limits and retry policy so one slow API does not stall the rest.</td></tr>
+          <tr><th scope="row">High-volume background processing</th><td>Very high</td><td>Buffer spikes and adjust worker capacity to keep the oldest pending job within its deadline.</td></tr>
+        </tbody>
+      </table>
+
+      <h3 id="framework">Direct calls, Azure Service Bus or MiniBus?</h3>
+      <p><strong>Keep direct calls</strong> when the caller needs the final result and a single transaction covers the work. This is the simplest path to run and debug.</p>
+      <p><strong>Use Azure Service Bus directly</strong> when a queue, a trigger and a few sends are enough. The broker stores and delivers messages. Your team decides how handlers recover and how to keep database changes consistent with outgoing messages.</p>
+      <p><strong>Add MiniBus</strong> when several handlers need the same routing, retry or recovery rules. Its SQL inbox and outbox support durable processing, and sagas track progress across messages. You can <a href="index.html#handlers">test handlers without Azure</a> and inspect message history through the CLI and web UI.</p>
+      <p><a href="index.html#comparison">Compare the Service Bus SDK and MiniBus feature by feature →</a></p>
+
+      <h3>What will the team need to manage?</h3>
+      <ol>
+        <li><strong>Delayed results.</strong> Decide how long work can wait, what the customer sees while it is pending and what to do if a later step fails.</li>
+        <li><strong>Duplicate or out-of-order messages.</strong> Define which actions are safe to repeat and how to handle a late event. Keep message contracts compatible with queued work during deployments.</li>
+        <li><strong>Running costs and recovery.</strong> Budget for queues, storage, workers and monitoring. Assign someone to manage schema upgrades, watch the oldest pending work and investigate failed deliveries.</li>
+      </ol>
+      <p><strong>Start with one workflow.</strong> A modular monolith can use the <a href="#durability">SQL outbox</a> to save a receipt command in the same transaction as the order. Stop the email worker, place an order and restart the worker. Check that the receipt arrives once and the order still appears exactly once.</p>
     </section>
     <footer class="actions">
       <a class="primary" href="index.html#showcase">Try the outage and recovery</a>

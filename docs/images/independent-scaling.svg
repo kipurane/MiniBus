@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 372" font-family="system-ui, sans-serif" font-size="17" fill="#e8edf7">
+  <title>Adding capacity for PDF rendering</title>
+  <defs>
+    <g id="original" fill="#7dd3fc">
+      <rect width="34" height="22" rx="4"/>
+      <rect x="42" width="34" height="22" rx="4"/>
+    </g>
+    <g id="added" fill="#163a3c" stroke="#a7f3d0" stroke-width="1.5">
+      <rect x="84" width="34" height="22" rx="4"/>
+      <rect x="126" width="34" height="22" rx="4"/>
+      <rect x="168" width="34" height="22" rx="4"/>
+      <rect x="210" width="34" height="22" rx="4"/>
+      <path d="M95 11h12m-6-6v12m36-6h12m-6-6v12m36-6h12m-6-6v12m36-6h12m-6-6v12"/>
+    </g>
+    <g id="tasks">
+      <text x="22" y="17">Billing</text>
+      <text x="22" y="51">Inventory</text>
+      <text x="22" y="85">PDFs</text>
+      <use href="#original" x="125"/>
+      <use href="#original" x="125" y="34"/>
+      <use href="#original" x="125" y="68"/>
+    </g>
+  </defs>
+  <rect width="460" height="372" rx="16" fill="#101931"/>
+  <rect x="22" y="19" width="22" height="18" rx="4" fill="#7dd3fc"/>
+  <text x="55" y="34">Existing copies</text>
+  <rect x="233" y="19" width="22" height="18" rx="4" fill="#163a3c" stroke="#a7f3d0" stroke-width="1.5"/>
+  <path d="M238 28h12m-6-6v12" stroke="#a7f3d0" stroke-width="1.5"/>
+  <text x="266" y="34">New copies</text>
+  <path d="M22 54H438M22 210H438" stroke="#455374"/>
+  <text x="22" y="84" font-size="19" font-weight="650">Scale the whole application</text>
+  <use href="#tasks" y="99"/>
+  <use href="#added" x="125" y="99"/>
+  <use href="#added" x="125" y="133"/>
+  <use href="#added" x="125" y="167"/>
+  <g fill="#a7f3d0">
+    <text x="384" y="116">2 → 6</text>
+    <text x="384" y="150">2 → 6</text>
+    <text x="384" y="184">2 → 6</text>
+  </g>
+  <text x="22" y="240" font-size="19" font-weight="650">Scale PDF workers independently</text>
+  <use href="#tasks" y="255"/>
+  <use href="#added" x="125" y="323"/>
+  <text x="384" y="272" fill="#7dd3fc">2 → 2</text>
+  <text x="384" y="306" fill="#7dd3fc">2 → 2</text>
+  <text x="384" y="340" fill="#a7f3d0">2 → 6</text>
+</svg>
