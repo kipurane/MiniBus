@@ -631,7 +631,7 @@ services.AddMiniBusAzureBlobAudit(
     });
 ```
 
-Audit records are written before final completion or dead-letter settlement and include message identity, correlation metadata, headers, outcome, retry/dead-letter metadata, and inline body or claim-check reference context. Audit write failures are treated as processing failures when auditing is enabled, so MiniBus does not silently complete a message that was expected to be audited.
+MiniBus waits for the audit write before settlement. A failed write blocks settlement, and a successful write records the processing decision before the broker responds. Inline bodies are captured by default. See [Auditing MiniBus](docs/auditing.md) for metadata-only configuration, recovery and access records, measured latency and storage costs.
 
 `MiniBus.Persistence.AzureStorage.Tests` runs Blob Storage integration coverage through Testcontainers-backed Azurite when Podman is available. Set `MINIBUS_AZURE_STORAGE_TEST_CONNECTION_STRING` to run the same integration coverage against an external Azure Storage account instead of starting Azurite. If neither Podman nor a live connection string is available, those integration tests skip with a clear reason.
 
