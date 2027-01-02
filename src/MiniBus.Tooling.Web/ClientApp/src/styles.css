@@ -538,3 +538,33 @@ pre {
   .endpoint-settings dl { grid-template-columns: 1fr; gap: 6px; }
 }
 .shared-endpoints { margin: 16px 0 32px; row-gap: 22px; }
+
+.health-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.health-controls select {
+  font: inherit;
+  padding: 6px;
+  border: 1px solid #bdcad5;
+  border-radius: 5px;
+  background: white;
+}
+
+.health-controls button:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.monitor-status {
+  font-size: 14px;
+  color: #526074;
+}
+
+.monitor-status[data-live="true"] {
+  color: #12615a;
+  font-weight: 600;
+}

@@ -42,24 +42,42 @@ type Views = {
 };
 
 export function Health({ records, timeline }: Views) {
-  const [revision, refresh] = useState(0);
+  const [mode, setMode] = useState<"manual" | "live" | "paused">("manual");
+  const [delay, setDelay] = useState(30);
+  const [reading, setReading] = useState(true);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [failed, setFailed] = useState(false);
   const [detail, setDetail] = useState<ReactNode>(null);
 
   useEffect(() => {
+    if (!reading) return;
     const controller = new AbortController();
     const { signal } = controller;
     getJson<Snapshot>("/api/tooling/health", signal)
       .then(data => { if (!signal.aborted) setSnapshot(data); })
-      .catch(() => { if (!signal.aborted) setFailed(true); });
+      .catch(() => {
+        if (signal.aborted) return;
+        setSnapshot(null);
+      })
+      .finally(() => { if (!signal.aborted) setReading(false); });
     return () => controller.abort();
-  }, [revision]);
+  }, [reading]);
+
+  useEffect(() => {
+    if (mode !== "live" || reading || detail) return;
+    const timer = window.setTimeout(() => setReading(true), delay * 1000);
+    return () => window.clearTimeout(timer);
+  }, [mode, reading, delay, detail]);
+
+  function toggleMonitoring() {
+    const start = mode !== "live";
+    setMode(start ? "live" : "paused");
+    setReading(start);
+  }
 
   function warning(count: number | null, label: string, open: () => ReactNode) {
     if (count == null) return <span className="missing">Unavailable</span>;
     if (count === 0) return 0;
-    return <button aria-label={label + " (" + count + ")"} onClick={() => setDetail(open())}>{count} ↗</button>;
+    return <button aria-label={label + " (" + count + ")"} onClick={() => { setReading(false); setDetail(open()); }}>{count} ↗</button>;
   }
 
   function outbox(endpoint: string, id: string | null) {
@@ -75,9 +93,22 @@ export function Health({ records, timeline }: Views) {
   return <div className="health">
     <header>
       <span>Choose a highlighted count to inspect an example or peek at dead letters.</span>
-      <button onClick={() => { setSnapshot(null); setFailed(false); refresh(value => value + 1); }}>Refresh</button>
+      <div className="health-controls">
+        <label>Refresh interval{" "}
+          <select value={delay} onChange={event => setDelay(Number(event.target.value))}>
+            {[10, 30, 60].map(seconds => <option key={seconds} value={seconds}>{seconds} s</option>)}
+          </select>
+        </label>
+        <button onClick={toggleMonitoring}>
+          {mode === "live" ? "Pause" : mode === "paused" ? "Resume" : "Start monitoring"}
+        </button>
+        <button disabled={reading} onClick={() => { if (mode !== "live") setSnapshot(null); setReading(true); }}>Refresh</button>
+      </div>
     </header>
-    {!snapshot ? <p role="status">{failed ? "Health snapshot unavailable." : "Loading snapshot…"}</p> : <>
+    {mode !== "manual" && <span role="status" className="monitor-status" data-live={mode === "live"}>
+      {mode === "paused" ? "Monitoring paused" : reading ? "Refreshing…" : "Monitoring active"}
+    </span>}
+    {!snapshot ? <p role="status">{reading ? "Loading snapshot…" : "Health snapshot unavailable."}</p> : <>
       <Source title="SQL dispatch" time={sql?.observedUtc}>
         {sql && <>
           {sql.endpoints.length ? <table>
