@@ -556,3 +556,101 @@ it("shows precise UTC bounds and retains failed truncated samples under Failures
   expect(result.getByText("3 attempts · 2 failed · Truncated")).toBeTruthy();
   expect(screen.getByText(/2026-02-01T04:00:00\.0010001Z to 2026-02-01T04:00:00\.0019999Z/)).toBeTruthy();
 });
+
+it("traces exact catalog paths and follows subscriptions in both layouts without activity", async () => {
+  click("catalog");
+  const event = { identity: "paid", destination: "events" };
+  const command = { identity: "ship", destination: "orders" };
+  const variant = {
+    inputs: [{ ...event, subscription: "ledger" }],
+    routes: [
+      { ...event, operation: "publish" }, { ...event, operation: "schedule" },
+      { ...command, operation: "send" }, { ...command, operation: "schedule" }
+    ]
+  };
+  await respond(1, [
+    { environment: "dev", endpoint: "Billing", metadata: { context: "Sales" }, hasConflict: true,
+      variants: [variant, { ...variant, routes: [{ ...event, operation: "publish" }, { ...event, operation: "send" }] }] },
+    { environment: "dev", endpoint: "Shipping", variants: [
+      { inputs: [command, { ...event, subscription: "receipts" }], routes: [] }] },
+    { environment: "Dev", endpoint: "Shipping", variants: [{ inputs: [event, command], routes: [] }] },
+    { environment: "dev", endpoint: "Other", variants: [{ routes: [], inputs: [
+      { ...event, destination: "Events" }, { ...event, identity: "Paid" }, { ...command, subscription: "wrong" }
+    ] }] }
+  ]);
+  fireEvent.change(screen.getByLabelText("Endpoint or owner"), { target: { value: "Other" } });
+  click("System map");
+  const routes = within(screen.getByRole("list", { name: "Declared routes" }));
+  const rows = () => routes.getAllByRole("listitem").map(row => row.textContent);
+  expect(rows()).toHaveLength(5);
+  for (const index of [0, 1]) {
+    expect(rows()[index]).toMatch(/Billing.*Conflicting declarations.*paid.*events.*Fan-out · 2.*ledger · Self-subscription.*Shipping.*receipts/);
+  }
+  expect(rows()[2]).toMatch(/Billing.*Command.*ship.*orders.*Shipping dev/);
+  expect(rows()[3]).toMatch(/Billing.*Scheduled.*ship.*Shipping dev/);
+  expect(rows()[4]).toMatch(/Command.*paid.*No declared consumer/);
+  expect(rows().join("")).not.toMatch(/Other|Shipping Dev|wrong/);
+  click("Sales (1)");
+  fireEvent.click(within(screen.getByText("Sales (1)").parentElement!).getByRole("button"));
+  expect(screen.getByRole("heading", { name: "Routes for Billing · dev" })).toBe(document.activeElement);
+  expect(rows()).toHaveLength(5);
+  click("Route list");
+  expect(rows()).toHaveLength(7);
+  expect(rows()[0]).toMatch(/From Billing.*Event.*paid.*to Billing.*Self-subscription/);
+  expect(rows()[1]).toMatch(/Event.*paid.*to Shipping.*receipts/);
+  expect(rows()[6]).toContain("No declared consumer");
+  fireEvent.click(routes.getAllByRole("button", { name: "Shipping dev" })[0]);
+  expect(screen.getByText("Routes for Shipping · dev")).toBe(document.activeElement);
+  expect(rows()).toHaveLength(4);
+  click("System map");
+  expect(rows()).toHaveLength(4);
+  expect(rows().join("")).not.toContain("ledger");
+  click("Ungrouped (no context) (3)");
+  fireEvent.click(screen.getByRole("button", { name: "Shipping Dev" }));
+  expect(screen.getByText("Routes for Shipping · Dev")).toBeTruthy();
+  expect(screen.getByText("No connected routes declared.")).toBeTruthy();
+  click("All routes");
+  expect(rows()).toHaveLength(5);
+  click("Endpoint directory");
+  expect(screen.getByText("1 of 4 declared endpoints")).toBeTruthy();
+});
+
+it("shows standalone scheduled paths and limits retries to queues", async () => {
+  click("catalog");
+  const reminder = { identity: "reminder", destination: "alerts" };
+  await respond(1, [
+    { environment: "local", endpoint: "Clock", variants: [{ inputs: [], routes: [
+      { ...reminder, operation: "schedule" }, { ...reminder, operation: "retry" }
+    ] }] },
+    { environment: "local", endpoint: "Notifier", variants: [{ routes: [],
+      inputs: [reminder, { ...reminder, subscription: "mobile" }] }] }
+  ]);
+  await respond(2, {}, 503);
+  click("System map");
+  const [schedule, retry] = screen.getAllByRole("listitem");
+  expect(schedule.textContent).toMatch(/Scheduled.*Possible consumers · 2.*Notifier.*Notifier.*mobile/);
+  expect(retry.textContent).toMatch(/Retry.*Notifier/);
+  expect(retry.textContent).not.toContain("mobile");
+});
+
+it("keeps a scheduled publication off a same-address queue and distinguishes competing consumers", async () => {
+  click("catalog");
+  const event = { identity: "created", destination: "updates" };
+  const command = { identity: "notify", destination: "notifications" };
+  await respond(1, [
+    { environment: "dev", endpoint: "Publisher", variants: [{ inputs: [], routes: [
+      { ...event, operation: "publish" }, { ...event, operation: "schedule" }, { ...command, operation: "send" }
+    ] }] },
+    { environment: "dev", endpoint: "Subscriber", variants: [{ routes: [],
+      inputs: [{ ...event, subscription: "feed" }, command] }] },
+    { environment: "dev", endpoint: "QueueWorker", variants: [{ routes: [], inputs: [event, command] }] }
+  ]);
+  click("System map");
+  const [published, scheduled, sent] = screen.getAllByRole("listitem");
+  for (const row of [published, scheduled]) {
+    expect(row.textContent).toContain("Subscription · feed");
+    expect(row.textContent).not.toContain("QueueWorker");
+  }
+  expect(sent.textContent).toMatch(/Possible consumers · 2.*Subscriber.*QueueWorker/);
+  expect(sent.textContent).not.toContain("Fan-out");
+});

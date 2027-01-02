@@ -1490,6 +1490,19 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
         <figcaption>All four development endpoints appear in one list with their context and ownership details.</figcaption>
       </figure>
 
+      <h3>Trace declared routes</h3>
+      <p>Choose <strong>System map</strong> in the local catalog. Expand a context and select an endpoint to
+        follow its incoming and outgoing messages. The map uses the entire catalog, even when directory filters are active.
+        Switch to <strong>Route list</strong> to follow each branch with Tab and Enter. A missing consumer means
+        no matching input was declared. Check operational evidence separately to confirm delivery.</p>
+      <figure>
+        <a href="images/tooling-system-map.png">
+          <img src="images/tooling-system-map.png" width="1200" height="900" loading="lazy"
+            alt="Billing publishes an invoice event to itself and Inventory, and schedules a payment timeout.">
+        </a>
+        <figcaption>Declared paths in a sample development catalog.</figcaption>
+      </figure>
+
       <h3>Check endpoint health</h3>
       <p>See <a href="#terminology">message terminology</a> for what each status means and when to intervene.</p>
       <p>Open <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#operational-health">Health</a>

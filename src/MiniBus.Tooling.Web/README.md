@@ -14,6 +14,12 @@ Open **Catalog** locally or append `#catalog` to the dashboard URL. **By context
 
 Search by a literal substring of an endpoint or owner name, ignoring case. While activity loads, **No observation** includes pending rows. The filter stays selected when the snapshot arrives and keeps only endpoints without a matching sample. Combine **Context**, **Tag** and **Health** to narrow the results. **Clear filters** restores every declaration in the current layout.
 
+### System map
+
+Choose **System map** to trace the entire local catalog. Expand a context or **Ungrouped** and select an endpoint to see incoming and outgoing paths. Follow either end of a path or choose **All routes** to reset. In **Route list**, use Tab and Enter to follow the same connections, one row per branch. **Endpoint directory** restores your filters.
+
+The map matches environment, message identity and destination exactly. Commands and retries use queue inputs. Published events show each subscription, including self-subscriptions. Schedules use the matching send or publish mapping in that variant. A standalone schedule lacks an entity kind, so both queue and subscription matches are possible. Conflicting variants contribute all declared paths. **No declared consumer** means the file lacks a matching input. These paths cannot prove broker configuration, delivery or business effects.
+
 ### Directory activity
 
 Optionally set `MiniBus__Tooling__ActivityFile` to an absolute path to a trusted JSON snapshot from your monitoring system. Replace it atomically and reload the catalog. The local-only GET `/api/tooling/catalog/activity` returns 404 when unset and 503 for invalid or unreadable files. Either way the directory remains usable.
