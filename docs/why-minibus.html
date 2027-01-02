@@ -26,6 +26,7 @@
     img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); }
     figcaption { margin-top: 14px; color: var(--muted); }
     .comparison { --baseline: "Synchronous checkout"; }
+    #responsibilities .comparison { --baseline: "Without a messaging framework"; margin-bottom: 20px; }
     #decision h3 { margin-top: 28px; }
     #suitability { --baseline: "Suitability"; }
     #suitability thead th:first-child { width: 30%; }
@@ -61,6 +62,7 @@
         <a href="#recovery">Recover an order ↓</a>
         <a href="#independent-scaling">Scale independently ↓</a>
         <a href="#decision">When to use MiniBus ↓</a>
+        <a href="#responsibilities">What MiniBus adds ↓</a>
       </nav>
     </div>
 
@@ -206,8 +208,7 @@
       <h3 id="framework">Direct calls, Azure Service Bus or MiniBus?</h3>
       <p><strong>Keep direct calls</strong> when the caller needs the final result and a single transaction covers the work. This is the simplest path to run and debug.</p>
       <p><strong>Use Azure Service Bus directly</strong> when a queue, a trigger and a few sends are enough. The broker stores and delivers messages. Your team decides how handlers recover and how to keep database changes consistent with outgoing messages.</p>
-      <p><strong>Add MiniBus</strong> when several handlers need the same routing, retry or recovery rules. Its SQL inbox and outbox support durable processing, and sagas track progress across messages. You can <a href="index.html#handlers">test handlers without Azure</a> and inspect message history through the CLI and web UI.</p>
-      <p><a href="index.html#comparison">Compare the Service Bus SDK and MiniBus feature by feature →</a></p>
+      <p><strong>Add MiniBus</strong> when several handlers need the same routing, retry or recovery rules. <a href="#responsibilities">Compare the code your team would maintain with and without MiniBus.</a></p>
 
       <h3>What will the team need to manage?</h3>
       <ol>
@@ -216,6 +217,78 @@
         <li><strong>Running costs and recovery.</strong> Budget for queues, storage, workers and monitoring. Assign someone to manage schema upgrades, watch the oldest pending work and investigate failed deliveries.</li>
       </ol>
       <p><strong>Start with one workflow.</strong> A modular monolith can use the <a href="#durability">SQL outbox</a> to save a receipt command in the same transaction as the order. Stop the email worker, place an order and restart the worker. Check that the receipt arrives once and the order still appears exactly once.</p>
+    </section>
+    <section id="responsibilities">
+      <h2 id="responsibilities-title">What does MiniBus itself add?</h2>
+      <p>Both approaches use Azure Functions and Azure Service Bus. The broker stores and delivers messages. The difference is how much of the processing and recovery code your team writes and maintains.</p>
+      <table class="comparison" aria-labelledby="responsibilities-title">
+        <thead>
+          <tr><th scope="col">Responsibility</th><th scope="col">Without a messaging framework</th><th scope="col">With MiniBus</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Message serialization</th>
+            <td>Agree on a wire format and how receivers identify message types.</td>
+            <td>A shared serializer handles typed messages. Aliases let receivers recognize older message names.</td>
+          </tr>
+          <tr>
+            <th scope="row">Message routing</th>
+            <td>Choose a queue or topic for each send through SDK clients or output bindings.</td>
+            <td>Configure routes by message type. Handlers can send commands, publish events and schedule messages.</td>
+          </tr>
+          <tr>
+            <th scope="row">Handler invocation</th>
+            <td>Connect triggers to business code and coordinate multiple handlers and their dependencies.</td>
+            <td>MiniBus runs registered handlers in sequence with a fresh dependency injection scope for each attempt.</td>
+          </tr>
+          <tr>
+            <th scope="row">Retry policies</th>
+            <td>Use broker redelivery and implement any additional handler retry rules.</td>
+            <td>Configure immediate retries, delayed retries and dead-lettering per endpoint.</td>
+          </tr>
+          <tr>
+            <th scope="row">Duplicate detection</th>
+            <td>Broker duplicate detection can filter repeated sends. Your code still needs to handle redelivery.</td>
+            <td>The optional SQL inbox skips a completed message ID at that endpoint while it retains the record.</td>
+          </tr>
+          <tr>
+            <th scope="row">Reliable outgoing messages</th>
+            <td>Coordinate database writes with pending sends and recover interrupted dispatches.</td>
+            <td>The optional <a href="#durability">SQL outbox</a> saves messages alongside business writes in one transaction. A dispatcher resumes pending sends.</td>
+          </tr>
+          <tr>
+            <th scope="row">Long-running workflows</th>
+            <td>Store progress, match incoming messages to the right workflow and handle deadlines.</td>
+            <td><a href="#workflow">Sagas</a> correlate messages, track progress and request timeouts. SQL persistence lets workflows survive restarts.</td>
+          </tr>
+          <tr>
+            <th scope="row">Message tracking</th>
+            <td>Choose which IDs to forward and record which message triggered each action.</td>
+            <td>Outgoing messages carry the correlation ID and identify the incoming message that caused them.</td>
+          </tr>
+          <tr>
+            <th scope="row">Large messages</th>
+            <td>Store oversized payloads externally, send references and fetch the content on receipt.</td>
+            <td>Optional Azure Blob Storage integration stores large payloads and retrieves them before handlers run.</td>
+          </tr>
+          <tr>
+            <th scope="row">Testing handlers</th>
+            <td>Isolate business logic from Azure bindings or build test doubles for messaging code.</td>
+            <td><a href="index.html#handlers">MiniBus.Testing</a> lets tests invoke handlers directly and inspect outgoing operations without a broker.</td>
+          </tr>
+          <tr>
+            <th scope="row">Operational tooling</th>
+            <td>Match broker diagnostics and dead letters to application records using your own queries or tools.</td>
+            <td>The CLI and web UI show inbox, outbox and saga records by correlation ID and can inspect dead-letter metadata.</td>
+          </tr>
+          <tr>
+            <th scope="row">Azure Functions integration</th>
+            <td>Write trigger functions and connect them to your processing and settlement logic.</td>
+            <td>Thin trigger wrappers delegate processing to MiniBus. An optional source generator creates the wrappers.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p><a href="index.html#comparison">Explore the detailed Service Bus SDK comparison in the developer guide →</a></p>
     </section>
     <footer class="actions">
       <a class="primary" href="index.html#showcase">Try the outage and recovery</a>
