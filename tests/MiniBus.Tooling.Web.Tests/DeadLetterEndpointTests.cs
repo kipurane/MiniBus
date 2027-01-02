@@ -270,6 +270,62 @@ public sealed class DeadLetterEndpointTests
         Assert.DoesNotContain("private", result.Body);
     }
 
+    [Fact]
+    public async Task Groups_InventoryTimeoutPreservesMessagesAndGroupsWithoutDepth()
+    {
+        var inventory = new WaitingInventory();
+        await using var app = CreateApp(new Reader(), inventory: inventory);
+        var request = GetAsync(app, "?queue=billing&groups=true&limit=1");
+        var token = await inventory.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var result = await request.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(token.IsCancellationRequested);
+        Assert.Equal(200, result.Status);
+        var report = JsonSerializer.Deserialize<JsonElement>(result.Body);
+        Assert.Equal(JsonValueKind.Null, report.GetProperty("depth").ValueKind);
+        var message = Assert.Single(report.GetProperty("messages").EnumerateArray());
+        Assert.Equal("id", message.GetProperty("messageId").GetString());
+        var group = Assert.Single(report.GetProperty("groups").EnumerateArray());
+        Assert.Equal("event", group.GetProperty("messageType").GetString());
+        Assert.Equal(1, group.GetProperty("count").GetInt32());
+    }
+
+    [Fact]
+    public async Task Groups_CallerCancellationDuringInventoryReadPropagates()
+    {
+        var inventory = new WaitingInventory();
+        await using var app = CreateApp(new Reader(), inventory: inventory);
+        using var caller = new CancellationTokenSource();
+        var request = GetAsync(app, "?queue=billing&groups=true&limit=1", caller.Token);
+        var token = await inventory.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(token.IsCancellationRequested);
+        Assert.False(request.IsCompleted);
+
+        caller.Cancel();
+
+        Assert.True(token.IsCancellationRequested);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    private sealed class WaitingInventory : IMiniBusBrokerInventoryReader
+    {
+        public TaskCompletionSource<CancellationToken> Started { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<IReadOnlyList<MiniBusBrokerEntity>> ListQueuesAsync(CancellationToken cancellationToken = default)
+        {
+            Started.SetResult(cancellationToken);
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return [];
+        }
+
+        public Task<IReadOnlyList<MiniBusBrokerEntity>> ListTopicsAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<MiniBusBrokerEntity>> ListSubscriptionsAsync(
+            string topic, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
     public enum InventoryMode { Measured, Missing, Denied }
 
     private sealed class Inventory(InventoryMode mode = InventoryMode.Measured) : IMiniBusBrokerInventoryReader
