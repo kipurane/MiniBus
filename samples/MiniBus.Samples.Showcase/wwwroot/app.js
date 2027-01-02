@@ -95,6 +95,25 @@ function render(data) {
     el('confirm').hidden = !preview;
     if (preview) el('destination').textContent = 'Delivery ' + order.sequence + ' → ' + preview.destination +
         ' · Confirm before ' + new Date(preview.expiresAt).toLocaleTimeString();
+    el('export').onclick = () => {
+        const { invoice, messageId, invoices, receipts, command, recovery, sent, settled, sequence } = order;
+        const report = {
+            identifiersIncluded: true,
+            showcase: { invoice, messageId, invoices, receipts, command, recovery, sent, settled,
+                deadLetter: sequence != null, exportedAt: new Date().toISOString() },
+            gaps: data.queueAvailable ? [] : ['Queue and recovery evidence unavailable.'],
+            events: order.attempts.map(a => ({
+                timestamp: a.at, endpointName: 'Inventory', messageId: a.messageId,
+                correlationId: invoice, causationId: a.originalId === a.messageId ? messageId : a.originalId,
+                processingOutcome: a.failed ? 'reservation-failed' : 'reserved'
+            }))
+        };
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([JSON.stringify(report)], { type: 'application/json' }));
+        link.download = 'order-' + order.number + '.json';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    };
     el('history').textContent = [
         'Correlation   ' + order.invoice,
         'Submission    ' + order.submission,
