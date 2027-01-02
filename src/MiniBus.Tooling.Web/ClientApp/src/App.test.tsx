@@ -770,3 +770,37 @@ it("shows one attempt without record shortcuts on an unbound durable page", asyn
   expect(screen.getByText(/No uniquely owned/)).toBeTruthy();
   for (const label of ["Inbox", "Outbox", "Active sagas", /Dead letters/]) expect(screen.queryByText(label)).toBeNull();
 });
+
+it("searches only the shared graph and treats hidden and unknown bookmarks alike", async () => {
+  cleanup();
+  requests.length = 0;
+  history.replaceState(null, "", "/#catalog");
+  render(<App session={{ environment: "Prod", endpoint: "Billing", role: "Viewer", canPeek: false, sharedCatalog: true }} />);
+  expect(screen.getByRole("button", { name: "catalog" })).toBeTruthy();
+  expect(fetch).toHaveBeenLastCalledWith("/api/tooling/catalog", { signal: expect.any(AbortSignal) });
+  await respond(0, {
+    environment: "Prod", endpoints: ["Billing", "Stock & Supply"],
+    edges: [{ source: "Billing", target: "Stock & Supply", operation: "publish" }]
+  });
+  expect(screen.getByText("2 of 2 authorized endpoints")).toBeTruthy();
+  expect(screen.getByText("→ Event")).toBeTruthy();
+  const href = screen.getAllByRole("link", { name: "Stock & Supply" })[0].getAttribute("href");
+  expect(href).toBe("#catalog?environment=Prod&endpoint=Stock+%26+Supply");
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Secret" } });
+  expect(screen.getByText("0 of 2 authorized endpoints")).toBeTruthy();
+  expect(screen.queryByRole("link")).toBeNull();
+
+  function visit(hash: string) {
+    history.replaceState(null, "", "/" + hash);
+    fireEvent(window, new HashChangeEvent("hashchange"));
+  }
+  visit(href!);
+  expect(screen.getByRole("heading", { name: "Stock & Supply Prod" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Billing" })).toBeTruthy();
+  for (const pair of ["Prod&endpoint=Secret", "Prod&endpoint=Unknown", "Dev&endpoint=Billing"]) {
+    visit("#catalog?environment=" + pair);
+    expect(screen.getByText(/Endpoint unavailable/)).toBeTruthy();
+    expect(screen.queryByText("→ Event")).toBeNull();
+  }
+  expect(requests).toHaveLength(1);
+});

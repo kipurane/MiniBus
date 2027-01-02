@@ -29,12 +29,31 @@ public sealed class ToolingAccessFilter(IConfiguration configuration) : IEndpoin
                 || (read.Operation == "Peek" && !scope.AllowsDestination(request.Query)))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
 
+            var sources = new List<SharedCatalogSource>();
+            if (read.Operation is "Session" or "Catalog")
+            {
+                foreach (var item in shared.GetSection("Catalog").GetChildren())
+                {
+                    if (item["Endpoint"] is { } name && SharedToolingAccess.Resolve(http, shared, name) is { } grant)
+                        sources.Add(new(grant, item));
+                }
+                if (read.Operation == "Catalog" && (sources.Count == 0 || request.Query.Count != 0))
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+                http.Items[typeof(SharedCatalogSource)] = sources;
+            }
+
             var audit = http.RequestServices.GetService<IMiniBusToolingAudit>();
             if (audit is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             try
             {
-                await audit.RecordAsync(new(DateTimeOffset.UtcNow, scope.Actor, scope.Environment,
-                    scope.Endpoint, scope.Role.ToString(), read.Operation), http.RequestAborted);
+                IEnumerable<SharedToolingAccess> grants = read.Operation == "Catalog"
+                    ? sources.Select(source => source.Grant) : [scope];
+                foreach (var grant in grants)
+                {
+                    await audit.RecordAsync(new(DateTimeOffset.UtcNow, grant.Actor, grant.Environment,
+                        grant.Endpoint, grant.Role.ToString(), read.Operation), http.RequestAborted);
+                }
             }
             catch (Exception) when (!http.RequestAborted.IsCancellationRequested)
             {

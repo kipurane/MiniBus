@@ -17,9 +17,9 @@ internal sealed record SharedRead(string Operation, ToolingRole Minimum = Toolin
 internal sealed record SharedToolingAccess(
     string Environment, string Endpoint, ToolingRole Role, string Actor, string? Entity, string? Topic)
 {
-    internal static SharedToolingAccess? Resolve(HttpContext http, IConfigurationSection settings)
+    internal static SharedToolingAccess? Resolve(HttpContext http, IConfigurationSection settings, string? catalogEndpoint = null)
     {
-        var endpoint = settings["Endpoint"];
+        var endpoint = catalogEndpoint ?? settings["Endpoint"];
         var environment = settings["Environment"];
         if (!http.Request.IsHttps || string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(environment)
             || http.User.Identity is not ClaimsIdentity { IsAuthenticated: true } identity)

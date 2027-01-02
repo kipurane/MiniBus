@@ -9,19 +9,19 @@ import {
 } from "./api";
 import { DeadLetterSample } from "./DeadLetterSample";
 import { useLatestRequest } from "./useLatestRequest";
+import { SharedCatalog } from "./SharedCatalog";
 import { Catalog } from "./Catalog";
 import { QuarantineRisk } from "./QuarantineRisk";
 import { Health } from "./Health";
-import { Searches, stateLabel, useSearchLocation, type ViewName } from "./Searches";
+import { Searches, stateLabel, useSearchLocation, availableViews } from "./Searches";
 import "./styles.css";
-
-const views: ViewName[] = ["inbox", "outbox", "sagas", "health", "catalog"];
 
 export type Session = {
   environment: string;
   endpoint?: string;
   role?: string;
   canPeek: boolean;
+  sharedCatalog?: boolean;
   bindings?: { sqlEnvironment?: string | null; sagaOwner?: string | null; brokerEnvironment?: string | null } | null;
 };
 
@@ -69,7 +69,7 @@ export function App({ session }: { session?: Session }) {
           {session.endpoint && <span>{session.endpoint} · {session.role}</span>}
         </div>}
         <nav aria-label="Tooling views">
-          {views.filter(name => !session?.endpoint || name === "inbox" || name === "outbox").map((name) => (
+          {availableViews(session).map((name) => (
             <button
               className={name === view ? "active" : ""}
               key={name}
@@ -103,7 +103,9 @@ export function App({ session }: { session?: Session }) {
           </form>}
         </header>
 
-        {view === "catalog" ? <Catalog filters={filters} bindings={session?.bindings} /> : <>
+        {view === "catalog" ? (session?.endpoint
+          ? <SharedCatalog filters={filters} environment={session.environment} />
+          : <Catalog filters={filters} bindings={session?.bindings} />) : <>
           {error && <div className="notice">{error}</div>}
 
           {view === "health"

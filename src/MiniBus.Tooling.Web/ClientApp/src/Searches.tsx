@@ -4,15 +4,19 @@ import type { Session } from "./App";
 export type ListView = "inbox" | "outbox" | "sagas";
 export type ViewName = ListView | "health" | "catalog";
 
+export function availableViews(session?: Session): ViewName[] {
+  if (!session?.endpoint) return ["inbox", "outbox", "sagas", "health", "catalog"];
+  return session.sharedCatalog ? ["inbox", "outbox", "catalog"] : ["inbox", "outbox"];
+}
+
 export function readSearch(fragment: string, session?: Session) {
   const [name, query] = fragment.split("?");
-  const view: ViewName = name === "outbox" || (!session?.endpoint && (name === "sagas" || name === "health" || name === "catalog"))
-    ? name : "inbox";
+  const view = availableViews(session).find(value => value === name) ?? "inbox";
   const allowed = ["from", "to", "correlationId"];
   if (view !== "sagas") allowed.push("messageId", "endpoint");
   if (view !== "inbox") allowed.push("status");
   if (view === "outbox") allowed.push("messageType");
-  const values = new URLSearchParams(name === "catalog" && session?.endpoint ? "" : query);
+  const values = new URLSearchParams(name === "catalog" && view !== "catalog" ? "" : query);
   if (view === "catalog") return { view, filters: values };
   const filters = new URLSearchParams();
   for (const key of allowed) {

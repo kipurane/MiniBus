@@ -1463,6 +1463,9 @@ services.AddMiniBusSqlPersistence(sqlConnectionString);</code></pre>
       <figure><img src="images/quarantine-risk.png" width="724" height="759" loading="lazy"
         alt="A broker accepted the message. Inventory committed a reservation. The Notifications outcome is unknown."></figure>
       <h3 id="tooling-catalog">Browse declared endpoints</h3>
+      <p>On a shared host, opt into the
+        <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#shared-catalog">shared catalog</a>
+        to search authorized endpoints and follow connections between them. Records and exports stay scoped to the host endpoint.</p>
       <p><a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Core/README.md#export-an-endpoint-catalog">Export a catalog</a>
         and <a href="https://github.com/kipurane/MiniBus/blob/main/src/MiniBus.Tooling.Web/README.md#local-endpoint-catalog">configure local Tooling Web</a>.
         Open <strong>Catalog</strong> in the sidebar. Both layouts show the endpoint's environment and declared replica count,
